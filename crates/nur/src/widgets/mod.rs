@@ -1,0 +1,98 @@
+//! # Nur widgetlari
+//!
+//! Flutter'dan ilhomlangan, lekin Rust uchun yozilgan widgetlar to'plami:
+//!
+//! | Guruh | Widgetlar |
+//! |---|---|
+//! | Joylashuv | [`Column`], [`Row`], [`Wrap`], [`Center`], [`Padding`], [`SizedBox`], [`Expanded`], [`Spacer`], [`Container`], [`ConstrainedBox`] |
+//! | Matn va belgi | [`Text`], [`Icon`], [`Icons`] |
+//! | Tugmalar | [`FilledButton`], [`TonalButton`], [`OutlinedButton`], [`TextButton`], [`IconButton`], [`FloatingActionButton`] |
+//! | Kiritish | [`TextField`], [`Checkbox`], [`Switch`], [`SegmentedButton`] |
+//! | Material | [`Scaffold`], [`AppBar`], [`Card`], [`ListTile`], [`Divider`], [`Chip`], [`LinearProgress`] |
+//! | Dinamik | [`Show`], [`ListView`] |
+//! | Xabarlar | [`Messenger`], [`SnackBar`] |
+//!
+//! Bolalar Flutter'dagi `children: [...]` kabi — tuple, massiv yoki `Vec` bilan:
+//!
+//! ```ignore
+//! Column::new().spacing(12).children((
+//!     Text::new("Sarlavha").headline(),
+//!     FilledButton::new("Saqlash").on_pressed(save),
+//! ))
+//! ```
+
+mod button;
+mod dynamic;
+mod icon;
+mod input;
+mod layout;
+mod material;
+mod messenger;
+mod style;
+mod text;
+
+pub use button::{
+    FilledButton, FloatingActionButton, IconButton, OutlinedButton, TextButton, TonalButton,
+};
+pub use dynamic::{ListView, Show};
+pub use icon::{Icon, IconData, Icons, IntoIcon};
+pub use input::{Checkbox, SegmentedButton, Switch, TextField};
+pub use layout::{
+    Center, Column, ConstrainedBox, Container, Expanded, Padding, Row, SizedBox, Spacer, Wrap,
+};
+pub use material::{AppBar, Card, Chip, Divider, LinearProgress, ListTile, Scaffold};
+pub use messenger::{Messenger, SnackBar};
+pub use style::{Color, CrossAxisAlignment, EdgeInsets, FontWeight, MainAxisAlignment, TextAlign};
+pub use text::Text;
+
+use crate::view::{View, Widget};
+
+/// Kechiktirilgan bola: ota widget chizilayotganda quriladi (Flutter'dagidek).
+/// Shu tufayli ota bergan context (masalan, [`Messenger`]) bolaga ko'rinadi.
+pub type Child = Box<dyn FnOnce() -> View>;
+
+pub(crate) fn lazy<W: Widget + 'static>(widget: W) -> Child {
+    Box::new(move || widget.into_view())
+}
+
+/// Bir nechta bola: tuple `(a, b, c)`, massiv `[a, b]` yoki `Vec`.
+pub trait Children {
+    fn collect_into(self, out: &mut Vec<Child>);
+}
+
+impl<W: Widget + 'static> Children for Vec<W> {
+    fn collect_into(self, out: &mut Vec<Child>) {
+        out.extend(self.into_iter().map(lazy));
+    }
+}
+
+impl<W: Widget + 'static, const N: usize> Children for [W; N] {
+    fn collect_into(self, out: &mut Vec<Child>) {
+        out.extend(self.into_iter().map(lazy));
+    }
+}
+
+macro_rules! tuple_children {
+    ($($name:ident),+) => {
+        impl<$($name: Widget + 'static),+> Children for ($($name,)+) {
+            #[allow(non_snake_case)]
+            fn collect_into(self, out: &mut Vec<Child>) {
+                let ($($name,)+) = self;
+                $( out.push(lazy($name)); )+
+            }
+        }
+    };
+}
+
+tuple_children!(A);
+tuple_children!(A, B);
+tuple_children!(A, B, C);
+tuple_children!(A, B, C, D);
+tuple_children!(A, B, C, D, E);
+tuple_children!(A, B, C, D, E, F);
+tuple_children!(A, B, C, D, E, F, G);
+tuple_children!(A, B, C, D, E, F, G, H);
+tuple_children!(A, B, C, D, E, F, G, H, I);
+tuple_children!(A, B, C, D, E, F, G, H, I, J);
+tuple_children!(A, B, C, D, E, F, G, H, I, J, K);
+tuple_children!(A, B, C, D, E, F, G, H, I, J, K, L);

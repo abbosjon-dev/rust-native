@@ -1,16 +1,22 @@
-//! # Ko'rinish qurish uslubi
+//! # Widget poydevori
 //!
-//! Nur uslubi — zanjirli builder: har bir metod `self`ni qaytaradi.
+//! Hamma narsa — [`Widget`]. Tayyor widgetlar (`Column`, `Text`, `FilledButton`...)
+//! [`crate::widgets`] da. O'z widgetingizni Flutter'dagidek yozasiz:
 //!
 //! ```ignore
-//! col().gap(12)
-//!     .child(h1("Salom"))
-//!     .child(text(move || format!("Bosildi: {}", count.get())))
-//!     .child(button("+1").primary().on_click(move || count.update(|n| *n += 1)))
+//! struct Greeting { name: String }
+//!
+//! impl StatelessWidget for Greeting {
+//!     fn build(self) -> impl Widget {
+//!         Text::new(format!("Salom, {}!", self.name)).headline()
+//!     }
+//! }
 //! ```
 //!
 //! Qiymat oddiy (`"matn"`) bo'lsa bir marta yoziladi; closure (`move || ...`)
 //! bo'lsa — reaktiv bo'ladi va faqat o'sha joy yangilanadi.
+//!
+//! [`El`] — past darajali "qochish yo'li": istalgan HTML elementni qo'lda qurish.
 
 use crate::backend::{self, NodeId};
 use crate::events::{self, Event};
@@ -31,9 +37,22 @@ impl View {
     }
 }
 
-/// Ko'rinishga aylana oladigan har qanday narsa.
-pub trait IntoView {
+/// Ekranga chiziladigan har qanday narsa.
+pub trait Widget {
+    /// Widgetni platforma tuguniga aylantiradi. Odatda o'zingiz chaqirmaysiz.
     fn into_view(self) -> View;
+}
+
+/// Holatsiz (stateless) widget — boshqa widgetlardan yig'iladi.
+/// Ichki holat kerak bo'lsa, `build` ichida `signal(...)` yarating.
+pub trait StatelessWidget {
+    fn build(self) -> impl Widget;
+}
+
+impl<T: StatelessWidget> Widget for T {
+    fn into_view(self) -> View {
+        self.build().into_view()
+    }
 }
 
 // ───────────────────────────── Xossalar ─────────────────────────────
@@ -84,6 +103,30 @@ pub enum BoolProp {
 
 pub trait IntoBool {
     fn into_bool(self) -> BoolProp;
+}
+
+/// Teskari qiymat: `!enabled`.
+impl std::ops::Not for BoolProp {
+    type Output = BoolProp;
+
+    fn not(self) -> BoolProp {
+        match self {
+            BoolProp::Static(v) => BoolProp::Static(!v),
+            BoolProp::Dynamic(f) => BoolProp::Dynamic(Box::new(move || !f())),
+        }
+    }
+}
+
+impl IntoBool for BoolProp {
+    fn into_bool(self) -> BoolProp {
+        self
+    }
+}
+
+impl IntoProp for Prop {
+    fn into_prop(self) -> Prop {
+        self
+    }
 }
 
 impl IntoBool for bool {
@@ -250,7 +293,7 @@ impl El {
         self.bool_prop("disabled", value)
     }
 
-    pub fn child(self, child: impl IntoView) -> Self {
+    pub fn child(self, child: impl Widget) -> Self {
         let view = child.into_view();
         backend::current().append_child(self.node, view.node);
         self
@@ -259,7 +302,7 @@ impl El {
     pub fn children<I>(mut self, items: I) -> Self
     where
         I: IntoIterator,
-        I::Item: IntoView,
+        I::Item: Widget,
     {
         for item in items {
             self = self.child(item);
@@ -359,61 +402,50 @@ impl El {
     }
 }
 
-// ───────────────────────────── IntoView ─────────────────────────────
+// ───────────────────────────── Widget ─────────────────────────────
 
-impl IntoView for View {
+impl Widget for View {
     fn into_view(self) -> View {
         self
     }
 }
 
-impl IntoView for El {
+impl Widget for El {
     fn into_view(self) -> View {
         self.finish()
     }
 }
 
-impl IntoView for &str {
+impl Widget for &str {
     fn into_view(self) -> View {
         text(self)
     }
 }
 
-impl IntoView for String {
+impl Widget for String {
     fn into_view(self) -> View {
         text(self)
     }
 }
 
-impl IntoView for &String {
+impl Widget for &String {
     fn into_view(self) -> View {
         text(self)
     }
 }
 
 /// Bo'sh joy egallovchi.
-impl IntoView for () {
+impl Widget for () {
     fn into_view(self) -> View {
         View::from_node(create_node("nur-r"))
     }
 }
 
-impl<V: IntoView> IntoView for Option<V> {
+impl<V: Widget> Widget for Option<V> {
     fn into_view(self) -> View {
         match self {
             Some(v) => v.into_view(),
             None => ().into_view(),
         }
-    }
-}
-
-/// Closure — reaktiv matn: `move || count.get()`.
-impl<F, S> IntoView for F
-where
-    F: Fn() -> S + 'static,
-    S: ToString,
-{
-    fn into_view(self) -> View {
-        text(self)
     }
 }

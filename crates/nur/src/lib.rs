@@ -1,28 +1,34 @@
 //! # Nur — Rust uchun o'zimizning UI tizimimiz
 //!
-//! 0 dan yozilgan, tashqi bog'liqliksiz UI framework:
-//!
-//! | Qatlam | Modul | Vazifasi |
-//! |---|---|---|
-//! | Reaktivlik | [`reactive`] | signal, effect, memo, egalik daraxti |
-//! | Ko'rinish | [`El`], [`text`], [`show`], [`each`] | builder uslubi, shart, ro'yxat |
-//! | Komponentlar | [`ui`], [`theme`] | tugma, maydon, karta, mavzu |
-//! | Platforma | [`backend`] | DOM/OS abstraksiyasi |
-//! | Web | `web` | WebAssembly + `js/nur.js` ko'prik |
-//! | Test/SSR | [`mock`] | xotiradagi DOM |
+//! 0 dan yozilgan, tashqi bog'liqliksiz, Flutter uslubidagi widget tizimi:
 //!
 //! ```ignore
 //! use nur::prelude::*;
 //!
-//! fn app() -> El {
+//! fn app() -> impl Widget {
 //!     let count = signal(0);
-//!     col().gap(12)
-//!         .child(h1(move || format!("Hisob: {}", count.get())))
-//!         .child(button("+1").primary().on_click(move || count.update(|n| *n += 1)))
+//!
+//!     Scaffold::new()
+//!         .app_bar(AppBar::new().title(Text::new("Hisoblagich")))
+//!         .body(Center::new(
+//!             Column::new().spacing(16).children((
+//!                 Text::new(move || count.get()).display(),
+//!                 FilledButton::new("Qo'shish")
+//!                     .icon(Icons::ADD)
+//!                     .on_pressed(move || count.update(|n| *n += 1)),
+//!             )),
+//!         ))
 //! }
 //!
 //! nur::start!(app);
 //! ```
+//!
+//! | Qatlam | Modul |
+//! |---|---|
+//! | Widgetlar | [`widgets`] — `Scaffold`, `Column`, `Text`, `TextField`, `ListTile`... |
+//! | Mavzu | [`theme`] — ranglar, yorug'/qorong'i rejim |
+//! | Reaktivlik | [`reactive`] — `signal`, `effect`, `memo`, context |
+//! | Platforma | [`backend`] — `web` (WASM) va [`mock`] (test/SSR) |
 
 pub mod backend;
 pub mod events;
@@ -30,37 +36,39 @@ mod flow;
 pub mod mock;
 pub mod reactive;
 pub mod theme;
-pub mod ui;
 mod view;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+pub mod widgets;
 
+pub use events::timeout;
 pub use flow::{each, show, when};
 pub use reactive::{
-    Memo, Owner, Signal, batch, dispose, effect, memo, on_cleanup, scope, signal, untrack,
+    Memo, Owner, Signal, batch, dispose, effect, memo, on_cleanup, provide_context, scope, signal,
+    untrack, use_context,
 };
-pub use theme::Theme;
-pub use view::{BoolProp, El, IntoBool, IntoProp, IntoView, Prop, View, el, text};
+pub use theme::{Theme, ThemeMode};
+pub use view::{BoolProp, El, IntoBool, IntoProp, Prop, StatelessWidget, View, Widget, el, text};
 
 /// Bitta `use nur::prelude::*;` — hamma kerakli narsa.
 pub mod prelude {
     pub use crate::events::Event;
-    pub use crate::ui::*;
+    pub use crate::widgets::*;
     pub use crate::{
-        El, IntoView, Memo, Signal, View, batch, each, effect, el, memo, on_cleanup, show, signal,
-        text, untrack, when,
+        El, Memo, Signal, StatelessWidget, ThemeMode, View, Widget, batch, effect, el, memo,
+        provide_context, signal, timeout, untrack, use_context,
     };
 }
 
 use backend::LogLevel;
 
 /// Ilovani `selector` elementi ichiga o'rnatadi (standart mavzu bilan).
-pub fn mount<V: IntoView>(selector: &str, app: impl FnOnce() -> V) -> Option<Owner> {
+pub fn mount<V: Widget>(selector: &str, app: impl FnOnce() -> V) -> Option<Owner> {
     mount_with_theme(selector, &Theme::default(), app)
 }
 
 /// Ilovani berilgan mavzu bilan o'rnatadi. Ildiz owner'ni qaytaradi.
-pub fn mount_with_theme<V: IntoView>(
+pub fn mount_with_theme<V: Widget>(
     selector: &str,
     theme: &Theme,
     app: impl FnOnce() -> V,
@@ -74,7 +82,10 @@ pub fn mount_with_theme<V: IntoView>(
         );
         return None;
     };
-    let (owner, view) = reactive::scope_in(None, || app().into_view());
+    let (owner, view) = reactive::scope_in(None, || {
+        widgets::Messenger::install();
+        app().into_view()
+    });
     b.append_child(root, view.node());
     Some(owner)
 }

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use crate::backend::{self, Backend, LogLevel, NodeId};
 use crate::events::{self, Event};
 use crate::theme::Theme;
-use crate::view::IntoView;
+use crate::view::Widget;
 
 mod ffi {
     #[link(wasm_import_module = "nur")]
@@ -29,6 +29,7 @@ mod ffi {
         pub fn listen(node: u32, event: *const u8, event_len: usize, callback: u32);
         pub fn focus(node: u32);
         pub fn release(node: u32);
+        pub fn set_timeout(ms: u32, callback: u32);
         pub fn query(selector: *const u8, selector_len: usize) -> u32;
         pub fn add_stylesheet(css: *const u8, css_len: usize);
         pub fn storage_get(k: *const u8, kl: usize, out_len: *mut usize) -> *mut u8;
@@ -82,6 +83,9 @@ impl Backend for WebBackend {
     }
     fn release(&self, n: NodeId) {
         unsafe { ffi::release(n.0) }
+    }
+    fn set_timeout(&self, ms: u32, callback: u32) {
+        unsafe { ffi::set_timeout(ms, callback) }
     }
     fn query(&self, selector: &str) -> Option<NodeId> {
         match unsafe { ffi::query(selector.as_ptr(), selector.len()) } {
@@ -147,7 +151,7 @@ pub unsafe extern "C" fn nur_dispatch(
 }
 
 /// Brauzerda ilovani ishga tushiradi (odatda [`crate::start!`] orqali).
-pub fn start<V: IntoView>(selector: &str, theme: &Theme, app: impl FnOnce() -> V) {
+pub fn start<V: Widget>(selector: &str, theme: &Theme, app: impl FnOnce() -> V) {
     std::panic::set_hook(Box::new(|info| {
         WebBackend.log(LogLevel::Error, &format!("nur panic: {info}"));
     }));

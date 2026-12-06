@@ -11,7 +11,7 @@ fn each_reorders_inserts_and_removes_with_stable_nodes() {
     let list = signal(Vec::<u32>::new());
     let built = signal(0u32);
     nur::mount("#app", move || {
-        el("ul").child(each(
+        el("ul").child(nur::each(
             move || list.get(),
             |n| *n,
             move |n| {
@@ -45,47 +45,236 @@ fn show_switches_and_cleans_up() {
     let dom = MockBackend::install();
     let on = signal(false);
     nur::mount("#app", move || {
-        show(move || on.get(), || span("HA"), || span("YO'Q"))
+        Show::when(move || on.get(), || Text::new("HA")).otherwise(|| Text::new("YO'Q"))
     });
-    assert_eq!(dom.html(), "<nur-r><span>YO'Q</span></nur-r>");
+    assert!(dom.html().contains("YO'Q"));
     let live = dom.live_nodes();
     for _ in 0..10 {
         on.update(|v| *v = !*v);
     }
-    assert_eq!(dom.html(), "<nur-r><span>YO'Q</span></nur-r>");
+    assert!(dom.html().contains("YO'Q") && !dom.html().contains(">HA<"));
     assert_eq!(dom.live_nodes(), live);
 }
 
 #[test]
-fn reactive_text_attrs_and_classes() {
+fn layout_widgets_render_expected_styles() {
     let dom = MockBackend::install();
-    let n = signal(1);
-    nur::mount("#app", move || {
-        el("div")
-            .class("box")
-            .class_if("big", move || n.get() > 5)
-            .attr("data-n", move || n.get())
-            .child(text(move || format!("n = {}", n.get())))
+    nur::mount("#app", || {
+        Column::new()
+            .spacing(12)
+            .main_axis(MainAxisAlignment::Center)
+            .children((
+                Padding::new(EdgeInsets::symmetric(16, 8), Text::new("a")),
+                Row::new().wrap().children([Text::new("b"), Text::new("c")]),
+                SizedBox::height(20),
+                Expanded::new(Text::new("d")).flex(2),
+            ))
     });
-    assert_eq!(dom.html(), "<div class=\"box\" data-n=\"1\">n = 1</div>");
-    n.set(10);
+    let col = dom.by_class("nur-flex")[0];
     assert_eq!(
-        dom.html(),
-        "<div class=\"box big\" data-n=\"10\">n = 10</div>"
+        dom.style_of(col, "flex-direction").as_deref(),
+        Some("column")
     );
+    assert_eq!(dom.style_of(col, "gap").as_deref(), Some("12px"));
+    assert_eq!(
+        dom.style_of(col, "justify-content").as_deref(),
+        Some("center")
+    );
+    assert_eq!(dom.style_of(col, "align-items").as_deref(), Some("stretch"));
+    let pad = dom.by_class("nur-box")[0];
+    assert_eq!(
+        dom.style_of(pad, "padding").as_deref(),
+        Some("8px 16px 8px 16px")
+    );
+    let row = dom.by_class("nur-flex")[1];
+    assert_eq!(dom.style_of(row, "flex-wrap").as_deref(), Some("wrap"));
+    assert_eq!(dom.text(dom.root()), "abcd");
+    let expanded = dom.by_class("nur-expanded")[0];
+    assert_eq!(dom.style_of(expanded, "flex-grow").as_deref(), Some("2"));
 }
 
 #[test]
-fn text_input_two_way_binding() {
+fn reactive_text_and_strikethrough() {
+    let dom = MockBackend::install();
+    let n = signal(1);
+    nur::mount("#app", move || {
+        Text::new(move || format!("n = {}", n.get()))
+            .title()
+            .strikethrough(move || n.get() > 5)
+    });
+    let t = dom.by_class("nur-text")[0];
+    assert_eq!(dom.text(t), "n = 1");
+    assert!(!dom.attr(t, "class").unwrap().contains("strike"));
+    n.set(10);
+    assert_eq!(dom.text(t), "n = 10");
+    assert!(dom.attr(t, "class").unwrap().contains("nur-text--strike"));
+}
+
+#[test]
+fn text_field_binding_submit_and_error() {
     let dom = MockBackend::install();
     let value = signal(String::from("salom"));
-    nur::mount("#app", move || text_input(value));
-    let input = dom.by_tag("input")[0];
+    let submitted = signal(String::new());
+    let error = signal(None::<String>);
+    nur::mount("#app", move || {
+        TextField::new(value)
+            .label("Ism")
+            .hint("Yozing")
+            .error(move || error.get())
+            .on_submitted(move |v| submitted.set(v))
+    });
+    let input = dom.by_class("nur-field__input")[0];
     assert_eq!(dom.prop(input, "value").as_deref(), Some("salom"));
+    assert_eq!(dom.attr(input, "placeholder").as_deref(), Some("Yozing"));
     dom.input(input, "dunyo");
     assert_eq!(value.get_untracked(), "dunyo");
-    value.set("x".into());
-    assert_eq!(dom.prop(input, "value").as_deref(), Some("x"));
+    dom.key(input, "Enter");
+    assert_eq!(submitted.get_untracked(), "dunyo");
+
+    assert!(dom.by_class("nur-field__error").is_empty());
+    error.set(Some("Xato!".into()));
+    assert_eq!(dom.text(dom.by_class("nur-field__error")[0]), "Xato!");
+    let field = dom.by_class("nur-field")[0];
+    assert!(dom.attr(field, "class").unwrap().contains("has-error"));
+}
+
+#[test]
+fn buttons_without_handler_are_disabled() {
+    let dom = MockBackend::install();
+    let clicks = signal(0);
+    let enabled = signal(true);
+    nur::mount("#app", move || {
+        Row::new().children((
+            FilledButton::new("Bor")
+                .icon(Icons::ADD)
+                .enabled(move || enabled.get())
+                .on_pressed(move || clicks.update(|c| *c += 1)),
+            TextButton::new("Yo'q"),
+            IconButton::new(Icons::DELETE).tooltip("O'chirish"),
+        ))
+    });
+    let buttons = dom.by_tag("button");
+    assert_eq!(dom.prop(buttons[1], "disabled").as_deref(), Some("true"));
+    assert_eq!(
+        dom.attr(buttons[2], "aria-label").as_deref(),
+        Some("O'chirish")
+    );
+    dom.click(buttons[0]);
+    assert_eq!(clicks.get_untracked(), 1);
+    enabled.set(false);
+    assert_eq!(dom.prop(buttons[0], "disabled").as_deref(), Some("true"));
+    assert!(dom.html().contains("nur-icon"));
+}
+
+#[test]
+fn checkbox_switch_and_segmented() {
+    let dom = MockBackend::install();
+    let done = signal(false);
+    let tab = signal(1u8);
+    nur::mount("#app", move || {
+        Column::new().children((
+            Checkbox::new(move || done.get()).on_changed(move |v| done.set(v)),
+            Switch::new(move || done.get()).on_changed(move |v| done.set(v)),
+            SegmentedButton::new(tab)
+                .segment(1, "Bir")
+                .segment(2, "Ikki"),
+        ))
+    });
+    dom.toggle(dom.by_class("nur-checkbox")[0]);
+    assert!(done.get_untracked());
+    let switch = dom.by_class("nur-switch")[0];
+    assert_eq!(dom.prop(switch, "checked").as_deref(), Some("true"));
+    assert_eq!(dom.attr(switch, "role").as_deref(), Some("switch"));
+
+    dom.click(dom.by_text("Ikki").unwrap());
+    assert_eq!(tab.get_untracked(), 2);
+    let active = dom.by_class("is-active");
+    assert_eq!(active.len(), 1);
+    assert_eq!(dom.text(active[0]), "Ikki");
+}
+
+struct Greeting {
+    name: &'static str,
+}
+
+impl StatelessWidget for Greeting {
+    fn build(self) -> impl Widget {
+        Text::new(format!("Salom, {}!", self.name)).headline()
+    }
+}
+
+#[test]
+fn stateless_widget_and_scaffold() {
+    let dom = MockBackend::install();
+    let mode = signal(ThemeMode::Dark);
+    nur::mount("#app", move || {
+        Scaffold::new()
+            .theme_mode(mode)
+            .app_bar(
+                AppBar::new()
+                    .title(Text::new("Sarlavha"))
+                    .actions((IconButton::new(Icons::MENU).tooltip("Menyu"),)),
+            )
+            .body(Card::new().child(Greeting { name: "Nur" }))
+    });
+    assert!(dom.html().contains("Salom, Nur!"));
+    let scaffold = dom.by_class("nur-scaffold")[0];
+    assert_eq!(dom.attr(scaffold, "data-theme").as_deref(), Some("dark"));
+    mode.set(ThemeMode::Light);
+    assert_eq!(dom.attr(scaffold, "data-theme").as_deref(), Some("light"));
+    assert_eq!(dom.by_tag("header").len(), 1);
+}
+
+#[test]
+fn snackbar_shows_runs_action_and_auto_hides() {
+    let dom = MockBackend::install();
+    let undone = signal(false);
+    nur::mount("#app", move || {
+        let messenger = Messenger::of();
+        Scaffold::new().body(FilledButton::new("O'chir").on_pressed(move || {
+            messenger
+                .show(SnackBar::new("O'chirildi").action("Qaytarish", move || undone.set(true)));
+        }))
+    });
+    let button = dom.by_text("O'chir").unwrap();
+
+    dom.click(button);
+    assert_eq!(dom.by_class("nur-snackbar").len(), 1);
+    dom.advance(3999);
+    assert_eq!(dom.by_class("nur-snackbar").len(), 1);
+    dom.advance(1);
+    assert!(
+        dom.by_class("nur-snackbar").is_empty(),
+        "4 soniyadan keyin yo'qoladi"
+    );
+
+    dom.click(button);
+    dom.click(dom.by_text("Qaytarish").unwrap());
+    assert!(undone.get_untracked());
+    assert!(dom.by_class("nur-snackbar").is_empty());
+
+    // Yangi xabar eskisining taymerini "meros" qilib olmaydi.
+    dom.click(button);
+    dom.advance(3000);
+    dom.click(button);
+    dom.advance(1500);
+    assert_eq!(dom.by_class("nur-snackbar").len(), 1);
+}
+
+#[test]
+fn list_view_builder() {
+    let dom = MockBackend::install();
+    let items = signal(vec!["a", "b"]);
+    nur::mount("#app", move || {
+        ListView::builder(
+            move || items.get(),
+            |s| *s,
+            |s| ListTile::new().title(Text::new(s)),
+        )
+    });
+    assert_eq!(dom.by_class("nur-tile").len(), 2);
+    items.update(|v| v.push("c"));
+    assert_eq!(dom.by_class("nur-tile").len(), 3);
 }
 
 #[test]
@@ -101,6 +290,6 @@ fn html_is_escaped() {
 #[test]
 fn missing_root_is_reported_not_panicking() {
     let dom = MockBackend::install();
-    assert!(nur::mount("#yoq", || span("x")).is_none());
+    assert!(nur::mount("#yoq", || Text::new("x")).is_none());
     assert!(dom.logs()[0].1.contains("topilmadi"));
 }

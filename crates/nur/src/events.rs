@@ -81,3 +81,20 @@ pub fn dispatch(id: u32, event: &Event) {
 pub fn live() -> usize {
     REG.with(|r| r.borrow().slots.len())
 }
+
+/// `ms` millisekunddan keyin `f`ni bir marta bajaradi.
+pub fn timeout(ms: u32, f: impl FnOnce() + 'static) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let id = Rc::new(Cell::new(0));
+    let own_id = id.clone();
+    let mut f = Some(f);
+    let registered = register(move |_| {
+        if let Some(f) = f.take() {
+            f();
+        }
+        free(own_id.get());
+    });
+    id.set(registered);
+    crate::backend::current().set_timeout(ms, registered);
+}

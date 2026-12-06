@@ -22,6 +22,7 @@ export async function start(wasmUrl) {
     return id;
   };
   const dispatch = (callback, event) => {
+    if (event.isComposing) return; // IME (masalan, kirill/xitoy) kiritish tugamagan
     const t = event.target ?? {};
     const [vp, vl] = put(typeof t.value === "string" ? t.value : "");
     const [kp, kl] = put(typeof event.key === "string" ? event.key : "");
@@ -54,6 +55,11 @@ export async function start(wasmUrl) {
       const el = nodes[n];
       queueMicrotask(() => el.isConnected && el.focus());
     },
+    set_timeout: (ms, callback) => setTimeout(() => {
+      const [vp, vl] = put("");
+      const [kp, kl] = put("");
+      wasm.nur_dispatch(callback, vp, vl, kp, kl, 0);
+    }, ms),
     release: (n) => { nodes[n] = null; freeIds.push(n); },
     query: (p, l) => {
       const el = document.querySelector(str(p, l));

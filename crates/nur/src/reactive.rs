@@ -50,6 +50,7 @@ struct OwnerData {
     /// Shu owner ichida yaratilgan signallar.
     signals: Vec<SignalKey>,
     cleanups: Vec<Box<dyn FnOnce()>>,
+    contexts: Vec<Rc<dyn Any>>,
 }
 
 /// Avlod (generation) hisoblagichli arena: eski ID qayta ishlatilgan slotga tegib ketmaydi.
@@ -491,6 +492,32 @@ pub fn on_cleanup(f: impl FnOnce() + 'static) {
     });
 }
 
+/// Joriy owner va uning barcha avlodlariga qiymat beradi (Flutter'dagi InheritedWidget).
+pub fn provide_context<T: 'static>(value: T) {
+    rt(|r| {
+        if let Some(o) = r.owner.and_then(|o| r.owner_mut(o)) {
+            o.contexts.push(Rc::new(value));
+        }
+    });
+}
+
+/// Eng yaqin ota-onadan [`provide_context`] bilan berilgan qiymatni topadi.
+pub fn use_context<T: Clone + 'static>() -> Option<T> {
+    let found = rt(|r| {
+        let mut cur = r.owner;
+        while let Some(o) = cur {
+            let data = r.owners.get(o.idx, o.generation)?;
+            if let Some(v) = data.contexts.iter().rev().find(|c| (***c).is::<T>()) {
+                return Some(v.clone());
+            }
+            cur = data.parent;
+        }
+        None
+    })?;
+    // Foydalanuvchi `clone()` kodi runtime qulfidan tashqarida chaqiriladi.
+    (*found).downcast_ref::<T>().cloned()
+}
+
 /// Owner va uning butun pastki daraxtini yo'q qiladi.
 pub fn dispose(o: Owner) {
     let removed = rt(|r| {
@@ -634,6 +661,23 @@ mod tests {
         assert!(cleaned.get());
         assert_eq!(stats(), before);
         let _ = sig; // signal endi yaroqsiz
+    }
+
+    #[test]
+    fn context_is_inherited_by_descendants() {
+        scope_in(None, || {
+            provide_context(42u32);
+            let (_, inner) = scope(|| {
+                provide_context("ichki");
+                scope(|| (use_context::<u32>(), use_context::<&str>())).1
+            });
+            assert_eq!(inner, (Some(42), Some("ichki")));
+            assert_eq!(
+                use_context::<&str>(),
+                None,
+                "ichki qiymat tashqariga chiqmaydi"
+            );
+        });
     }
 
     #[test]

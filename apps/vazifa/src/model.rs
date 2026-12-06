@@ -104,6 +104,53 @@ impl Tasks {
         self.items.len() != before
     }
 
+    /// Vazifani olib tashlaydi va uni o'rni bilan qaytaradi ("Qaytarish" uchun).
+    pub fn take(&mut self, id: u64) -> Option<(usize, Task)> {
+        let index = self.items.iter().position(|t| t.id == id)?;
+        Some((index, self.items.remove(index)))
+    }
+
+    /// Bajarilganlarni olib tashlaydi va ularni o'rinlari bilan qaytaradi.
+    pub fn take_done(&mut self) -> Vec<(usize, Task)> {
+        let mut taken = Vec::new();
+        let mut index = 0;
+        self.items.retain(|t| {
+            let keep = !t.done;
+            if !keep {
+                taken.push((index, t.clone()));
+            }
+            index += 1;
+            keep
+        });
+        taken
+    }
+
+    /// Olib tashlangan vazifani avvalgi joyiga qaytaradi (ID band bo'lsa — hech narsa qilmaydi).
+    pub fn restore(&mut self, index: usize, task: Task) {
+        if self.get(task.id).is_some() {
+            return;
+        }
+        self.next_id = self.next_id.max(task.id + 1);
+        let index = index.min(self.items.len());
+        self.items.insert(index, task);
+    }
+
+    /// Bir nechta vazifani qaytaradi (`take_done` natijasi).
+    pub fn restore_all(&mut self, taken: Vec<(usize, Task)>) {
+        for (index, task) in taken {
+            self.restore(index, task);
+        }
+    }
+
+    /// Bajarilganlik ulushi: 0.0 – 1.0.
+    pub fn progress(&self) -> f32 {
+        if self.items.is_empty() {
+            0.0
+        } else {
+            self.done_count() as f32 / self.items.len() as f32
+        }
+    }
+
     pub fn clear_done(&mut self) -> usize {
         let before = self.items.len();
         self.items.retain(|t| !t.done);
@@ -282,6 +329,38 @@ mod tests {
         assert_eq!(t.get(a).unwrap().title, "yangi");
         assert!(t.remove(a));
         assert!(!t.remove(a));
+    }
+
+    #[test]
+    fn take_and_restore_keep_position() {
+        let mut t = Tasks::default();
+        let a = t.add("a").unwrap();
+        let b = t.add("b").unwrap();
+        t.add("c").unwrap();
+        let (index, task) = t.take(b).unwrap();
+        assert_eq!(index, 1);
+        t.restore(index, task.clone());
+        t.restore(index, task); // takror — e'tiborsiz
+        let titles: Vec<_> = t
+            .visible(Filter::All)
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        assert_eq!(titles, ["a", "b", "c"]);
+
+        t.toggle(a);
+        t.toggle(b);
+        assert!((t.progress() - 2.0 / 3.0).abs() < 1e-6);
+        let taken = t.take_done();
+        assert_eq!(t.len(), 1);
+        t.restore_all(taken);
+        let titles: Vec<_> = t
+            .visible(Filter::All)
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        assert_eq!(titles, ["a", "b", "c"]);
+        assert_eq!(Tasks::default().progress(), 0.0);
     }
 
     #[test]

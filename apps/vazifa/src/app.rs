@@ -1,228 +1,321 @@
-//! Ilova ko'rinishi — Nur uslubida.
+//! Ilova ko'rinishi — Nur widgetlari bilan, Flutter uslubida.
 
 use nur::prelude::*;
 
 use crate::model::{Filter, Task, Tasks};
 
-const STORAGE_KEY: &str = "vazifa";
+const TASKS_KEY: &str = "vazifa";
+const THEME_KEY: &str = "vazifa.theme";
 
-pub fn app() -> El {
-    let tasks = signal(load());
-    let filter = signal(Filter::All);
+/// Ilova holati. `Copy` — istalgan widgetga bemalol uzatiladi.
+#[derive(Clone, Copy)]
+pub struct Store {
+    pub tasks: Signal<Tasks>,
+    pub filter: Signal<Filter>,
+    pub theme: Signal<ThemeMode>,
+}
 
-    // Har o'zgarishda avtomatik saqlash.
-    effect(move || tasks.with(|t| nur::storage::set(STORAGE_KEY, &t.serialize())));
+impl Store {
+    /// Saqlangan holatni yuklaydi va har o'zgarishda avtomatik saqlaydi.
+    fn load() -> Self {
+        let tasks = signal(
+            nur::storage::get(TASKS_KEY)
+                .and_then(|s| Tasks::parse(&s))
+                .unwrap_or_default(),
+        );
+        let theme = signal(
+            nur::storage::get(THEME_KEY)
+                .and_then(|s| ThemeMode::parse(&s))
+                .unwrap_or_default(),
+        );
+        effect(move || tasks.with(|t| nur::storage::set(TASKS_KEY, &t.serialize())));
+        effect(move || nur::storage::set(THEME_KEY, theme.get().as_str()));
+        Self {
+            tasks,
+            filter: signal(Filter::All),
+            theme,
+        }
+    }
+}
 
-    col()
-        .gap(24)
-        .max_width(640)
-        .center_x()
-        .pad_xy(16, 48)
-        .child(header())
-        .child(card().child(composer(tasks)).child(show(
-            move || tasks.with(|t| !t.is_empty()),
-            move || {
-                col()
-                    .child(task_list(tasks, filter))
-                    .child(toolbar(tasks, filter))
-            },
-            || {
-                empty_state(
-                    "Hozircha vazifa yo'q",
-                    "Yuqoriga birinchi vazifangizni yozing",
-                )
-            },
-        )))
-        .child(
-            muted("Tahrirlash uchun nomni ikki marta bosing · Nur UI · Rust → WebAssembly")
-                .text_center(),
+pub fn app() -> impl Widget {
+    let store = Store::load();
+
+    Scaffold::new()
+        .theme_mode(store.theme)
+        .app_bar(
+            AppBar::new()
+                .leading(Icon::new(Icons::CHECKLIST).size(26).color(Color::PRIMARY))
+                .title(Text::new("Vazifa"))
+                .actions((ThemeToggle { theme: store.theme },)),
         )
+        .body(ConstrainedBox::max_width(
+            680,
+            Padding::new(
+                EdgeInsets::symmetric(16, 24),
+                Column::new().spacing(16).children((
+                    Composer { store },
+                    Show::when(move || store.tasks.with(Tasks::is_empty), || EmptyState)
+                        .otherwise(move || TaskBoard { store }),
+                    Text::new("Maslahat: tahrirlash uchun vazifani ikki marta bosing")
+                        .caption()
+                        .align(TextAlign::Center),
+                )),
+            ),
+        ))
 }
 
-fn load() -> Tasks {
-    nur::storage::get(STORAGE_KEY)
-        .and_then(|s| Tasks::parse(&s))
-        .unwrap_or_default()
+/// Mavzu almashtirgich: Tizim → Yorug' → Qorong'i.
+struct ThemeToggle {
+    theme: Signal<ThemeMode>,
 }
 
-fn header() -> El {
-    col()
-        .gap(6)
-        .align_center()
-        .child(h1("Vazifa").style("color", "var(--nur-accent)"))
-        .child(muted("O'zimizning UI tizimimiz — Nur"))
+impl StatelessWidget for ThemeToggle {
+    fn build(self) -> impl Widget {
+        let theme = self.theme;
+        IconButton::new(move || match theme.get() {
+            ThemeMode::System => Icons::CONTRAST,
+            ThemeMode::Light => Icons::SUN,
+            ThemeMode::Dark => Icons::MOON,
+        })
+        .tooltip("Mavzuni almashtirish")
+        .on_pressed(move || theme.update(|t| *t = t.next()))
+    }
 }
 
-/// Yangi vazifa qo'shish qatori.
-fn composer(tasks: Signal<Tasks>) -> El {
-    let draft = signal(String::new());
-    let error = signal(None::<String>);
+/// Yangi vazifa qo'shish kartasi.
+struct Composer {
+    store: Store,
+}
 
-    let submit = move || {
-        let result = Tasks::validate(&draft.get_untracked()).map(str::to_owned);
-        match result {
+impl StatelessWidget for Composer {
+    fn build(self) -> impl Widget {
+        let tasks = self.store.tasks;
+        let draft = signal(String::new());
+        let error = signal(None::<String>);
+
+        let submit = move || match Tasks::validate(&draft.get_untracked()) {
             Ok(title) => {
+                let title = title.to_owned();
                 let _ = tasks.update(|t| t.add(&title));
                 draft.set(String::new());
                 error.set(None);
             }
             Err(e) => error.set(Some(e.to_string())),
-        }
-    };
+        };
 
-    col()
-        .child(
-            row()
-                .gap(8)
-                .pad(12)
-                .border_bottom()
-                .child(when(
-                    move || tasks.with(|t| !t.is_empty()),
+        Card::new().padding(EdgeInsets::all(12)).child(
+            Row::new()
+                .spacing(8)
+                .cross_axis(CrossAxisAlignment::Start)
+                .children((
+                    Expanded::new(
+                        TextField::new(draft)
+                            .hint("Nima qilish kerak?")
+                            .prefix_icon(Icons::ADD)
+                            .max_length(Tasks::MAX_TITLE)
+                            .autofocus()
+                            .error(move || error.get())
+                            .on_changed(move |_| error.set(None))
+                            .on_submitted(move |_| submit()),
+                    ),
+                    FilledButton::new("Qo'shish").large().on_pressed(submit),
+                )),
+        )
+    }
+}
+
+/// Hali vazifa yo'qligidagi ko'rinish.
+struct EmptyState;
+
+impl StatelessWidget for EmptyState {
+    fn build(self) -> impl Widget {
+        Card::new().padding(EdgeInsets::symmetric(24, 48)).child(
+            Column::new()
+                .spacing(10)
+                .cross_axis(CrossAxisAlignment::Center)
+                .children((
+                    Container::new()
+                        .padding(EdgeInsets::all(16))
+                        .color(Color::PRIMARY_SOFT)
+                        .radius(999)
+                        .child(Icon::new(Icons::INBOX).size(32).color(Color::PRIMARY)),
+                    Text::new("Hozircha vazifa yo'q").title(),
+                    Text::new("Yuqoridagi maydonga birinchi vazifangizni yozing")
+                        .caption()
+                        .align(TextAlign::Center),
+                )),
+        )
+    }
+}
+
+/// Vazifalar ro'yxati: sarlavha, jarayon, ro'yxat, filtr.
+struct TaskBoard {
+    store: Store,
+}
+
+impl StatelessWidget for TaskBoard {
+    fn build(self) -> impl Widget {
+        let store = self.store;
+        let (tasks, filter) = (store.tasks, store.filter);
+        let visible = memo(move || tasks.with(|t| t.visible(filter.get())));
+        let messenger = Messenger::of();
+
+        let mut segments = SegmentedButton::new(filter);
+        for (value, label) in Filter::OPTIONS {
+            segments = segments.segment(value, label);
+        }
+
+        let clear_done = move || {
+            let taken = tasks.update(Tasks::take_done);
+            let count = taken.len();
+            let mut taken = Some(taken);
+            messenger.show(
+                SnackBar::new(format!("{count} ta bajarilgan vazifa tozalandi")).action(
+                    "Qaytarish",
                     move || {
-                        button("✓")
-                            .ghost()
-                            .icon()
-                            .aria_label("Hammasini belgilash")
-                            .title("Hammasini belgilash")
-                            .style("color", move || {
-                                if tasks.with(Tasks::all_done) {
-                                    "var(--nur-success)"
-                                } else {
-                                    "var(--nur-muted)"
-                                }
-                            })
-                            .on_click(move || tasks.update(Tasks::toggle_all))
+                        if let Some(taken) = taken.take() {
+                            tasks.update(|t| t.restore_all(taken));
+                        }
                     },
-                ))
-                .child(
-                    text_input(draft)
-                        .placeholder("Nima qilish kerak?")
-                        .aria_label("Yangi vazifa")
-                        .attr("maxlength", Tasks::MAX_TITLE.to_string())
-                        .focused()
-                        .on_input(move |_| error.set(None))
-                        .on_enter(submit),
+                ),
+            );
+        };
+
+        Card::new().child(
+            Column::new().children((
+                Padding::new(
+                    EdgeInsets::ltrb(18, 16, 18, 16),
+                    Column::new().spacing(12).children((
+                        Row::new().spacing(8).children((
+                            Expanded::new(Text::new("Vazifalar").title()),
+                            Chip::new(move || format!("{} faol", tasks.with(Tasks::active_count)))
+                                .primary(),
+                            Chip::new(move || format!("{} tayyor", tasks.with(Tasks::done_count)))
+                                .icon(Icons::CHECK)
+                                .success(),
+                        )),
+                        LinearProgress::new(move || tasks.with(Tasks::progress)),
+                    )),
+                ),
+                Divider::new(),
+                ListView::builder(
+                    move || visible.get(),
+                    |task: &Task| task.id,
+                    move |task| TaskTile { task, store },
+                ),
+                Show::when(
+                    move || visible.with(Vec::is_empty),
+                    move || {
+                        Padding::all(
+                            28,
+                            Text::new(match filter.get_untracked() {
+                                Filter::Done => "Hali bajarilgan vazifa yo'q",
+                                _ => "Hammasi bajarilgan — barakalla!",
+                            })
+                            .caption()
+                            .align(TextAlign::Center),
+                        )
+                    },
+                ),
+                Divider::new(),
+                Padding::new(
+                    EdgeInsets::symmetric(12, 10),
+                    Row::new()
+                        .spacing(8)
+                        .main_axis(MainAxisAlignment::SpaceBetween)
+                        .children((
+                            segments,
+                            IconButton::new(Icons::SWEEP)
+                                .tooltip("Bajarilganlarni tozalash")
+                                .enabled(move || tasks.with(|t| t.done_count() > 0))
+                                .on_pressed(clear_done),
+                        )),
+                ),
+            )),
+        )
+    }
+}
+
+/// Bitta vazifa qatori.
+struct TaskTile {
+    task: Task,
+    store: Store,
+}
+
+impl StatelessWidget for TaskTile {
+    fn build(self) -> impl Widget {
+        let Task { id, title, done } = self.task;
+        let tasks = self.store.tasks;
+        let messenger = Messenger::of();
+        let editing = signal(false);
+        let draft = signal(title.clone());
+
+        let delete = move || {
+            if let Some((index, task)) = tasks.update(|t| t.take(id)) {
+                let message = format!("«{}» o'chirildi", task.title);
+                messenger.show(SnackBar::new(message).action("Qaytarish", move || {
+                    tasks.update(|t| t.restore(index, task.clone()));
+                }));
+            }
+        };
+        let commit = move || {
+            if !editing.get_untracked() {
+                return; // Enter va blur ikkalasi kelsa — bir marta
+            }
+            editing.set(false);
+            let new_title = draft.get_untracked();
+            if new_title.trim().is_empty() {
+                delete();
+            } else {
+                let _ = tasks.update(|t| t.rename(id, &new_title));
+            }
+        };
+        let cancel = {
+            let title = title.clone();
+            move || {
+                draft.set(title.clone());
+                editing.set(false);
+            }
+        };
+
+        ListTile::new()
+            .leading(
+                Checkbox::new(done)
+                    .semantic_label("Bajarildi")
+                    .on_changed(move |_| {
+                        tasks.update(|t| t.toggle(id));
+                    }),
+            )
+            .title(
+                Show::when(
+                    move || editing.get(),
+                    move || {
+                        TextField::new(draft)
+                            .dense()
+                            .autofocus()
+                            .max_length(Tasks::MAX_TITLE)
+                            .on_submitted(move |_| commit())
+                            .on_escape(cancel.clone())
+                            .on_blur(commit)
+                    },
                 )
-                .child(button("Qo'shish").primary().on_click(submit)),
-        )
-        .child(when(
-            move || error.with(Option::is_some),
-            move || alert(move || error.get().unwrap_or_default()),
-        ))
-}
-
-fn task_list(tasks: Signal<Tasks>, filter: Signal<Filter>) -> El {
-    let visible = memo(move || tasks.with(|t| t.visible(filter.get())));
-
-    el("ul")
-        .style("list-style", "none")
-        .style("margin", "0")
-        .style("padding", "0")
-        .child(each(
-            move || visible.get(),
-            |t: &Task| t.id,
-            move |t| task_row(t, tasks),
-        ))
-        .child(when(
-            move || visible.with(Vec::is_empty),
-            || {
-                el("li")
-                    .class("nur-empty")
-                    .child(muted("Bu bo'limda vazifa yo'q"))
-            },
-        ))
-}
-
-fn task_row(task: Task, tasks: Signal<Tasks>) -> El {
-    let id = task.id;
-    let editing = signal(false);
-    let draft = signal(task.title.clone());
-    let original = task.title.clone();
-
-    let restore = original.clone();
-    let commit = move || {
-        if !editing.get_untracked() {
-            return; // Enter va blur ikkalasi kelsa — bir marta
-        }
-        editing.set(false);
-        let title = draft.get_untracked();
-        if title.trim().is_empty() {
-            tasks.update(|t| t.remove(id));
-        } else if tasks.update(|t| t.rename(id, &title)).is_err() {
-            draft.set(restore.clone());
-        }
-    };
-    let cancel = move || {
-        draft.set(original.clone());
-        editing.set(false);
-    };
-
-    let title = task.title.clone();
-    let done = task.done;
-
-    el("li")
-        .class("nur-row")
-        .gap(12)
-        .pad_xy(16, 10)
-        .border_bottom()
-        .style("min-height", "56px")
-        .child(checkbox(done).aria_label("Bajarildi").on_toggle(move |_| {
-            tasks.update(|t| t.toggle(id));
-        }))
-        .child(show(
-            move || editing.get(),
-            move || {
-                text_input(draft)
-                    .aria_label("Vazifani tahrirlash")
-                    .focused()
-                    .on_enter(commit.clone())
-                    .on_escape(cancel.clone())
-                    .on_blur(commit.clone())
-            },
-            move || {
-                span(title.clone())
-                    .grow()
-                    .title("Tahrirlash uchun ikki marta bosing")
-                    .style("overflow-wrap", "anywhere")
-                    .style("cursor", "text")
-                    .style(
-                        "text-decoration",
-                        if done { "line-through" } else { "none" },
-                    )
-                    .style("color", if done { "var(--nur-muted)" } else { "inherit" })
-                    .on_dblclick(move || editing.set(true))
-            },
-        ))
-        .child(
-            button("×")
-                .ghost()
-                .icon()
-                .small()
-                .danger()
-                .aria_label("O'chirish")
-                .on_click(move || {
-                    tasks.update(|t| t.remove(id));
-                }),
-        )
-}
-
-fn toolbar(tasks: Signal<Tasks>, filter: Signal<Filter>) -> El {
-    row()
-        .gap(8)
-        .wrap()
-        .justify_between()
-        .pad_xy(12, 10)
-        .child(muted(move || {
-            format!("{} ta faol", tasks.with(Tasks::active_count))
-        }))
-        .child(segmented(&Filter::OPTIONS, filter).full_on_mobile())
-        .child(
-            button(move || format!("Tozalash ({})", tasks.with(Tasks::done_count)))
-                .ghost()
-                .small()
-                .disabled(move || tasks.with(|t| t.done_count() == 0))
-                .on_click(move || {
-                    tasks.update(Tasks::clear_done);
-                }),
-        )
+                .otherwise(move || Text::new(title.clone()).strikethrough(done)),
+            )
+            .on_double_tap(move || editing.set(true))
+            .trailing((
+                Show::when(
+                    move || !editing.get(),
+                    move || {
+                        IconButton::new(Icons::EDIT)
+                            .tooltip("Tahrirlash")
+                            .on_pressed(move || editing.set(true))
+                    },
+                ),
+                IconButton::new(Icons::DELETE)
+                    .tooltip("O'chirish")
+                    .danger()
+                    .on_pressed(delete),
+            ))
+    }
 }

@@ -40,6 +40,8 @@ pub trait Backend {
     fn focus(&self, node: NodeId);
     /// Tugun boshqa ishlatilmaydi — platforma resursini bo'shatish mumkin.
     fn release(&self, node: NodeId);
+    /// `ms` millisekunddan keyin `callback`ni bir marta chaqiradi.
+    fn set_timeout(&self, ms: u32, callback: u32);
     fn query(&self, selector: &str) -> Option<NodeId>;
     fn add_stylesheet(&self, css: &str);
     fn storage_get(&self, key: &str) -> Option<String>;

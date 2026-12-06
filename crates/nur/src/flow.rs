@@ -8,7 +8,7 @@ use std::hash::Hash;
 
 use crate::backend::{self, LogLevel, NodeId};
 use crate::reactive::{Owner, current_owner, dispose, effect, scope_in, untrack};
-use crate::view::{IntoView, View, create_node};
+use crate::view::{View, Widget, create_node};
 
 /// Shart bo'yicha ikki ko'rinishdan birini ko'rsatadi.
 /// Shart qiymati o'zgargandagina tarmoq qayta quriladi.
@@ -18,8 +18,8 @@ pub fn show<A, B>(
     otherwise: impl Fn() -> B + 'static,
 ) -> View
 where
-    A: IntoView,
-    B: IntoView,
+    A: Widget,
+    B: Widget,
 {
     let region = create_node("nur-r");
     let parent = current_owner();
@@ -51,10 +51,7 @@ where
 }
 
 /// Shart rost bo'lganda ko'rsatadi, aks holda hech narsa.
-pub fn when<A: IntoView>(
-    cond: impl Fn() -> bool + 'static,
-    then: impl Fn() -> A + 'static,
-) -> View {
+pub fn when<A: Widget>(cond: impl Fn() -> bool + 'static, then: impl Fn() -> A + 'static) -> View {
     show(cond, then, || ())
 }
 
@@ -79,7 +76,7 @@ pub fn each<T, K, V>(
 where
     T: Clone + PartialEq + 'static,
     K: Eq + Hash + Clone + 'static,
-    V: IntoView,
+    V: Widget,
 {
     let region = create_node("nur-r");
     let parent = current_owner();

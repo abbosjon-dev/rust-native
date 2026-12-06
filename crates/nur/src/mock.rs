@@ -46,6 +46,8 @@ struct Dom {
     stylesheets: Vec<String>,
     logs: Vec<(LogLevel, String)>,
     focused: Option<NodeId>,
+    now: u64,
+    timers: Vec<(u64, u32)>,
 }
 
 impl Dom {
@@ -216,6 +218,10 @@ impl MockBackend {
         })
     }
 
+    pub fn by_attr(&self, name: &str, value: &str) -> Vec<NodeId> {
+        self.find(|_, attrs| attrs.get(name).map(String::as_str) == Some(value))
+    }
+
     pub fn by_tag(&self, tag: &str) -> Vec<NodeId> {
         self.find(|t, _| t == tag)
     }
@@ -289,6 +295,30 @@ impl MockBackend {
         for cb in callbacks {
             events::dispatch(cb, &data);
         }
+    }
+
+    /// Vaqtni `ms` ga oldinga suradi va muddati kelgan taymerlarni bajaradi.
+    pub fn advance(&self, ms: u64) {
+        let target = self.dom.borrow().now + ms;
+        loop {
+            let due = {
+                let mut dom = self.dom.borrow_mut();
+                dom.timers.sort_by_key(|t| t.0);
+                match dom.timers.first() {
+                    Some(&(at, cb)) if at <= target => {
+                        dom.timers.remove(0);
+                        dom.now = at;
+                        Some(cb)
+                    }
+                    _ => None,
+                }
+            };
+            match due {
+                Some(cb) => events::dispatch(cb, &Event::default()),
+                None => break,
+            }
+        }
+        self.dom.borrow_mut().now = target;
     }
 
     pub fn click(&self, id: NodeId) {
@@ -446,6 +476,12 @@ impl Backend for MockBackend {
         let n = dom.node_mut(node);
         assert!(!n.released, "mock: tugun ikki marta bo'shatildi");
         n.released = true;
+    }
+
+    fn set_timeout(&self, ms: u32, callback: u32) {
+        let mut dom = self.dom.borrow_mut();
+        let at = dom.now + u64::from(ms);
+        dom.timers.push((at, callback));
     }
 
     fn query(&self, selector: &str) -> Option<NodeId> {
