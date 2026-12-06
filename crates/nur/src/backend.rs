@@ -1,0 +1,66 @@
+//! # Platforma qatlami
+//!
+//! Nur hech qachon DOM yoki OS API'ni to'g'ridan-to'g'ri chaqirmaydi — faqat shu
+//! [`Backend`] trait orqali. Yangi platforma qo'shish = shu traitni amalga oshirish:
+//!
+//! - [`crate::web`] — brauzer (WebAssembly + kichik JS ko'prik)
+//! - [`crate::mock`] — xotiradagi daraxt: testlar va server tomonda HTML render
+//! - kelajakda: Windows / macOS / Linux / Android / iOS uchun native backendlar
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Platformadagi tugun (element yoki matn) identifikatori.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct NodeId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LogLevel {
+    Info = 0,
+    Warn = 1,
+    Error = 2,
+}
+
+pub trait Backend {
+    fn create_element(&self, tag: &str) -> NodeId;
+    fn create_text(&self, text: &str) -> NodeId;
+    fn set_text(&self, node: NodeId, text: &str);
+    fn set_attribute(&self, node: NodeId, name: &str, value: &str);
+    fn remove_attribute(&self, node: NodeId, name: &str);
+    /// Element xossasi (`value` kabi) — atributdan farqli, joriy holatni o'zgartiradi.
+    fn set_property(&self, node: NodeId, name: &str, value: &str);
+    fn set_bool_property(&self, node: NodeId, name: &str, value: bool);
+    fn set_style(&self, node: NodeId, name: &str, value: &str);
+    fn append_child(&self, parent: NodeId, child: NodeId);
+    fn insert_before(&self, parent: NodeId, child: NodeId, before: NodeId);
+    /// Tugunni otasidan ajratadi.
+    fn remove(&self, node: NodeId);
+    /// Voqea kelganda [`crate::events::dispatch`] `callback` bilan chaqirilishi kerak.
+    fn listen(&self, node: NodeId, event: &str, callback: u32);
+    fn focus(&self, node: NodeId);
+    /// Tugun boshqa ishlatilmaydi — platforma resursini bo'shatish mumkin.
+    fn release(&self, node: NodeId);
+    fn query(&self, selector: &str) -> Option<NodeId>;
+    fn add_stylesheet(&self, css: &str);
+    fn storage_get(&self, key: &str) -> Option<String>;
+    fn storage_set(&self, key: &str, value: &str);
+    fn log(&self, level: LogLevel, message: &str);
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Rc<dyn Backend>>> = const { RefCell::new(None) };
+}
+
+/// Joriy oqim uchun backendni o'rnatadi.
+pub fn install(backend: Rc<dyn Backend>) {
+    CURRENT.with(|c| *c.borrow_mut() = Some(backend));
+}
+
+/// Joriy backend. Qulf darhol bo'shatiladi — qayta kirish (reentrancy) xavfsiz.
+pub fn current() -> Rc<dyn Backend> {
+    CURRENT.with(|c| {
+        c.borrow()
+            .clone()
+            .expect("nur: backend o'rnatilmagan (nur::start! yoki mock::MockBackend::install())")
+    })
+}

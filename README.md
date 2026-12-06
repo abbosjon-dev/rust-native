@@ -1,99 +1,112 @@
-# rust-native — bitta Rust kodi, 6 ta platforma
+# rust-native — Nur UI
 
-**Vazifa** — Rust va [Dioxus](https://dioxuslabs.com) asosidagi namunaviy ilova.
-Bitta kod bazasidan quyidagilar uchun yig'iladi:
+**Nur** — Rust'da 0 dan yozilgan o'zimizning UI tizimimiz. Tashqi kutubxona yo'q:
+`crates/nur/Cargo.toml` dagi `[dependencies]` bo'limi bo'sh. Reaktivlik, ko'rinish
+qurish, komponentlar, mavzu va platforma qatlami — hammasi shu repoda.
 
-| Platforma | Buyruq | Natija |
-|---|---|---|
-| 🌐 Web | `dx serve --platform web` | WASM, brauzerda |
-| 🪟 Windows | `dx bundle --platform desktop` | `.exe` / `.msi` |
-| 🍎 macOS | `dx bundle --platform desktop` | `.app` / `.dmg` |
-| 🐧 Linux | `dx bundle --platform desktop` | `.deb` / AppImage |
-| 🤖 Android | `dx serve --platform android` | `.apk` |
-| 📱 iOS | `dx serve --platform ios` | `.app` (simulator / qurilma) |
+Rust kodi mashina kodiga kompilyatsiya qilinadi. Hozir birinchi platforma — **Web**
+(WebAssembly). Arxitektura boshqa OS'lar uchun ham tayyorlangan (pastda).
 
-| Web | Mobil (390px) | Linux desktop |
-|---|---|---|
-| ![web](docs/web.png) | ![mobil](docs/mobile.png) | ![linux](docs/linux.png) |
+| Web (yorug') | Telefon (qorong'i) |
+|---|---|
+| ![web](docs/web-light.png) | ![mobil](docs/mobile-dark.png) |
+
+## Tez boshlash
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo xtask serve          # build + http://127.0.0.1:8080
+cargo test --workspace     # barcha testlar (brauzer kerak emas)
+```
+
+`cargo xtask build` — `dist/vazifa/` ga tayyor sayt (`index.html`, `nur.js`, `app.wasm`)
+chiqaradi. Uni istalgan statik hostingga yuklash mumkin. `wasm-opt` o'rnatilgan bo'lsa,
+fayl avtomatik qo'shimcha siqiladi.
+
+## Yozish uslubi
+
+```rust
+use nur::prelude::*;
+
+fn app() -> El {
+    let count = signal(0);
+
+    col().gap(12).pad(24)
+        .child(h1(move || format!("Hisob: {}", count.get())))
+        .child(
+            row().gap(8)
+                .child(button("−1").on_click(move || count.update(|n| *n -= 1)))
+                .child(button("+1").primary().on_click(move || count.update(|n| *n += 1))),
+        )
+        .child(when(move || count.get() > 10, || badge("Katta son!")))
+}
+
+nur::start!(app);
+```
+
+Qoidalar:
+
+- **Zanjirli builder.** Har bir metod elementni qaytaradi: `col().gap(12).child(...)`.
+- **Statik yoki reaktiv.** `"matn"` bir marta yoziladi. `move || ...` reaktiv bo'ladi
+  va faqat o'sha joy yangilanadi. Virtual DOM yo'q, butun sahifa qayta chizilmaydi.
+- **`Signal` — `Copy`.** Closure'larga `move` bilan bemalol uzatiladi.
+- **Boshqaruv oqimi:** `show(shart, ha, yo'q)`, `when(shart, ha)`,
+  `each(ro'yxat, kalit, chizish)`.
+- **Xotira avtomatik tozalanadi.** Ekrandan olingan qism o'zining signallari,
+  effektlari, voqea ishlovchilari va DOM tugunlari bilan birga yo'q qilinadi.
 
 ## Arxitektura
 
 ```
-crates/
-├── core/        # vazifa-core — sof biznes mantiq (UI yo'q, I/O yo'q, 100% test)
-└── app/         # vazifa — Dioxus UI + platformaga xos saqlash
-    ├── src/main.rs         # kirish nuqtasi, App komponenti
-    ├── src/components/     # UI komponentlari
-    ├── src/storage.rs      # Web: localStorage · Desktop/Mobil: JSON fayl
-    └── assets/main.css     # yorug'/qorong'i mavzu, mobil safe-area
+crates/nur/                 ← UI tizimi (framework)
+├── src/reactive.rs         signal, effect, memo, batch, egalik daraxti
+├── src/view.rs             El builder, text, IntoView, statik/reaktiv xossalar
+├── src/flow.rs             show / when / each (kalitli ro'yxat)
+├── src/ui.rs               komponentlar: button, text_input, checkbox, card, segmented…
+├── src/theme.rs            ranglar → CSS o'zgaruvchilari, yorug'/qorong'i rejim
+├── src/backend.rs          Backend trait — platforma abstraksiyasi
+├── src/web.rs              brauzer backendi (FFI, wasm-bindgen'siz)
+├── src/mock.rs             xotiradagi DOM: testlar va SSR
+└── js/nur.js               ~100 qatorli JS ko'prik (DOM amallari)
+
+apps/vazifa/                ← namunaviy ilova
+├── src/model.rs            sof mantiq (UI'siz)
+├── src/app.rs              ko'rinish
+└── tests/ui.rs             UI testlari (mock DOM'da)
+
+xtask/                      ← build va lokal server (faqat std)
 ```
 
-**Asosiy qoida:** barcha mantiq `core` ichida yoziladi. U hech narsaga bog'liq emas,
-shuning uchun har bir platformada bir xil ishlaydi va `cargo test` bilan tekshiriladi.
-`app` faqat ko'rsatadi va foydalanuvchi harakatlarini `core`ga uzatadi.
+Qatlamlar qat'iy ajratilgan:
 
-## O'rnatish
-
-```bash
-# 1. Rust
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-# 2. Dioxus CLI
-cargo install dioxus-cli --version "^0.7" --locked
-# (tezroq: cargo binstall dioxus-cli)
+```
+  ilova (apps/*)        model.rs  ──  app.rs
+                                         │  builder uslubi
+  Nur UI                  ui · theme · view · flow
+                                         │
+                               reactive (signal/effect)
+                                         │  Backend trait
+  platforma           web.rs (WASM)   mock.rs (test)   …kelajakda native
 ```
 
-Platformaga qarab qo'shimcha:
+### Boshqa OS'larga yo'l
 
-- **Web:** `rustup target add wasm32-unknown-unknown`
-- **Linux:** `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev`
-- **Windows:** WebView2 (Windows 10/11 da allaqachon bor)
-- **macOS / iOS:** Xcode + `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`
-- **Android:** Android Studio (SDK + NDK), `ANDROID_HOME` va `ANDROID_NDK_HOME`
-  o'zgaruvchilari, hamda `rustup target add aarch64-linux-android x86_64-linux-android`
+Nur hech qachon DOM'ni to'g'ridan-to'g'ri chaqirmaydi, faqat `Backend` trait orqali
+ishlaydi (19 ta metod: element yaratish, xossa, voqea, ombor…). Yangi platforma
+qo'shish uchun shu traitni amalga oshirish kifoya. Ilova kodi va UI tizimi o'zgarmaydi.
 
-## Ishga tushirish
+| Platforma | Holat | Reja |
+|---|---|---|
+| Web (WASM) | ✅ ishlaydi | — |
+| Test / SSR | ✅ `mock` backend | — |
+| Windows / macOS / Linux | ⏳ | o'z layout + GPU renderer (`wgpu`) yoki tizim webview'i |
+| Android / iOS | ⏳ | xuddi shu renderer + platforma oynasi/kiritish |
 
-`dx` buyruqlari `crates/app` papkasidan ishga tushiriladi:
+## Sifat
 
-```bash
-cd crates/app
-dx serve --platform desktop   # joriy OS uchun (hot-reload bilan)
-dx serve --platform web       # http://localhost:8080
-dx serve --platform android   # emulator yoki ulangan telefon
-dx serve --platform ios       # iOS simulator (faqat macOS da)
-```
-
-Release yig'ish (natija `target/dx/vazifa/release/...` ichida):
-
-```bash
-dx bundle --platform web --release
-dx bundle --platform desktop --release
-dx bundle --platform android --release
-dx bundle --platform ios --release
-```
-
-## Test va sifat
-
-```bash
-cargo test --workspace
-cargo clippy -p vazifa --features desktop -- -D warnings
-cargo fmt --all
-```
-
-GitHub Actions (`.github/workflows/ci.yml`) har push'da: fmt, clippy, testlar,
-WASM tekshiruvi, Windows/macOS/Linux release build va Android/iOS kompilyatsiyasi.
-
-## Nega Dioxus?
-
-| | Dioxus | Tauri | Slint | egui |
-|---|---|---|---|---|
-| Hammasi Rust'da (UI ham) | ✅ | ❌ (UI JS/HTML) | ✅ (`.slint` DSL) | ✅ |
-| Web + Desktop + Android + iOS | ✅ | ✅ | ✅ | ⚠️ mobil zaif |
-| Hot-reload | ✅ | ✅ | ✅ | ❌ |
-| React'ga o'xshash, o'rganish oson | ✅ | — | — | — |
-
-Desktop/mobilda Dioxus tizimning webview'idan foydalanadi (ilova hajmi kichik,
-Electron'dagidek brauzer qo'shib yuborilmaydi). Agar webview'siz, to'liq GPU
-rendering kerak bo'lsa — `dioxus/native` (Blitz) yoki Slint'ga o'tish mumkin;
-`core` crate o'zgarmaydi.
+- `cargo test --workspace`: reaktiv yadro, ko'rinish/ro'yxat algoritmlari, ilova
+  mantig'i va to'liq UI stsenariylari (qo'shish, tahrirlash, filtr, saqlash).
+  Xotira oqishi ham tekshiriladi: 250 ta amaldan keyin tugunlar, ishlovchilar va
+  signallar soni boshlang'ich holatga qaytadi.
+- `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`.
+- CI: `.github/workflows/ci.yml`.

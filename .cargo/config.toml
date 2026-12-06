@@ -1,0 +1,3 @@
+[alias]
+# `cargo xtask build` / `cargo xtask serve`
+xtask = "run --quiet -p xtask --"

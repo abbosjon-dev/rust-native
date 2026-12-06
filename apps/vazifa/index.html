@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Vazifa — Nur UI</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b5bd6'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; }
+      #app:empty::before { content: "Yuklanmoqda…"; display: block; padding: 48px; text-align: center; opacity: .5; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <noscript>Bu ilova ishlashi uchun JavaScript yoqilgan bo'lishi kerak.</noscript>
+    <script type="module">
+      import { start } from "./nur.js";
+      start("./app.wasm").catch((e) => {
+        document.getElementById("app").textContent = "Ilovani yuklab bo'lmadi: " + e;
+        console.error(e);
+      });
+    </script>
+  </body>
+</html>

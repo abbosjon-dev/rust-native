@@ -1,0 +1,16 @@
+[package]
+name = "vazifa"
+description = "Nur UI'da yozilgan namunaviy ilova"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nur.workspace = true
+
+[lints]
+workspace = true

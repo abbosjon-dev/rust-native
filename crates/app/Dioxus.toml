@@ -1,9 +1,0 @@
-[application]
-name = "vazifa"
-
-[web.app]
-title = "Vazifa — Rust cross-platform"
-
-[bundle]
-identifier = "uz.rustnative.vazifa"
-publisher = "rust-native"

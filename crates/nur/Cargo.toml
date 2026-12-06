@@ -1,0 +1,13 @@
+[package]
+name = "nur"
+description = "Nur — Rust uchun o'zimizning reaktiv UI tizimimiz (tashqi bog'liqliksiz)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Diqqat: [dependencies] bo'sh — hammasi 0 dan yozilgan.
+[dependencies]
+
+[lints]
+workspace = true
