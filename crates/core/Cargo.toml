@@ -1,0 +1,11 @@
+[package]
+name = "vazifa-core"
+description = "Platformaga bog'liq bo'lmagan biznes mantiq (UI yo'q, I/O yo'q)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
