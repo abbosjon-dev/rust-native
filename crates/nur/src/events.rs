@@ -12,6 +12,10 @@ pub struct Event {
     pub key: String,
     /// Checkbox holati.
     pub checked: bool,
+    /// Bosish ichkaridagi boshqa interaktiv element (tugma, maydon, checkbox...)
+    /// ustida bo'ldi — u "o'ziniki" qilib oldi. Flutter'dagi gesture arena kabi:
+    /// eng ichki boshqaruv elementi g'olib. `on_click` bunday voqealarni o'tkazib yuboradi.
+    pub claimed: bool,
 }
 
 type Handler = Box<dyn FnMut(&Event)>;

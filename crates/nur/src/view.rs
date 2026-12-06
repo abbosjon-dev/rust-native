@@ -320,12 +320,22 @@ impl El {
         self
     }
 
+    /// Bosilganda. Ichkaridagi boshqa tugma/maydon bosilsa chaqirilmaydi
+    /// ([`Event::claimed`]).
     pub fn on_click(self, mut f: impl FnMut() + 'static) -> Self {
-        self.on("click", move |_| f())
+        self.on("click", move |e| {
+            if !e.claimed {
+                f()
+            }
+        })
     }
 
     pub fn on_dblclick(self, mut f: impl FnMut() + 'static) -> Self {
-        self.on("dblclick", move |_| f())
+        self.on("dblclick", move |e| {
+            if !e.claimed {
+                f()
+            }
+        })
     }
 
     pub fn on_blur(self, mut f: impl FnMut() + 'static) -> Self {

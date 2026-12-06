@@ -1,14 +1,14 @@
 //! Sahifa tuzilmasi va Material uslubidagi widgetlar.
 
 use super::icon::{Icon, IconData};
-use super::messenger::Messenger;
+use super::navigator::{BackButton, RouteInfo};
 use super::style::EdgeInsets;
 use super::{Child, Children, lazy};
 use crate::reactive::Signal;
 use crate::theme::ThemeMode;
 use crate::view::{IntoProp, View, Widget, el, text};
 
-/// Sahifa skeleti: yuqori panel, asosiy qism, suzuvchi tugma va xabarlar (SnackBar).
+/// Sahifa skeleti: yuqori panel, asosiy qism va suzuvchi tugma.
 ///
 /// ```ignore
 /// Scaffold::new()
@@ -44,6 +44,7 @@ impl Scaffold {
     }
 
     /// Yorug'/qorong'i rejimni boshqaradi (standart: tizim sozlamasi).
+    /// Ko'p sahifali ilovada buni [`super::App::theme_mode`] da bering.
     pub fn theme_mode(mut self, mode: Signal<ThemeMode>) -> Self {
         self.theme_mode = Some(mode);
         self
@@ -52,10 +53,10 @@ impl Scaffold {
 
 impl Widget for Scaffold {
     fn into_view(self) -> View {
-        let mut root = el("div").class("nur-scaffold");
         if let Some(mode) = self.theme_mode {
-            root = root.attr("data-theme", move || mode.get().as_str());
+            super::app::follow_theme(mode);
         }
+        let mut root = el("div").class("nur-scaffold");
         if let Some(app_bar) = self.app_bar {
             root = root.child(app_bar());
         }
@@ -67,24 +68,41 @@ impl Widget for Scaffold {
         if let Some(fab) = self.fab {
             root = root.child(fab());
         }
-        if let Some(messenger) = Messenger::try_of() {
-            root = root.child(messenger.host());
-        }
         root.into_view()
     }
 }
 
 /// Sahifa yuqorisidagi panel: chapda `leading`, sarlavha, o'ngda `actions`.
-#[derive(Default)]
+///
+/// Ichki sahifada (`Navigator`da bosh sahifa emas) `leading` berilmasa,
+/// Flutter'dagidek avtomatik "Orqaga" tugmasi qo'yiladi.
 pub struct AppBar {
     leading: Option<Child>,
     title: Option<Child>,
     actions: Vec<Child>,
+    imply_leading: bool,
+}
+
+impl Default for AppBar {
+    fn default() -> Self {
+        Self {
+            leading: None,
+            title: None,
+            actions: Vec::new(),
+            imply_leading: true,
+        }
+    }
 }
 
 impl AppBar {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `false` — avtomatik "Orqaga" tugmasini qo'ymaslik.
+    pub fn automatically_imply_leading(mut self, value: bool) -> Self {
+        self.imply_leading = value;
+        self
     }
 
     pub fn leading(mut self, widget: impl Widget + 'static) -> Self {
@@ -106,7 +124,11 @@ impl AppBar {
 impl Widget for AppBar {
     fn into_view(self) -> View {
         let mut root = el("header").class("nur-appbar");
-        if let Some(leading) = self.leading {
+        let leading = self.leading.or_else(|| {
+            let inner = self.imply_leading && RouteInfo::of().is_some_and(|r| r.depth > 0);
+            inner.then(|| lazy(BackButton))
+        });
+        if let Some(leading) = leading {
             root = root.child(el("div").class("nur-appbar__leading").child(leading()));
         }
         let mut title = el("div").class("nur-appbar__title");
@@ -210,11 +232,19 @@ impl Widget for ListTile {
     fn into_view(self) -> View {
         let mut root = el("div").class("nur-tile");
         if let Some(f) = self.on_tap {
+            // Ichkaridagi tugma/checkbox bosilsa — qator emas, o'sha element ishlaydi.
+            let f = std::rc::Rc::new(std::cell::RefCell::new(f));
+            let on_key = f.clone();
             root = root
                 .class("nur-tile--tap")
                 .attr("tabindex", "0")
                 .attr("role", "button")
-                .on_click(f);
+                .on_click(move || (f.borrow_mut())())
+                .on("keydown", move |e| {
+                    if !e.claimed && matches!(e.key.as_str(), "Enter" | " ") {
+                        (on_key.borrow_mut())()
+                    }
+                });
         }
         if let Some(f) = self.on_double_tap {
             root = root.on_dblclick(f);

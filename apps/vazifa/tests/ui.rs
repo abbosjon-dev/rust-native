@@ -31,7 +31,7 @@ fn titles(dom: &MockBackend) -> Vec<String> {
 fn button(dom: &MockBackend, label: &str) -> NodeId {
     dom.by_attr("aria-label", label)
         .into_iter()
-        .next()
+        .find(|b| dom.is_visible(*b))
         .unwrap_or_else(|| panic!("tugma topilmadi: {label}"))
 }
 
@@ -99,32 +99,133 @@ fn add_button_works_like_enter() {
     assert_eq!(titles(&dom), ["Tugma orqali"]);
 }
 
+/// Ko'rinib turgan sahifaning sarlavhasi.
+fn page_title(dom: &MockBackend) -> String {
+    dom.by_class("nur-appbar__title")
+        .into_iter()
+        .find(|t| dom.is_visible(*t))
+        .map(|t| dom.text(t))
+        .unwrap_or_default()
+}
+
+fn open_task(dom: &MockBackend, title: &str) {
+    dom.click(dom.by_text(title).expect("vazifa ro'yxatda"));
+    assert_eq!(page_title(dom), "Vazifa");
+}
+
+/// Vazifa sahifasidagi nom maydoni.
+fn editor(dom: &MockBackend) -> NodeId {
+    dom.by_class("nur-field__input")
+        .into_iter()
+        .find(|n| dom.is_visible(*n))
+        .unwrap()
+}
+
 #[test]
-fn edit_via_double_tap_and_edit_button() {
+fn task_page_rename_toggle_and_back() {
     let dom = start();
     add(&dom, "Eski nom");
+    open_task(&dom, "Eski nom");
+    assert_eq!(dom.url(), "#/vazifa/0");
+    let field = editor(&dom);
+    assert_eq!(dom.prop(field, "value").as_deref(), Some("Eski nom"));
 
-    dom.dblclick(dom.by_class("nur-tile")[0]);
-    let edit = dom.by_class("nur-field__input")[1];
-    assert_eq!(dom.focused(), Some(edit));
-    dom.input(edit, "Yangi nom");
-    dom.key(edit, "Enter");
-    dom.blur(edit); // ikkinchi marta saqlamasligi kerak
+    // Enter — saqlash.
+    dom.input(field, "Yangi nom");
+    dom.key(field, "Enter");
+    assert_eq!(snackbar(&dom).as_deref(), Some("Saqlandi"));
     assert_eq!(titles(&dom), ["Yangi nom"]);
 
-    // Escape — bekor qilish (tahrirlash tugmasi orqali)
-    dom.click(button(&dom, "Tahrirlash"));
-    let edit = dom.by_class("nur-field__input")[1];
-    dom.input(edit, "keraksiz");
-    dom.key(edit, "Escape");
+    // Escape — bekor qilish, blur bilan saqlanmaydi.
+    dom.input(field, "keraksiz");
+    dom.key(field, "Escape");
+    dom.blur(field);
+    assert_eq!(titles(&dom), ["Yangi nom"]);
+    assert_eq!(dom.prop(field, "value").as_deref(), Some("Yangi nom"));
+
+    // Bo'sh nom — xato, saqlanmaydi.
+    dom.input(field, "  ");
+    dom.blur(field);
+    assert_eq!(
+        dom.text(dom.by_class("nur-field__error")[0]),
+        "Vazifa nomini yozing"
+    );
     assert_eq!(titles(&dom), ["Yangi nom"]);
 
-    // Blur — saqlash
-    dom.click(button(&dom, "Tahrirlash"));
-    let edit = dom.by_class("nur-field__input")[1];
-    dom.input(edit, "Blur bilan");
-    dom.blur(edit);
-    assert_eq!(titles(&dom), ["Blur bilan"]);
+    // Switch bosh sahifadagi checkbox bilan bir xil holatni boshqaradi.
+    dom.toggle(dom.by_class("nur-switch")[0]);
+    assert!(dom.html().contains("Vazifa bajarilgan"));
+    assert!(dom.html().contains("1 tayyor"));
+
+    // AppBar'dagi avtomatik "Orqaga" tugmasi.
+    dom.click(button(&dom, "Orqaga"));
+    dom.advance(0);
+    assert_eq!(page_title(&dom), "Vazifa");
+    assert!(dom.is_visible(composer(&dom)), "bosh sahifa qaytdi");
+    assert_eq!(dom.url(), "");
+}
+
+#[test]
+fn checkbox_and_delete_in_tile_do_not_open_page() {
+    let dom = start();
+    add(&dom, "a");
+    dom.click(dom.by_class("nur-checkbox")[0]);
+    dom.click(button(&dom, "O'chirish"));
+    assert!(dom.is_visible(composer(&dom)));
+    assert_eq!(dom.by_class("nur-page").len(), 1);
+}
+
+#[test]
+fn delete_from_task_page_asks_for_confirmation() {
+    let dom = start();
+    add(&dom, "a");
+    add(&dom, "b");
+    open_task(&dom, "b");
+
+    dom.click(button(&dom, "Vazifani o'chirish"));
+    assert!(dom.html().contains("«b» ro'yxatdan olib tashlanadi."));
+    dom.click(dom.by_text("Bekor qilish").unwrap());
+    assert!(dom.by_class("nur-dialog").is_empty());
+    assert_eq!(titles(&dom), ["a", "b"]);
+
+    dom.click(button(&dom, "Vazifani o'chirish"));
+    dom.click(dom.by_text("O'chirish").unwrap());
+    dom.advance(0);
+    assert!(dom.by_class("nur-dialog").is_empty());
+    assert!(dom.is_visible(composer(&dom)), "bosh sahifaga qaytdi");
+    assert_eq!(titles(&dom), ["a"]);
+    assert_eq!(snackbar(&dom).as_deref(), Some("«b» o'chirildi"));
+    dom.click(dom.by_text("Qaytarish").unwrap());
+    assert_eq!(titles(&dom), ["a", "b"]);
+}
+
+#[test]
+fn deep_link_to_task_and_missing_task() {
+    let dom = MockBackend::install();
+    dom.storage_set("vazifa", "vazifa/1\n3\t0\tHavola orqali");
+    dom.visit("#/vazifa/3");
+    nur::mount("#app", vazifa::app);
+    assert_eq!(page_title(&dom), "Vazifa");
+    assert_eq!(
+        dom.prop(editor(&dom), "value").as_deref(),
+        Some("Havola orqali")
+    );
+
+    dom.visit("#/vazifa/99");
+    assert!(dom.html().contains("Vazifa topilmadi"));
+    dom.click(dom.by_text("Bosh sahifaga").unwrap());
+    dom.advance(0);
+    assert!(dom.is_visible(composer(&dom)));
+    assert_eq!(dom.by_class("nur-page").len(), 1);
+}
+
+#[test]
+fn about_dialog() {
+    let dom = start();
+    dom.click(button(&dom, "Ilova haqida"));
+    assert!(dom.html().contains("Vazifa haqida"));
+    dom.click(dom.by_text("Yopish").unwrap());
+    assert!(dom.by_class("nur-dialog").is_empty());
 }
 
 #[test]
@@ -173,13 +274,13 @@ fn clear_done_with_undo() {
 #[test]
 fn theme_toggle_cycles_and_persists() {
     let dom = start();
-    let scaffold = dom.by_class("nur-scaffold")[0];
-    assert_eq!(dom.attr(scaffold, "data-theme").as_deref(), Some("system"));
+    let root = dom.by_class("nur-root")[0];
+    assert_eq!(dom.attr(root, "data-theme").as_deref(), Some("system"));
     let toggle = button(&dom, "Mavzuni almashtirish");
     dom.click(toggle);
-    assert_eq!(dom.attr(scaffold, "data-theme").as_deref(), Some("light"));
+    assert_eq!(dom.attr(root, "data-theme").as_deref(), Some("light"));
     dom.click(toggle);
-    assert_eq!(dom.attr(scaffold, "data-theme").as_deref(), Some("dark"));
+    assert_eq!(dom.attr(root, "data-theme").as_deref(), Some("dark"));
     assert_eq!(dom.storage_get("vazifa.theme").as_deref(), Some("dark"));
 }
 
@@ -196,8 +297,8 @@ fn persists_to_storage_and_restores() {
     nur::mount("#app", vazifa::app);
     assert_eq!(titles(&dom2), ["Saqlanadi"]);
     assert!(dom2.html().contains("1 tayyor"));
-    let scaffold = dom2.by_class("nur-scaffold")[0];
-    assert_eq!(dom2.attr(scaffold, "data-theme").as_deref(), Some("dark"));
+    let root = dom2.by_class("nur-root")[0];
+    assert_eq!(dom2.attr(root, "data-theme").as_deref(), Some("dark"));
 }
 
 #[test]
@@ -213,8 +314,10 @@ fn no_leaks_after_many_operations() {
         dom.toggle(dom.by_class("nur-checkbox")[1]);
         dom.click(dom.by_text("Faol").unwrap());
         dom.click(dom.by_text("Hammasi").unwrap());
-        dom.dblclick(dom.by_class("nur-tile")[1]);
-        dom.key(dom.by_class("nur-field__input")[1], "Escape");
+        dom.click(dom.by_class("nur-tile")[1]);
+        dom.click(button(&dom, "Vazifani o'chirish"));
+        dom.key(dom.by_class("nur-dialog")[0], "Escape");
+        dom.back();
         dom.click(button(&dom, "Bajarilganlarni tozalash"));
         dom.advance(5000);
     }

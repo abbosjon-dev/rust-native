@@ -35,6 +35,10 @@ mod ffi {
         pub fn storage_get(k: *const u8, kl: usize, out_len: *mut usize) -> *mut u8;
         pub fn storage_set(k: *const u8, kl: usize, v: *const u8, vl: usize);
         pub fn log(level: u32, msg: *const u8, msg_len: usize);
+        pub fn history_push(url: *const u8, url_len: usize, state: u32, replace: u32);
+        pub fn history_back(steps: u32);
+        pub fn location(out_len: *mut usize) -> *mut u8;
+        pub fn history_listen(callback: u32);
     }
 }
 
@@ -112,6 +116,21 @@ impl Backend for WebBackend {
     fn log(&self, level: LogLevel, msg: &str) {
         unsafe { ffi::log(level as u32, msg.as_ptr(), msg.len()) }
     }
+    fn history_push(&self, url: &str, state: u32, replace: bool) {
+        unsafe { ffi::history_push(url.as_ptr(), url.len(), state, replace as u32) }
+    }
+    fn history_back(&self, steps: u32) {
+        unsafe { ffi::history_back(steps) }
+    }
+    fn location(&self) -> String {
+        let mut len = 0usize;
+        let ptr = unsafe { ffi::location(&mut len) };
+        // SAFETY: JS buferni `nur_alloc(len)` orqali oldi va egalikni bizga qaytardi.
+        unsafe { take_string(ptr, len) }
+    }
+    fn history_listen(&self, callback: u32) {
+        unsafe { ffi::history_listen(callback) }
+    }
 }
 
 /// JS → Rust satr uzatish uchun bufer ajratadi. Egalik JS'ga o'tadi va
@@ -140,12 +159,13 @@ pub unsafe extern "C" fn nur_dispatch(
     value_len: usize,
     key_ptr: *mut u8,
     key_len: usize,
-    checked: u32,
+    flags: u32,
 ) {
     let event = Event {
         value: unsafe { take_string(value_ptr, value_len) },
         key: unsafe { take_string(key_ptr, key_len) },
-        checked: checked != 0,
+        checked: flags & 1 != 0,
+        claimed: flags & 2 != 0,
     };
     events::dispatch(callback, &event);
 }

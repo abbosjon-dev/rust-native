@@ -11,6 +11,8 @@
 //! | Material | [`Scaffold`], [`AppBar`], [`Card`], [`ListTile`], [`Divider`], [`Chip`], [`LinearProgress`] |
 //! | Dinamik | [`Show`], [`ListView`] |
 //! | Xabarlar | [`Messenger`], [`SnackBar`] |
+//! | Dialoglar | [`show_dialog`], [`AlertDialog`], [`Dialog`] |
+//! | Navigatsiya | [`App`], [`Navigator`], [`BackButton`] |
 //!
 //! Bolalar Flutter'dagi `children: [...]` kabi — tuple, massiv yoki `Vec` bilan:
 //!
@@ -21,19 +23,26 @@
 //! ))
 //! ```
 
+mod app;
 mod button;
+mod dialog;
 mod dynamic;
 mod icon;
 mod input;
 mod layout;
 mod material;
 mod messenger;
+mod navigator;
 mod style;
 mod text;
 
+pub use app::App;
+pub(crate) use app::RootTheme;
 pub use button::{
     FilledButton, FloatingActionButton, IconButton, OutlinedButton, TextButton, TonalButton,
 };
+pub(crate) use dialog::Dialogs;
+pub use dialog::{AlertDialog, Dialog, DialogRef, show_dialog};
 pub use dynamic::{ListView, Show};
 pub use icon::{Icon, IconData, Icons, IntoIcon};
 pub use input::{Checkbox, SegmentedButton, Switch, TextField};
@@ -42,6 +51,7 @@ pub use layout::{
 };
 pub use material::{AppBar, Card, Chip, Divider, LinearProgress, ListTile, Scaffold};
 pub use messenger::{Messenger, SnackBar};
+pub use navigator::{BackButton, Navigator, NavigatorState, RouteArgs, RouteInfo};
 pub use style::{Color, CrossAxisAlignment, EdgeInsets, FontWeight, MainAxisAlignment, TextAlign};
 pub use text::Text;
 
@@ -55,9 +65,15 @@ pub(crate) fn lazy<W: Widget + 'static>(widget: W) -> Child {
     Box::new(move || widget.into_view())
 }
 
-/// Bir nechta bola: tuple `(a, b, c)`, massiv `[a, b]` yoki `Vec`.
+/// Bolalar: bitta widget, tuple `(a, b, c)`, massiv `[a, b]` yoki `Vec`.
 pub trait Children {
     fn collect_into(self, out: &mut Vec<Child>);
+}
+
+impl<W: Widget + 'static> Children for W {
+    fn collect_into(self, out: &mut Vec<Child>) {
+        out.push(lazy(self));
+    }
 }
 
 impl<W: Widget + 'static> Children for Vec<W> {

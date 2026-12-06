@@ -93,8 +93,74 @@ Qoidalar:
 | Kiritish | `TextField` (label, hint, xato, belgi), `Checkbox`, `Switch`, `SegmentedButton<T>` |
 | Material | `Scaffold`, `AppBar`, `Card`, `ListTile`, `Divider`, `Chip`, `LinearProgress` |
 | Xabarlar | `Messenger::of().show(SnackBar::new(..).action("Qaytarish", ..))` |
+| Dialoglar | `show_dialog(\|dialog\| AlertDialog::new()..)`, `Dialog` |
+| Navigatsiya | `App`, `Navigator` (`push`, `push_named`, `pop`, `pop_to_root`), `BackButton` |
 | Dinamik | `Show::when(..).otherwise(..)`, `ListView::builder(ro'yxat, kalit, quruvchi)` |
 | Uslub | `Color::PRIMARY`/`hex`/`rgb`, `EdgeInsets`, `TextAlign`, `FontWeight`, `ThemeMode` |
+
+### Sahifalar: `App` va `Navigator`
+
+```rust
+fn app() -> impl Widget {
+    App::new()
+        .theme_mode(theme)
+        .home(HomePage)
+        .route("/mahsulot/:id", |args| ProductPage { id: args.parse("id").unwrap_or(0) })
+}
+
+impl StatelessWidget for HomePage {
+    fn build(self) -> impl Widget {
+        let nav = Navigator::of();
+        Scaffold::new()
+            .app_bar(AppBar::new().title(Text::new("Do'kon")))
+            .body(FilledButton::new("7-mahsulot").on_pressed(move || {
+                nav.push_named("/mahsulot/7");
+            }))
+    }
+}
+```
+
+- `nav.push(|| Sahifa)` — nomsiz sahifa, `nav.push_named("/yo'l")` — nomli,
+  `nav.pop()`, `nav.pop_to_root()`.
+- Ichki sahifada `AppBar` o'zi "Orqaga" tugmasini qo'yadi (Flutter'dagidek).
+- Pastdagi sahifalar o'chirilmaydi, yashiriladi. Qaytganda yozilgan matn ham joyida turadi.
+- Web'da brauzer tarixi bilan ishlaydi: "Orqaga"/"Oldinga" tugmalari, manzil
+  `#/mahsulot/7`, sahifani yangilash va to'g'ridan-to'g'ri havola.
+
+### Dialoglar
+
+```rust
+FilledButton::new("O'chirish").on_pressed(move || {
+    show_dialog(move |dialog| {
+        AlertDialog::new()
+            .icon(Icons::DELETE)
+            .danger()
+            .title("Vazifani o'chirasizmi?")
+            .content("Bu amalni ortga qaytarib bo'lmaydi.")
+            .actions((
+                TextButton::new("Bekor qilish").on_pressed(move || dialog.close()),
+                FilledButton::new("O'chirish").on_pressed(move || {
+                    delete();
+                    dialog.close();
+                }),
+            ))
+    });
+})
+```
+
+- `Escape` yoki fonni bosish dialogni yopadi. `.dismissible(false)` bilan buni o'chirish mumkin.
+- Ochiq dialog paytida orqadagi sahifa `inert` bo'ladi. Fokus dialog ichida aylanadi.
+- `Dialog::new().child(..)` — istalgan tarkibli dialog. Bir nechta dialog ustma-ust ochilishi mumkin.
+
+### Bosishlar qaysi elementga tegishli
+
+`ListTile` kabi bosiladigan qator ichidagi tugma yoki checkbox bosilsa, qatorning
+o'zi ishlamaydi, faqat o'sha element ishlaydi (Flutter'dagi gesture arena kabi).
+Buning uchun alohida `stopPropagation` yozish shart emas.
+
+| Vazifa sahifasi | Tasdiqlash dialogi | Telefon |
+|---|---|---|
+| ![sahifa](docs/task-page.png) | ![dialog](docs/dialog.png) | ![mobil](docs/mobile-dialog.png) |
 
 | Snackbar + "Qaytarish" |
 |---|
@@ -108,7 +174,7 @@ crates/nur/                 ← UI tizimi (framework)
 ├── src/view.rs             Widget, StatelessWidget, El builder, statik/reaktiv xossalar
 ├── src/flow.rs             show / when / each (kalitli ro'yxat)
 ├── src/widgets/            Flutter uslubidagi widgetlar (layout, text, button, input,
-│                           material, messenger, dynamic, icon, style)
+│                           material, messenger, dialog, navigator, app, icon, style…)
 ├── src/theme.rs            ranglar → CSS o'zgaruvchilari, yorug'/qorong'i rejim
 ├── src/backend.rs          Backend trait — platforma abstraksiyasi
 ├── src/web.rs              brauzer backendi (FFI, wasm-bindgen'siz)
@@ -138,7 +204,7 @@ Qatlamlar qat'iy ajratilgan:
 ### Boshqa OS'larga yo'l
 
 Nur hech qachon DOM'ni to'g'ridan-to'g'ri chaqirmaydi, faqat `Backend` trait orqali
-ishlaydi (20 ta metod: element yaratish, xossa, voqea, taymer, ombor…). Yangi platforma
+ishlaydi (24 ta metod: element yaratish, xossa, voqea, taymer, ombor, tarix…). Yangi platforma
 qo'shish uchun shu traitni amalga oshirish kifoya. Ilova kodi va UI tizimi o'zgarmaydi.
 
 | Platforma | Holat | Reja |
@@ -152,7 +218,9 @@ qo'shish uchun shu traitni amalga oshirish kifoya. Ilova kodi va UI tizimi o'zga
 
 - `cargo test --workspace`: reaktiv yadro, ko'rinish/ro'yxat algoritmlari, ilova
   mantig'i, har bir widget va to'liq UI stsenariylari (qo'shish, tahrirlash, o'chirish +
-  qaytarish, filtr, mavzu, saqlash). Taymerlar mock'da soxta vaqt bilan sinaladi.
+  qaytarish, filtr, mavzu, saqlash, sahifalar orasida o'tish, dialoglar). Mock backend
+  taymerlarni soxta vaqt bilan, brauzer tarixini esa "Orqaga"/"Oldinga"/manzil
+  satri bilan simulyatsiya qiladi.
   Xotira oqishi ham tekshiriladi: 200+ amaldan keyin tugunlar, ishlovchilar va
   signallar soni boshlang'ich holatga qaytadi.
 - `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`.

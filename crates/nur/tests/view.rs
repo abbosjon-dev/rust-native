@@ -218,10 +218,10 @@ fn stateless_widget_and_scaffold() {
             .body(Card::new().child(Greeting { name: "Nur" }))
     });
     assert!(dom.html().contains("Salom, Nur!"));
-    let scaffold = dom.by_class("nur-scaffold")[0];
-    assert_eq!(dom.attr(scaffold, "data-theme").as_deref(), Some("dark"));
+    let root = dom.by_class("nur-root")[0];
+    assert_eq!(dom.attr(root, "data-theme").as_deref(), Some("dark"));
     mode.set(ThemeMode::Light);
-    assert_eq!(dom.attr(scaffold, "data-theme").as_deref(), Some("light"));
+    assert_eq!(dom.attr(root, "data-theme").as_deref(), Some("light"));
     assert_eq!(dom.by_tag("header").len(), 1);
 }
 
@@ -281,9 +281,9 @@ fn list_view_builder() {
 fn html_is_escaped() {
     let dom = MockBackend::install();
     nur::mount("#app", || el("p").attr("title", "\"<>").child("<script>&"));
-    assert_eq!(
-        dom.html(),
-        "<p title=\"&quot;&lt;&gt;\">&lt;script&gt;&amp;</p>"
+    assert!(
+        dom.html()
+            .contains("<p title=\"&quot;&lt;&gt;\">&lt;script&gt;&amp;</p>")
     );
 }
 

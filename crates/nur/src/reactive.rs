@@ -115,6 +115,8 @@ struct Runtime {
     owner: Option<Owner>,
     /// Hozir o'qishlarni kuzatayotgan effekt.
     observer: Option<Owner>,
+    /// Ilova ildizi: voqea ishlovchilari ichida (owner yo'q joyda) context shu yerdan qidiriladi.
+    root: Option<Owner>,
     pending: VecDeque<Owner>,
     batch: u32,
     flushing: bool,
@@ -127,6 +129,7 @@ impl Runtime {
             owners: Arena::new(),
             owner: None,
             observer: None,
+            root: None,
             pending: VecDeque::new(),
             batch: 0,
             flushing: false,
@@ -502,9 +505,10 @@ pub fn provide_context<T: 'static>(value: T) {
 }
 
 /// Eng yaqin ota-onadan [`provide_context`] bilan berilgan qiymatni topadi.
+/// Owner yo'q joyda (masalan, tugma bosilganda) ilova ildizidan qidiradi.
 pub fn use_context<T: Clone + 'static>() -> Option<T> {
     let found = rt(|r| {
-        let mut cur = r.owner;
+        let mut cur = r.owner.or(r.root);
         while let Some(o) = cur {
             let data = r.owners.get(o.idx, o.generation)?;
             if let Some(v) = data.contexts.iter().rev().find(|c| (***c).is::<T>()) {
@@ -516,6 +520,12 @@ pub fn use_context<T: Clone + 'static>() -> Option<T> {
     })?;
     // Foydalanuvchi `clone()` kodi runtime qulfidan tashqarida chaqiriladi.
     (*found).downcast_ref::<T>().cloned()
+}
+
+/// Ilova ildizini belgilaydi (`nur::mount` chaqiradi).
+#[doc(hidden)]
+pub fn set_root(owner: Option<Owner>) {
+    rt(|r| r.root = owner);
 }
 
 /// Owner va uning butun pastki daraxtini yo'q qiladi.

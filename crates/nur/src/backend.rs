@@ -47,6 +47,20 @@ pub trait Backend {
     fn storage_get(&self, key: &str) -> Option<String>;
     fn storage_set(&self, key: &str, value: &str);
     fn log(&self, level: LogLevel, message: &str);
+
+    // ───────── Navigatsiya tarixi (web'da History API) ─────────
+
+    /// Tarixga yozuv qo'shadi (`replace` bo'lsa — joriysini almashtiradi).
+    /// `url` — masalan `"#/vazifa/3"`; bo'sh satr — ilovaning bosh manzili.
+    fn history_push(&self, url: &str, state: u32, replace: bool);
+    /// `steps` qadam orqaga. Platforma keyinroq `history_listen` callback'ini chaqiradi.
+    fn history_back(&self, steps: u32);
+    /// Joriy manzil (`#/...` qismi, bo'lmasa bo'sh satr).
+    fn location(&self) -> String;
+    /// Foydalanuvchi orqaga/oldinga o'tganda `callback` chaqiriladi:
+    /// `Event::value` — yozuv holati (`state`, bo'lmasa bo'sh), `Event::key` — manzil.
+    /// `0` — tinglashni to'xtatish.
+    fn history_listen(&self, callback: u32);
 }
 
 thread_local! {

@@ -45,6 +45,13 @@ impl Icons {
     pub const CONTRAST: IconData =
         IconData("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 3v18M12 8h4.5M12 12h6M12 16h4.5");
     pub const INBOX: IconData = IconData("M3 13l3-8h12l3 8v6H3zM3 13h5l1.5 3h5L16 13h5");
+    pub const ARROW_BACK: IconData = IconData("M19 12H5M11 6l-6 6l6 6");
+    pub const CHEVRON_RIGHT: IconData = IconData("M9 6l6 6l-6 6");
+    pub const INFO: IconData = IconData("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 11v5M12 8h.01");
+    pub const WARNING: IconData = IconData("M12 4L2.5 20h19zM12 10v4M12 17h.01");
+    pub const CALENDAR: IconData = IconData(
+        "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4",
+    );
     pub const STAR: IconData = IconData(
         "M12 3.5l2.6 5.3l5.9.9l-4.25 4.1l1 5.85L12 16.9l-5.25 2.75l1-5.85L3.5 9.7l5.9-.9z",
     );

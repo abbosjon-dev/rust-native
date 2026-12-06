@@ -47,7 +47,11 @@ struct Dom {
     logs: Vec<(LogLevel, String)>,
     focused: Option<NodeId>,
     now: u64,
-    timers: Vec<(u64, u32)>,
+    timers: Vec<(u64, u32, Event)>,
+    /// Navigatsiya tarixi: (manzil, holat) va joriy o'rin.
+    history: Vec<(String, u32)>,
+    history_index: usize,
+    history_callback: u32,
 }
 
 impl Dom {
@@ -115,6 +119,23 @@ impl Dom {
         }
     }
 
+    /// Brauzerdagi kabi: tugma, maydon, `role=button` va hokazo.
+    fn is_interactive(&self, id: NodeId) -> bool {
+        match &self.node(id).kind {
+            Kind::Element { tag, attrs, .. } => {
+                matches!(
+                    tag.as_str(),
+                    "button" | "input" | "select" | "textarea" | "label"
+                ) || (tag == "a" && attrs.contains_key("href"))
+                    || matches!(
+                        attrs.get("role").map(String::as_str),
+                        Some("button" | "switch")
+                    )
+            }
+            Kind::Text(_) => false,
+        }
+    }
+
     fn collect(&self, id: NodeId, out: &mut Vec<NodeId>) {
         out.push(id);
         for c in &self.node(id).children {
@@ -150,6 +171,7 @@ pub struct MockBackend {
 impl MockBackend {
     pub fn new() -> Rc<Self> {
         let mut dom = Dom::default();
+        dom.history.push((String::new(), u32::MAX));
         let mut attrs = BTreeMap::new();
         attrs.insert("id".to_owned(), "app".to_owned());
         let root = dom.push(Kind::Element {
@@ -226,6 +248,24 @@ impl MockBackend {
         self.find(|t, _| t == tag)
     }
 
+    /// Ota-onalaridan birortasi ham yashirilmagan (`hidden`) bo'lsa — ko'rinadi.
+    pub fn is_visible(&self, id: NodeId) -> bool {
+        let dom = self.dom.borrow();
+        let mut cur = Some(id);
+        while let Some(n) = cur {
+            let node = dom.node(n);
+            if let Kind::Element { props, attrs, .. } = &node.kind {
+                if props.get("hidden").map(String::as_str) == Some("true")
+                    || attrs.contains_key("hidden")
+                {
+                    return false;
+                }
+            }
+            cur = node.parent;
+        }
+        true
+    }
+
     /// Matni aynan `text` bo'lgan elementlar orasidan eng ichkisi.
     pub fn by_text(&self, text: &str) -> Option<NodeId> {
         self.find(|_, _| true)
@@ -271,19 +311,24 @@ impl MockBackend {
     // ───────── Foydalanuvchi harakatlari ─────────
 
     /// Voqeani tugundan boshlab ota-onalarga qarab (bubbling) yuboradi.
+    /// Ichkaridagi interaktiv element voqeani "o'ziniki" qilsa, yuqoridagi
+    /// tinglovchilar [`Event::claimed`] bilan oladi (brauzer ko'prigidagi kabi).
     pub fn fire(&self, id: NodeId, event: &str, data: Event) {
-        let callbacks: Vec<u32> = {
+        let callbacks: Vec<(u32, bool)> = {
             let dom = self.dom.borrow();
             let mut out = Vec::new();
             let mut cur = Some(id);
+            let mut owner_seen = false;
             while let Some(n) = cur {
                 let node = dom.node(n);
+                let claimed = owner_seen;
                 out.extend(
                     node.listeners
                         .iter()
                         .filter(|(e, _)| e == event)
-                        .map(|(_, cb)| *cb),
+                        .map(|(_, cb)| (*cb, claimed)),
                 );
+                owner_seen |= dom.is_interactive(n);
                 cur = if matches!(event, "focus" | "blur") {
                     None
                 } else {
@@ -292,7 +337,11 @@ impl MockBackend {
             }
             out
         };
-        for cb in callbacks {
+        for (cb, claimed) in callbacks {
+            let data = Event {
+                claimed: data.claimed || claimed,
+                ..data.clone()
+            };
             events::dispatch(cb, &data);
         }
     }
@@ -305,16 +354,16 @@ impl MockBackend {
                 let mut dom = self.dom.borrow_mut();
                 dom.timers.sort_by_key(|t| t.0);
                 match dom.timers.first() {
-                    Some(&(at, cb)) if at <= target => {
-                        dom.timers.remove(0);
+                    Some(&(at, ..)) if at <= target => {
+                        let (_, cb, event) = dom.timers.remove(0);
                         dom.now = at;
-                        Some(cb)
+                        Some((cb, event))
                     }
                     _ => None,
                 }
             };
             match due {
-                Some(cb) => events::dispatch(cb, &Event::default()),
+                Some((cb, event)) => events::dispatch(cb, &event),
                 None => break,
             }
         }
@@ -355,9 +404,86 @@ impl MockBackend {
             Event {
                 value,
                 key: key.into(),
-                checked: false,
+                ..Event::default()
             },
         );
+    }
+
+    /// Brauzerning "Orqaga" tugmasi.
+    pub fn back(&self) {
+        if let Some((cb, event)) = self.step_back(1) {
+            events::dispatch(cb, &event);
+        }
+    }
+
+    /// Brauzerning "Oldinga" tugmasi.
+    pub fn forward(&self) {
+        let popped = {
+            let mut dom = self.dom.borrow_mut();
+            if dom.history_index + 1 >= dom.history.len() {
+                return;
+            }
+            dom.history_index += 1;
+            Self::pop_event(&dom)
+        };
+        if let Some((cb, event)) = popped {
+            events::dispatch(cb, &event);
+        }
+    }
+
+    /// Foydalanuvchi manzil satriga yozgandek: yangi yozuv (holatsiz) + popstate.
+    pub fn visit(&self, url: &str) {
+        let popped = {
+            let mut dom = self.dom.borrow_mut();
+            let at = dom.history_index + 1;
+            dom.history.truncate(at);
+            dom.history.push((url.to_owned(), u32::MAX));
+            dom.history_index = at;
+            Self::pop_event(&dom)
+        };
+        if let Some((cb, event)) = popped {
+            events::dispatch(cb, &event);
+        }
+    }
+
+    /// Joriy manzil.
+    pub fn url(&self) -> String {
+        let dom = self.dom.borrow();
+        dom.history
+            .get(dom.history_index)
+            .map(|h| h.0.clone())
+            .unwrap_or_default()
+    }
+
+    /// Tarixdagi yozuvlar soni.
+    pub fn history_len(&self) -> usize {
+        self.dom.borrow().history.len()
+    }
+
+    fn step_back(&self, steps: usize) -> Option<(u32, Event)> {
+        let mut dom = self.dom.borrow_mut();
+        if steps == 0 || dom.history_index < steps {
+            return None;
+        }
+        dom.history_index -= steps;
+        Self::pop_event(&dom)
+    }
+
+    fn pop_event(dom: &Dom) -> Option<(u32, Event)> {
+        if dom.history_callback == 0 {
+            return None;
+        }
+        let (url, state) = dom.history.get(dom.history_index)?.clone();
+        let event = Event {
+            value: if state == u32::MAX {
+                String::new()
+            } else {
+                state.to_string()
+            },
+            key: url,
+            ..Event::default()
+        };
+        Some((dom.history_callback, event))
     }
 
     /// Checkbox holatini almashtiradi.
@@ -481,7 +607,7 @@ impl Backend for MockBackend {
     fn set_timeout(&self, ms: u32, callback: u32) {
         let mut dom = self.dom.borrow_mut();
         let at = dom.now + u64::from(ms);
-        dom.timers.push((at, callback));
+        dom.timers.push((at, callback, Event::default()));
     }
 
     fn query(&self, selector: &str) -> Option<NodeId> {
@@ -493,6 +619,37 @@ impl Backend for MockBackend {
 
     fn add_stylesheet(&self, css: &str) {
         self.dom.borrow_mut().stylesheets.push(css.to_owned());
+    }
+
+    fn history_push(&self, url: &str, state: u32, replace: bool) {
+        let mut dom = self.dom.borrow_mut();
+        let entry = (url.to_owned(), state);
+        if replace {
+            let i = dom.history_index;
+            dom.history[i] = entry;
+        } else {
+            let at = dom.history_index + 1;
+            dom.history.truncate(at);
+            dom.history.push(entry);
+            dom.history_index = at;
+        }
+    }
+
+    fn history_back(&self, steps: u32) {
+        // Brauzerdagidek popstate keyinroq keladi (`advance` bilan yetkaziladi).
+        if let Some((cb, event)) = self.step_back(steps as usize) {
+            let mut dom = self.dom.borrow_mut();
+            let now = dom.now;
+            dom.timers.push((now, cb, event));
+        }
+    }
+
+    fn location(&self) -> String {
+        self.url()
+    }
+
+    fn history_listen(&self, callback: u32) {
+        self.dom.borrow_mut().history_callback = callback;
     }
 
     fn storage_get(&self, key: &str) -> Option<String> {

@@ -21,13 +21,29 @@ export async function start(wasmUrl) {
     nodes[id] = node;
     return id;
   };
-  const dispatch = (callback, event) => {
+  // Ichkaridagi boshqaruv elementi bosishni "o'ziniki" qiladi (Flutter'dagi gesture arena).
+  const INTERACTIVE = "button,input,select,textarea,a[href],label,[role=button],[role=switch]";
+  const claimedBy = (event, el) => {
+    const t = event.target;
+    const owner = t && t.closest ? t.closest(INTERACTIVE) : null;
+    return owner !== null && owner !== el && el.contains(owner);
+  };
+  const send = (callback, value, key, flags) => {
+    const [vp, vl] = put(value);
+    const [kp, kl] = put(key);
+    wasm.nur_dispatch(callback, vp, vl, kp, kl, flags);
+  };
+  const dispatch = (callback, event, el) => {
     if (event.isComposing) return; // IME (masalan, kirill/xitoy) kiritish tugamagan
     const t = event.target ?? {};
-    const [vp, vl] = put(typeof t.value === "string" ? t.value : "");
-    const [kp, kl] = put(typeof event.key === "string" ? event.key : "");
-    wasm.nur_dispatch(callback, vp, vl, kp, kl, t.checked ? 1 : 0);
+    const flags = (t.checked ? 1 : 0) | (claimedBy(event, el) ? 2 : 0);
+    send(callback, typeof t.value === "string" ? t.value : "",
+      typeof event.key === "string" ? event.key : "", flags);
   };
+  let popCallback = 0;
+  window.addEventListener("popstate", (e) => {
+    if (popCallback) send(popCallback, e.state == null ? "" : String(e.state), location.hash, 0);
+  });
 
   const nur = {
     create_element: (p, l) => keep(document.createElement(str(p, l))),
@@ -46,20 +62,29 @@ export async function start(wasmUrl) {
     remove: (n) => nodes[n].remove(),
     listen: (n, ep, el, callback) => {
       const type = str(ep, el);
-      nodes[n].addEventListener(type, (e) => {
+      const target = nodes[n];
+      target.addEventListener(type, (e) => {
         if (type === "submit") e.preventDefault();
-        dispatch(callback, e);
+        dispatch(callback, e, target);
       });
     },
     focus: (n) => {
       const el = nodes[n];
       queueMicrotask(() => el.isConnected && el.focus());
     },
-    set_timeout: (ms, callback) => setTimeout(() => {
-      const [vp, vl] = put("");
-      const [kp, kl] = put("");
-      wasm.nur_dispatch(callback, vp, vl, kp, kl, 0);
-    }, ms),
+    set_timeout: (ms, callback) => setTimeout(() => send(callback, "", "", 0), ms),
+    history_push: (p, l, state, replace) => {
+      const url = str(p, l) || location.pathname + location.search;
+      if (replace) history.replaceState(state, "", url);
+      else { history.pushState(state, "", url); scrollTo(0, 0); }
+    },
+    history_back: (steps) => history.go(-steps),
+    location: (outLen) => {
+      const [ptr, len] = put(location.hash);
+      new DataView(buffer()).setUint32(outLen, len, true);
+      return ptr;
+    },
+    history_listen: (callback) => { popCallback = callback; },
     release: (n) => { nodes[n] = null; freeIds.push(n); },
     query: (p, l) => {
       const el = document.querySelector(str(p, l));

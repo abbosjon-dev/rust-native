@@ -25,7 +25,7 @@
 //!
 //! | Qatlam | Modul |
 //! |---|---|
-//! | Widgetlar | [`widgets`] — `Scaffold`, `Column`, `Text`, `TextField`, `ListTile`... |
+//! | Widgetlar | [`widgets`] — `App`, `Navigator`, `Scaffold`, `Column`, `Text`, `AlertDialog`... |
 //! | Mavzu | [`theme`] — ranglar, yorug'/qorong'i rejim |
 //! | Reaktivlik | [`reactive`] — `signal`, `effect`, `memo`, context |
 //! | Platforma | [`backend`] — `web` (WASM) va [`mock`] (test/SSR) |
@@ -83,9 +83,27 @@ pub fn mount_with_theme<V: Widget>(
         return None;
     };
     let (owner, view) = reactive::scope_in(None, || {
+        let mode = signal(ThemeMode::System);
+        provide_context(widgets::RootTheme(mode));
         widgets::Messenger::install();
-        app().into_view()
+        widgets::Dialogs::install();
+        let content = app().into_view();
+        let dialogs = widgets::Dialogs::of();
+        // Ilova + ustki qatlamlar (xabarlar, dialoglar) bitta mavzu ildizi ichida.
+        el("div")
+            .class("nur-root")
+            .attr("data-theme", move || mode.get().as_str())
+            .child(
+                el("div")
+                    .class("nur-root__app")
+                    .bool_prop("inert", move || dialogs.any_open())
+                    .child(content),
+            )
+            .child(widgets::Messenger::of().host())
+            .child(dialogs.host())
+            .into_view()
     });
+    reactive::set_root(Some(owner));
     b.append_child(root, view.node());
     Some(owner)
 }

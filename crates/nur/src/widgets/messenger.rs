@@ -53,8 +53,8 @@ struct Shown {
     bar: SnackBar,
 }
 
-/// Xabarlarni ko'rsatuvchi xizmat. `nur::mount` uni avtomatik o'rnatadi,
-/// [`super::Scaffold`] esa ekranga chiqaradi.
+/// Xabarlarni ko'rsatuvchi xizmat. `nur::mount` uni avtomatik o'rnatadi va
+/// ilova ustidagi qatlamda ekranga chiqaradi.
 #[derive(Clone, Copy)]
 pub struct Messenger {
     shown: Signal<Option<Shown>>,
