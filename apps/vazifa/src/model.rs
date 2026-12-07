@@ -379,11 +379,49 @@ impl Tasks {
             .collect()
     }
 
-    /// Filtrlangan va saralangan ro'yxat.
-    pub fn sorted(&self, filter: Filter, sort: Sort) -> Vec<Task> {
-        let mut out = self.visible(filter);
+    /// Boshqa ro'yxatdagi vazifalarni yangi ID bilan qo'shadi. Nomi, holati, muhimligi
+    /// va muddati bir xil vazifa allaqachon bo'lsa — o'tkazib yuboriladi.
+    /// Qo'shilganlar sonini qaytaradi.
+    pub fn merge(&mut self, other: Tasks) -> usize {
+        let mut added = 0;
+        for mut task in other.items {
+            let duplicate = self.items.iter().any(|t| {
+                t.title == task.title
+                    && t.done == task.done
+                    && t.priority == task.priority
+                    && t.due == task.due
+            });
+            if duplicate {
+                continue;
+            }
+            task.id = self.next_id;
+            self.next_id += 1;
+            self.items.push(task);
+            added += 1;
+        }
+        added
+    }
+
+    /// Filtr, qidiruv so'zi (katta-kichik harf farqsiz) va tartib bo'yicha ro'yxat.
+    pub fn query(&self, filter: Filter, search: &str, sort: Sort) -> Vec<Task> {
+        let needle = search.trim();
+        let mut out: Vec<Task> = self
+            .items
+            .iter()
+            .filter(|t| filter.matches(t) && contains_folded(&t.title, needle))
+            .cloned()
+            .collect();
         sort.apply(&mut out);
         out
+    }
+
+    /// Qidiruvga mos keladigan, filtr bo'yicha vazifalar soni.
+    pub fn count(&self, filter: Filter, search: &str) -> usize {
+        let needle = search.trim();
+        self.items
+            .iter()
+            .filter(|t| filter.matches(t) && contains_folded(&t.title, needle))
+            .count()
     }
 
     /// Oddiy matnli format: `id<TAB>0|1<TAB>l|n|h<TAB>muddat<TAB>nom`,
@@ -450,6 +488,41 @@ impl Tasks {
         }
         Some(tasks)
     }
+}
+
+/// Katta-kichik harf farqsiz qidiruv: lotin (Latin-1 bilan) va kirill (o'zbekcha
+/// Ў Қ Ғ Ҳ ham) harflari. `str::to_lowercase` butun Unicode jadvalini wasm'ga
+/// qo'shadi (~15 KB), vazifa nomlari uchun esa shu harflar yetarli.
+fn contains_folded(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let mut start = haystack.chars();
+    loop {
+        let mut hay = start.clone();
+        if needle
+            .chars()
+            .all(|n| hay.next().map(fold) == Some(fold(n)))
+        {
+            return true;
+        }
+        if start.next().is_none() {
+            return false;
+        }
+    }
+}
+
+fn fold(c: char) -> char {
+    let code = c as u32;
+    let lower = match code {
+        0x41..=0x5A | 0xC0..=0xD6 | 0xD8..=0xDE | 0x410..=0x42F => code + 0x20,
+        0x400..=0x40F => code + 0x50,
+        // Kengaytirilgan kirill: juft — katta, toq — kichik (Қ Ғ Ҳ Ң Ү Ө ...).
+        0x460..=0x4BF | 0x4D0..=0x52F if code.is_multiple_of(2) => code + 1,
+        0x4C1..=0x4CE if !code.is_multiple_of(2) => code + 1,
+        _ => code,
+    };
+    char::from_u32(lower).unwrap_or(c)
 }
 
 fn escape(s: &str) -> String {
@@ -599,7 +672,7 @@ mod tests {
             t.set_due(id, due);
         }
         let titles = |sort| {
-            t.sorted(Filter::All, sort)
+            t.query(Filter::All, "", sort)
                 .into_iter()
                 .map(|t| t.title)
                 .collect::<Vec<_>>()
@@ -610,6 +683,50 @@ mod tests {
         for (sort, _) in Sort::OPTIONS {
             assert_eq!(Sort::parse(sort.as_str()), Some(sort));
         }
+    }
+
+    #[test]
+    fn search_ignores_case_and_spaces() {
+        let mut t = Tasks::default();
+        t.add("Non olish").unwrap();
+        let b = t.add("NONVOYXONAGA borish").unwrap();
+        t.add("Ўзбекча Матн").unwrap();
+        t.toggle(b);
+        let found = |q: &str, f| {
+            t.query(f, q, Sort::Added)
+                .into_iter()
+                .map(|t| t.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            found("  non ", Filter::All),
+            ["Non olish", "NONVOYXONAGA borish"]
+        );
+        assert_eq!(found("non", Filter::Done), ["NONVOYXONAGA borish"]);
+        assert_eq!(found("матн", Filter::All), ["Ўзбекча Матн"]);
+        assert_eq!(found("", Filter::All).len(), 3);
+        assert_eq!(t.count(Filter::Active, "NON"), 1);
+        assert!(found("yo'q", Filter::All).is_empty());
+        assert_eq!(found("ЎЗБЕК", Filter::All), ["Ўзбекча Матн"]);
+        assert!(contains_folded("ҚОҒОЗ ҲАМ", "қоғоз ҳам"));
+        assert!(contains_folded("ÉTÉ Ä", "été ä"));
+        assert!(contains_folded("aab", "ab"), "qayta boshlash to'g'ri");
+        assert!(!contains_folded("ab", "abc"));
+    }
+
+    #[test]
+    fn merge_skips_duplicates_and_renumbers() {
+        let mut a = Tasks::default();
+        a.add("bir").unwrap();
+        let mut b = Tasks::default();
+        b.add("bir").unwrap();
+        let two = b.add("ikki").unwrap();
+        b.set_priority(two, Priority::High);
+        assert_eq!(a.merge(b.clone()), 1);
+        assert_eq!(a.len(), 2);
+        let ikki = a.query(Filter::All, "ikki", Sort::Added).remove(0);
+        assert_eq!((ikki.id, ikki.priority), (1, Priority::High));
+        assert_eq!(a.merge(b), 0, "takroriy import hech narsa qo'shmaydi");
     }
 
     #[test]

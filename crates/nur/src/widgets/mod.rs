@@ -10,6 +10,7 @@
 //! | Kiritish | [`TextField`], [`Checkbox`], [`Switch`], [`SegmentedButton`], [`DropdownButton`], [`Slider`] |
 //! | Material | [`Scaffold`], [`AppBar`], [`Card`], [`ListTile`], [`Divider`], [`Chip`], [`LinearProgress`] |
 //! | Dinamik | [`Show`], [`ListView`] |
+//! | Fayllar | [`FilePicker`], [`nur::save_file`](crate::save_file) |
 //! | Xabarlar | [`Messenger`], [`SnackBar`] |
 //! | Dialoglar | [`show_dialog`], [`AlertDialog`], [`Dialog`], [`show_bottom_sheet`], [`BottomSheet`] |
 //! | Navigatsiya | [`App`], [`Navigator`], [`BackButton`], [`Drawer`], [`Tabs`], [`TabBar`] |
@@ -27,6 +28,7 @@ mod app;
 mod button;
 mod dialog;
 mod dynamic;
+mod file;
 mod icon;
 mod input;
 mod layout;
@@ -48,6 +50,7 @@ pub use dialog::{
     AlertDialog, BottomSheet, Dialog, DialogRef, Drawer, show_bottom_sheet, show_dialog,
 };
 pub use dynamic::{ListView, Show};
+pub use file::{FilePicker, PickedFile};
 pub use icon::{Icon, IconData, Icons, IntoIcon};
 pub use input::{Checkbox, SegmentedButton, Switch, TextField};
 pub use layout::{

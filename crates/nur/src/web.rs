@@ -40,6 +40,7 @@ mod ffi {
         pub fn location(out_len: *mut usize) -> *mut u8;
         pub fn history_listen(callback: u32);
         pub fn today(out_len: *mut usize) -> *mut u8;
+        pub fn save_file(n: *const u8, nl: usize, m: *const u8, ml: usize, c: *const u8, cl: usize);
     }
 }
 
@@ -131,6 +132,18 @@ impl Backend for WebBackend {
     }
     fn history_listen(&self, callback: u32) {
         unsafe { ffi::history_listen(callback) }
+    }
+    fn save_file(&self, name: &str, mime: &str, content: &str) {
+        unsafe {
+            ffi::save_file(
+                name.as_ptr(),
+                name.len(),
+                mime.as_ptr(),
+                mime.len(),
+                content.as_ptr(),
+                content.len(),
+            )
+        }
     }
     fn today(&self) -> String {
         let mut len = 0usize;

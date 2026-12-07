@@ -90,7 +90,7 @@ Qoidalar:
 | Joylashuv | `Column`, `Row`, `Wrap`, `Center`, `Padding`, `SizedBox`, `Expanded`, `Spacer`, `ConstrainedBox`, `Container` |
 | Matn va belgi | `Text` (`display`/`headline`/`title`/`label`/`caption`), `Icon`, `Icons::*` (o'zimiz chizgan SVG) |
 | Tugmalar | `FilledButton`, `TonalButton`, `OutlinedButton`, `TextButton`, `IconButton`, `FloatingActionButton` |
-| Kiritish | `TextField` (label, hint, xato, belgi; `TextField::date` — sana), `Checkbox`, `Switch`, `SegmentedButton<T>`, `DropdownButton<T>`, `Slider` |
+| Kiritish | `TextField` (label, hint, xato, belgi, `.clearable()`; `TextField::date`, `TextField::search`), `Checkbox`, `Switch`, `SegmentedButton<T>`, `DropdownButton<T>`, `Slider` |
 | Material | `Scaffold`, `AppBar`, `Card`, `ListTile`, `Divider`, `Chip`, `LinearProgress` |
 | Xabarlar | `Messenger::of().show(SnackBar::new(..).action("Qaytarish", ..))` |
 | Dialoglar | `show_dialog(\|dialog\| AlertDialog::new()..)`, `Dialog`, `show_bottom_sheet`, `BottomSheet` |
@@ -222,6 +222,33 @@ let bugun = nur::today();              // foydalanuvchining mahalliy sanasi
 | Ro'yxat: muhimlik va muddat | Tahrirlash (telefon) | Saralash | Muddat bo'yicha |
 |---|---|---|---|
 | ![ro'yxat](docs/web-light.png) | ![tahrirlash](docs/mobile-task.png) | ![saralash](docs/mobile-sort.png) | ![saralangan](docs/mobile-sorted.png) |
+
+### Qidiruv va fayllar
+
+```rust
+TextField::search(query).hint("Qidirish");   // lupa + "Tozalash" (×) tugmasi
+
+nur::save_file("vazifalar.txt", "text/plain", &data);   // web'da — yuklab olish
+
+FilePicker::new(TonalButton::new("Fayldan yuklash"))  // istalgan widgetni o'raydi
+    .accept(".txt,text/plain")
+    .on_picked(|file| import(&file.name, &file.text));
+```
+
+- `FilePicker` ichida ko'rinmas `<input type=file>` bor. Klaviaturada Tab bilan unga
+  kelish va Enter bilan ochish mumkin, fokus halqasi tashqi widgetda ko'rinadi.
+- Vazifa ilovasida ro'yxat ustida qidiruv maydoni bor: yorliqlardagi sonlar ham
+  qidiruvga moslashadi, Escape qidiruvni tozalaydi.
+- "Boshqa amallar" panelidan barcha vazifalarni `.txt` faylga saqlash va fayldan
+  qo'shish mumkin. Takroriy vazifalar o'tkazib yuboriladi, import'ni "Qaytarish"
+  bilan bekor qilish mumkin.
+- Katta-kichik harf farqsiz qidiruv lotin va kirill (o'zbekcha Ў Қ Ғ Ҳ bilan)
+  harflari uchun o'zimiz yozgan kichik funksiya bilan ishlaydi: standart
+  `to_lowercase` wasm'ga ~18 KB qo'shardi.
+
+| Qidiruv | Amallar paneli |
+|---|---|
+| ![qidiruv](docs/mobile-search.png) | ![amallar](docs/mobile-sheet.png) |
 
 ### Bosishlar qaysi elementga tegishli
 

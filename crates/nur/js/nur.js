@@ -36,6 +36,13 @@ export async function start(wasmUrl) {
   const dispatch = (callback, event, el) => {
     if (event.isComposing) return; // IME (masalan, kirill/xitoy) kiritish tugamagan
     const t = event.target ?? {};
+    if (t.type === "file") {
+      // Fayl tanlandi: matnini o'qib, `value` = matn, `key` = fayl nomi.
+      const file = t.files && t.files[0];
+      t.value = ""; // o'sha faylni qayta tanlash ham voqea bersin
+      if (file) file.text().then((text) => send(callback, text, file.name, 0), () => {});
+      return;
+    }
     const flags = (t.checked ? 1 : 0) | (claimedBy(event, el) ? 2 : 0);
     send(callback, typeof t.value === "string" ? t.value : "",
       typeof event.key === "string" ? event.key : "", flags);
@@ -85,6 +92,13 @@ export async function start(wasmUrl) {
       return ptr;
     },
     history_listen: (callback) => { popCallback = callback; },
+    save_file: (np, nl, mp, ml, cp, cl) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([str(cp, cl)], { type: str(mp, ml) }));
+      a.download = str(np, nl);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    },
     today: (outLen) => {
       const d = new Date(), pad = (n) => String(n).padStart(2, "0");
       const [ptr, len] = put(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);

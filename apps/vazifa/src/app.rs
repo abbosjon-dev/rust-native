@@ -18,6 +18,7 @@ const SORT_KEY: &str = "vazifa.sort";
 pub struct Store {
     pub tasks: Signal<Tasks>,
     pub filter: Signal<Filter>,
+    pub search: Signal<String>,
     pub sort: Signal<Sort>,
     pub theme: Signal<ThemeMode>,
 }
@@ -46,6 +47,7 @@ impl Store {
         Self {
             tasks,
             filter: signal(Filter::All),
+            search: signal(String::new()),
             sort,
             theme,
         }
@@ -69,6 +71,46 @@ impl Store {
                     }
                 },
             ),
+        );
+    }
+
+    /// Barcha vazifalarni matnli faylga beradi.
+    fn export(self, messenger: Messenger) {
+        let data = self.tasks.with_untracked(Tasks::serialize);
+        let count = self.tasks.with_untracked(Tasks::len);
+        nur::save_file(
+            &format!("vazifalar-{}.txt", nur::today()),
+            "text/plain;charset=utf-8",
+            &data,
+        );
+        messenger.show(SnackBar::new(format!("{count} ta vazifa faylga saqlandi")));
+    }
+
+    /// Fayldagi vazifalarni qo'shadi; "Qaytarish" import'dan oldingi holatga qaytaradi.
+    fn import(self, file: PickedFile, messenger: Messenger) {
+        let Some(incoming) = Tasks::parse(&file.text) else {
+            messenger.show(SnackBar::new(format!(
+                "«{}» — Vazifa fayli emas",
+                file.name
+            )));
+            return;
+        };
+        let tasks = self.tasks;
+        let before = tasks.get_untracked();
+        let added = tasks.update(|t| t.merge(incoming));
+        if added == 0 {
+            messenger.show(SnackBar::new(
+                "Yangi vazifa topilmadi — hammasi allaqachon bor",
+            ));
+            return;
+        }
+        let mut before = Some(before);
+        messenger.show(
+            SnackBar::new(format!("{added} ta vazifa qo'shildi")).action("Qaytarish", move || {
+                if let Some(before) = before.take() {
+                    tasks.set(before);
+                }
+            }),
         );
     }
 
@@ -209,7 +251,7 @@ fn show_actions(store: Store, messenger: Messenger) {
                 || {
                     Padding::all(
                         16,
-                        Text::new("Hozircha amal yo'q — avval vazifa qo'shing").caption(),
+                        Text::new("Vazifa qo'shilgach, bu yerda amallar paydo bo'ladi").caption(),
                     )
                 },
             )
@@ -244,6 +286,33 @@ fn show_actions(store: Store, messenger: Messenger) {
                         },
                     ),
                 ))
+            }),
+            Divider::new(),
+            Padding::new(EdgeInsets::ltrb(16, 8, 16, 4), Text::new("Fayl").label()),
+            Show::when(
+                move || !tasks.with(Tasks::is_empty),
+                move || {
+                    ListTile::new()
+                        .leading(Icon::new(Icons::DOWNLOAD))
+                        .title(Text::new("Faylga saqlash"))
+                        .subtitle(Text::new("Barcha vazifalar .txt faylga"))
+                        .on_tap(move || {
+                            sheet.close();
+                            store.export(messenger);
+                        })
+                },
+            ),
+            FilePicker::new(
+                ListTile::new()
+                    .leading(Icon::new(Icons::UPLOAD))
+                    .title(Text::new("Fayldan yuklash"))
+                    .subtitle(Text::new("Avval saqlangan vazifalarni qo'shish")),
+            )
+            .accept(".txt,text/plain")
+            .semantic_label("Fayldan yuklash")
+            .on_picked(move |file| {
+                sheet.close();
+                store.import(file, messenger);
             }),
             Divider::new(),
             Padding::new(
@@ -388,9 +457,12 @@ impl StatelessWidget for TaskBoard {
     fn build(self) -> impl Widget {
         let store = self.store;
         let (tasks, filter, sort) = (store.tasks, store.filter, store.sort);
-        let visible = memo(move || tasks.with(|t| t.sorted(filter.get(), sort.get())));
+        let search = store.search;
+        let visible =
+            memo(move || search.with(|q| tasks.with(|t| t.query(filter.get(), q, sort.get()))));
 
-        let count = move |f: Filter| move || tasks.with(|t| t.visible(f).len()).to_string();
+        let count =
+            move |f: Filter| move || search.with(|q| tasks.with(|t| t.count(f, q))).to_string();
         let mut tabs = TabBar::new(filter);
         for (value, label) in Filter::OPTIONS {
             tabs = tabs.tab(value, label).badge(count(value));
@@ -419,6 +491,10 @@ impl StatelessWidget for TaskBoard {
                                 .color(Color::PRIMARY),
                         )),
                         LinearProgress::new(move || tasks.with(Tasks::progress)),
+                        TextField::search(search)
+                            .hint("Vazifalardan qidirish")
+                            .dense()
+                            .on_escape(move || search.set(String::new())),
                     )),
                 ),
                 tabs,
@@ -432,9 +508,15 @@ impl StatelessWidget for TaskBoard {
                     move || {
                         Padding::all(
                             28,
-                            Text::new(match filter.get_untracked() {
-                                Filter::Done => "Hali bajarilgan vazifa yo'q",
-                                _ => "Hammasi bajarilgan — barakalla!",
+                            Text::new(move || {
+                                let query = search.with(|q| q.trim().to_owned());
+                                match filter.get() {
+                                    _ if !query.is_empty() => {
+                                        format!("«{query}» bo'yicha hech narsa topilmadi")
+                                    }
+                                    Filter::Done => "Hali bajarilgan vazifa yo'q".to_owned(),
+                                    _ => "Hammasi bajarilgan — barakalla!".to_owned(),
+                                }
                             })
                             .caption()
                             .align(TextAlign::Center),

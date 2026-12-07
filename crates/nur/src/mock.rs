@@ -53,6 +53,7 @@ struct Dom {
     history_index: usize,
     history_callback: u32,
     today: String,
+    saved_files: Vec<(String, String)>,
 }
 
 impl Dom {
@@ -425,6 +426,21 @@ impl MockBackend {
         self.fire(id, "change", event);
     }
 
+    /// Foydalanuvchi `<input type=file>` orqali fayl tanladi.
+    pub fn pick_file(&self, id: NodeId, name: &str, content: &str) {
+        let event = Event {
+            value: content.into(),
+            key: name.into(),
+            ..Event::default()
+        };
+        self.fire(id, "change", event);
+    }
+
+    /// `save_file` bilan berilgan fayllar: (nom, matn).
+    pub fn saved_files(&self) -> Vec<(String, String)> {
+        self.dom.borrow().saved_files.clone()
+    }
+
     /// "Bugungi sana"ni o'rnatadi (standart: `2026-01-15`).
     pub fn set_today(&self, date: &str) {
         self.dom.borrow_mut().today = date.to_owned();
@@ -675,6 +691,13 @@ impl Backend for MockBackend {
 
     fn today(&self) -> String {
         self.dom.borrow().today.clone()
+    }
+
+    fn save_file(&self, name: &str, _mime: &str, content: &str) {
+        self.dom
+            .borrow_mut()
+            .saved_files
+            .push((name.to_owned(), content.to_owned()));
     }
 
     fn storage_get(&self, key: &str) -> Option<String> {

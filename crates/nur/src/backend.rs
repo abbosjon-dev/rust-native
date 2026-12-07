@@ -49,6 +49,8 @@ pub trait Backend {
     fn log(&self, level: LogLevel, message: &str);
     /// Foydalanuvchining mahalliy sanasi: `"YYYY-MM-DD"`.
     fn today(&self) -> String;
+    /// Matnni foydalanuvchiga fayl sifatida beradi (web'da — yuklab olish).
+    fn save_file(&self, name: &str, mime: &str, content: &str);
 
     // ───────── Navigatsiya tarixi (web'da History API) ─────────
 

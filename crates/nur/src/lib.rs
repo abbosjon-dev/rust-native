@@ -125,6 +125,11 @@ pub fn today() -> String {
     backend::current().today()
 }
 
+/// Matnni fayl sifatida saqlash/yuklab olish uchun beradi.
+pub fn save_file(name: &str, mime: &str, content: &str) {
+    backend::current().save_file(name, mime, content);
+}
+
 pub fn log(message: &str) {
     backend::current().log(LogLevel::Info, message);
 }

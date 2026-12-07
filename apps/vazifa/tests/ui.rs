@@ -384,7 +384,7 @@ fn no_leaks_after_many_operations() {
 #[test]
 fn actions_sheet_toggles_all() {
     let dom = start();
-    action(&dom, "Hozircha amal yo'q — avval vazifa qo'shing");
+    action(&dom, "Vazifa qo'shilgach, bu yerda amallar paydo bo'ladi");
     dom.click(dom.by_class("nur-dialog-barrier")[0]);
     assert!(dom.by_class("nur-sheet").is_empty());
 
@@ -524,4 +524,84 @@ fn sort_from_actions_sheet_is_saved() {
 
     action(&dom, "Qo'shilgan tartibda");
     assert_eq!(titles(&dom), ["Oddiy", "Shoshilinch"]);
+}
+
+#[test]
+fn search_filters_list_counts_and_clears() {
+    let dom = start();
+    add(&dom, "Non olish");
+    add(&dom, "Kod yozish");
+    add(&dom, "Nonvoyxonaga borish");
+    let search = dom.by_attr("type", "search")[0];
+    assert!(button_opt(&dom, "Tozalash").is_none());
+
+    dom.input(search, "NON");
+    assert_eq!(titles(&dom), ["Non olish", "Nonvoyxonaga borish"]);
+    assert_eq!(badges(&dom), ["2", "2", "0"]);
+
+    dom.input(search, "yo'q narsa");
+    assert!(titles(&dom).is_empty());
+    assert!(
+        dom.html()
+            .contains("«yo'q narsa» bo'yicha hech narsa topilmadi")
+    );
+
+    dom.click(button(&dom, "Tozalash"));
+    assert_eq!(titles(&dom).len(), 3);
+    assert_eq!(dom.prop(search, "value").as_deref(), Some(""));
+    assert_eq!(dom.focused(), Some(search), "fokus maydonga qaytadi");
+
+    dom.input(search, "kod");
+    dom.key(search, "Escape");
+    assert_eq!(titles(&dom).len(), 3);
+}
+
+fn button_opt(dom: &MockBackend, label: &str) -> Option<NodeId> {
+    dom.by_attr("aria-label", label)
+        .into_iter()
+        .find(|b| dom.is_visible(*b))
+}
+
+#[test]
+fn export_then_import_with_undo() {
+    let dom = start();
+    dom.set_today("2026-12-07");
+    add(&dom, "Non olish");
+    add(&dom, "Kod yozish");
+
+    action(&dom, "Faylga saqlash");
+    let files = dom.saved_files();
+    assert_eq!(files.len(), 1);
+    let (name, data) = files[0].clone();
+    assert_eq!(name, "vazifalar-2026-12-07.txt");
+    assert_eq!(
+        snackbar(&dom).as_deref(),
+        Some("2 ta vazifa faylga saqlandi")
+    );
+
+    let picker = || {
+        dom.click(button(&dom, "Boshqa amallar"));
+        dom.by_attr("type", "file")[0]
+    };
+
+    // Takroriy import: hech narsa qo'shilmaydi.
+    dom.pick_file(picker(), &name, &data);
+    assert!(dom.by_class("nur-sheet").is_empty());
+    assert_eq!(titles(&dom), ["Non olish", "Kod yozish"]);
+
+    // Boshqa fayldan: yangilari qo'shiladi, "Qaytarish" bilan bekor qilinadi.
+    let other = "vazifa/2\n0\t0\th\t2026-12-10\tYangi vazifa\n1\t0\tn\t\tNon olish";
+    dom.pick_file(picker(), "boshqa.txt", other);
+    assert_eq!(titles(&dom), ["Non olish", "Kod yozish", "Yangi vazifa"]);
+    assert_eq!(snackbar(&dom).as_deref(), Some("1 ta vazifa qo'shildi"));
+    dom.click(dom.by_text("Qaytarish").unwrap());
+    assert_eq!(titles(&dom), ["Non olish", "Kod yozish"]);
+
+    // Noto'g'ri fayl.
+    dom.pick_file(picker(), "rasm.png", "PNG...");
+    assert_eq!(
+        snackbar(&dom).as_deref(),
+        Some("«rasm.png» — Vazifa fayli emas")
+    );
+    assert_eq!(titles(&dom).len(), 2);
 }

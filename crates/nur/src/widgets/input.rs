@@ -25,6 +25,7 @@ pub struct TextField {
     hint: Option<Prop>,
     error: Option<Box<dyn Fn() -> Option<String>>>,
     prefix: Option<IconData>,
+    clearable: bool,
     max_length: Option<usize>,
     autofocus: bool,
     dense: bool,
@@ -43,6 +44,7 @@ impl TextField {
             hint: None,
             error: None,
             prefix: None,
+            clearable: false,
             max_length: None,
             autofocus: false,
             dense: false,
@@ -84,6 +86,22 @@ impl TextField {
     pub fn prefix_icon(mut self, icon: IconData) -> Self {
         self.prefix = Some(icon);
         self
+    }
+
+    /// Matn bor paytda o'ngda "Tozalash" (×) tugmasi chiqadi.
+    pub fn clearable(mut self) -> Self {
+        self.clearable = true;
+        self
+    }
+
+    /// Qidiruv maydoni: lupa belgisi, tozalash tugmasi va `type="search"`.
+    pub fn search(value: Signal<String>) -> Self {
+        Self {
+            kind: "search",
+            ..Self::new(value)
+        }
+        .prefix_icon(super::icon::Icons::SEARCH)
+        .clearable()
     }
 
     pub fn max_length(mut self, n: usize) -> Self {
@@ -180,7 +198,22 @@ impl Widget for TextField {
         if let Some(icon) = self.prefix {
             field_box = field_box.child(Icon::new(icon));
         }
-        root = root.child(field_box.child(input));
+        let input_node = input.node();
+        field_box = field_box.child(input);
+        if self.clearable {
+            field_box = field_box.child(when(
+                move || value.with(|v| !v.is_empty()),
+                move || {
+                    super::button::IconButton::new(super::icon::Icons::CLOSE)
+                        .tooltip("Tozalash")
+                        .on_pressed(move || {
+                            value.set(String::new());
+                            crate::backend::current().focus(input_node);
+                        })
+                },
+            ));
+        }
+        root = root.child(field_box);
 
         if let Some(error) = self.error {
             let error = std::rc::Rc::new(error);
