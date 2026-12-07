@@ -261,6 +261,17 @@ nur-r{display:contents}
 .nur-file > :not(input){pointer-events:none}
 .nur-file__input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
 .nur-file:focus-within{outline:2px solid var(--nur-primary);outline-offset:2px}
+.nur-reorder__item{display:flex;align-items:center;background:var(--nur-surface);transition:box-shadow .15s,background-color .15s}
+.nur-reorder__item + .nur-reorder__item,nur-r > .nur-reorder__item + .nur-reorder__item{border-top:1px solid var(--nur-outline)}
+.nur-reorder__body{flex:1;min-width:0}
+.nur-reorder__body .nur-tile{padding-left:4px}
+.nur-reorder__handle{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:36px;height:44px;margin-left:8px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--nur-muted);cursor:grab;touch-action:none}
+.nur-reorder__handle:hover:not(:disabled){background:var(--nur-surface-2);color:var(--nur-text)}
+.nur-reorder__handle:focus-visible{outline:2px solid var(--nur-primary);outline-offset:-2px}
+.nur-reorder__handle:disabled{display:none}
+.nur-reorder.is-reordering{cursor:grabbing;user-select:none;-webkit-user-select:none}
+.nur-reorder.is-reordering .nur-reorder__handle{cursor:grabbing}
+.nur-reorder__item.is-dragging{position:relative;z-index:1;border-radius:12px;background:var(--nur-surface-2);box-shadow:0 8px 24px -10px rgb(0 0 0/.45)}
 .nur-seg{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--nur-surface-2)}
 .nur-seg__item{flex:1;border:0;border-radius:999px;padding:7px 14px;background:transparent;color:var(--nur-muted);font:inherit;font-size:.8125rem;font-weight:650;white-space:nowrap;cursor:pointer;transition:background-color .2s,color .2s,box-shadow .2s}
 .nur-seg__item:hover{color:var(--nur-text)}

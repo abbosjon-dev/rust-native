@@ -9,7 +9,7 @@
 //! | Tugmalar | [`FilledButton`], [`TonalButton`], [`OutlinedButton`], [`TextButton`], [`IconButton`], [`FloatingActionButton`] |
 //! | Kiritish | [`TextField`], [`Checkbox`], [`Switch`], [`SegmentedButton`], [`DropdownButton`], [`Slider`] |
 //! | Material | [`Scaffold`], [`AppBar`], [`Card`], [`ListTile`], [`Divider`], [`Chip`], [`LinearProgress`] |
-//! | Dinamik | [`Show`], [`ListView`] |
+//! | Dinamik | [`Show`], [`ListView`], [`ReorderableListView`] |
 //! | Fayllar | [`FilePicker`], [`nur::save_file`](crate::save_file) |
 //! | Xabarlar | [`Messenger`], [`SnackBar`] |
 //! | Dialoglar | [`show_dialog`], [`AlertDialog`], [`Dialog`], [`show_bottom_sheet`], [`BottomSheet`] |
@@ -35,6 +35,7 @@ mod layout;
 mod material;
 mod messenger;
 mod navigator;
+mod reorder;
 mod select;
 mod style;
 mod tabs;
@@ -59,6 +60,7 @@ pub use layout::{
 pub use material::{AppBar, Card, Chip, Divider, LinearProgress, ListTile, Scaffold};
 pub use messenger::{Messenger, SnackBar};
 pub use navigator::{BackButton, Navigator, NavigatorState, RouteArgs, RouteInfo};
+pub use reorder::ReorderableListView;
 pub use select::{DropdownButton, Slider};
 pub use style::{Color, CrossAxisAlignment, EdgeInsets, FontWeight, MainAxisAlignment, TextAlign};
 pub use tabs::{TabBar, Tabs};

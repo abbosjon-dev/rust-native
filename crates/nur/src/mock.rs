@@ -426,6 +426,23 @@ impl MockBackend {
         self.fire(id, "change", event);
     }
 
+    /// Sudrash: `handle` dastagini bosib, ko'rsatkichni ketma-ket `over` kalitli
+    /// qatorlar ustidan o'tkazib, qo'yib yuboradi (`data-key` qiymatlari).
+    pub fn drag(&self, handle: NodeId, from: &str, over: &[&str]) {
+        let event = |value: &str, key: &str| Event {
+            value: value.into(),
+            key: key.into(),
+            ..Event::default()
+        };
+        self.fire(handle, "pointerdown", event(from, "handle"));
+        let mut last = from;
+        for key in over {
+            self.fire(handle, "pointermove", event(key, "handle"));
+            last = key;
+        }
+        self.fire(handle, "pointerup", event(last, "handle"));
+    }
+
     /// Foydalanuvchi `<input type=file>` orqali fayl tanladi.
     pub fn pick_file(&self, id: NodeId, name: &str, content: &str) {
         let event = Event {

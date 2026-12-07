@@ -483,7 +483,7 @@ fn priority_and_due_date() {
         .unwrap();
     dom.input(date, "2026-12-05");
     let saved = dom.storage_get("vazifa").unwrap();
-    assert!(saved.contains("\th\t2026-12-05\tHisobot"), "{saved}");
+    assert!(saved.contains("\th\t-\t2026-12-05\tHisobot"), "{saved}");
 
     dom.back();
     dom.advance(0);
@@ -660,4 +660,127 @@ fn steps_inside_task() {
         .map(|c| dom.text(c))
         .collect();
     assert_eq!(chips, ["0/1"]);
+}
+
+#[test]
+fn recurring_task_moves_to_next_date() {
+    let dom = start();
+    dom.set_today("2026-12-07");
+    add(&dom, "Sport");
+    open_task(&dom, "Sport");
+    let selects: Vec<_> = dom
+        .by_tag("select")
+        .into_iter()
+        .filter(|n| dom.is_visible(*n))
+        .collect();
+    dom.change(selects[1], "2"); // Har hafta
+    let switch = dom
+        .by_attr("role", "switch")
+        .into_iter()
+        .find(|n| dom.is_visible(*n))
+        .unwrap();
+
+    dom.toggle(switch);
+    assert_eq!(
+        snackbar(&dom).as_deref(),
+        Some("Bajarildi. Keyingi muddat: 14-dekabr")
+    );
+    assert_eq!(
+        dom.prop(switch, "checked").as_deref(),
+        Some("false"),
+        "kalit qaytadi: vazifa hali ochiq"
+    );
+    let date = dom
+        .by_attr("type", "date")
+        .into_iter()
+        .find(|n| dom.is_visible(*n))
+        .unwrap();
+    assert_eq!(dom.prop(date, "value").as_deref(), Some("2026-12-14"));
+
+    // "Qaytarish" — muddat yana bo'sh.
+    dom.click(dom.by_text("Qaytarish").unwrap());
+    assert_eq!(dom.prop(date, "value").as_deref(), Some(""));
+
+    // Ro'yxatda takrorlanish belgisi.
+    dom.back();
+    dom.advance(0);
+    let chips: Vec<String> = dom
+        .by_class("nur-chip")
+        .into_iter()
+        .filter(|c| dom.is_visible(*c))
+        .map(|c| dom.text(c))
+        .collect();
+    assert_eq!(chips, ["Har hafta"]);
+
+    // Ro'yxatdagi checkbox ham shunday ishlaydi.
+    dom.toggle(dom.by_class("nur-checkbox")[0]);
+    assert_eq!(
+        dom.prop(dom.by_class("nur-checkbox")[0], "checked")
+            .as_deref(),
+        Some("false")
+    );
+    assert!(dom.html().contains("14-dekabr"));
+}
+
+#[test]
+fn steps_can_be_reordered() {
+    let dom = start();
+    add(&dom, "Sayohat");
+    open_task(&dom, "Sayohat");
+    let field = dom
+        .by_attr("placeholder", "Yangi qadam qo'shish")
+        .into_iter()
+        .find(|n| dom.is_visible(*n))
+        .unwrap();
+    for title in ["Bir", "Ikki", "Uch"] {
+        dom.input(field, title);
+        dom.key(field, "Enter");
+    }
+    let handles = dom.by_attr("aria-label", "Qadamni ko'chirish");
+    assert_eq!(handles.len(), 3);
+    dom.drag(handles[0], "0", &["1", "2"]);
+    let saved = dom.storage_get("vazifa").unwrap();
+    assert!(
+        saved.ends_with("-\t0\tIkki\n-\t0\tUch\n-\t0\tBir"),
+        "{saved}"
+    );
+    dom.key(handles[0], "Home");
+    assert!(
+        dom.storage_get("vazifa")
+            .unwrap()
+            .ends_with("-\t0\tBir\n-\t0\tIkki\n-\t0\tUch")
+    );
+}
+
+#[test]
+fn main_list_reorder_only_when_unfiltered() {
+    let dom = start();
+    for title in ["Bir", "Ikki", "Uch"] {
+        add(&dom, title);
+    }
+    let handles = || dom.by_attr("aria-label", "Vazifani ko'chirish");
+    let enabled = || {
+        handles()
+            .iter()
+            .filter(|h| dom.prop(**h, "disabled").as_deref() != Some("true"))
+            .count()
+    };
+    assert_eq!(enabled(), 3);
+    dom.drag(handles()[2], "2", &["1", "0"]);
+    assert_eq!(titles(&dom), ["Uch", "Bir", "Ikki"]);
+    assert!(dom.storage_get("vazifa").unwrap().contains("2\t0\tn\t-\t\tUch\n0\t0"));
+
+    // Qidiruvda dastaklar o'chadi va sudrash ishlamaydi.
+    let search = dom.by_attr("type", "search")[0];
+    dom.input(search, "i");
+    assert_eq!(enabled(), 0);
+    dom.drag(handles()[0], "2", &["1"]);
+    dom.input(search, "");
+    assert_eq!(titles(&dom), ["Uch", "Bir", "Ikki"]);
+
+    // Saralangan ro'yxatda ham.
+    action(&dom, "Muddat bo'yicha");
+    assert_eq!(enabled(), 0);
+    action(&dom, "Qo'shilgan tartibda");
+    assert_eq!(enabled(), 3);
 }

@@ -250,11 +250,62 @@ FilePicker::new(TonalButton::new("Fayldan yuklash"))  // istalgan widgetni o'ray
 
 Har bir vazifa sahifasida "Qadamlar" kartasi bor: qadam qo'shish (Enter), belgilash
 va o'chirish. Ro'yxatda vazifa ostida `2/4` kabi belgi chiqadi, hammasi bajarilsa
-yashil bo'ladi. Saqlash formati `vazifa/3`; eski `vazifa/1` va `vazifa/2` ham o'qiladi.
+yashil bo'ladi. Qadamlarni sudrab tartiblash mumkin (pastda).
 
 | Qidiruv | Amallar paneli | Qadamlar |
 |---|---|---|
 | ![qidiruv](docs/mobile-search.png) | ![amallar](docs/mobile-sheet.png) | ![qadamlar](docs/mobile-steps.png) |
+
+### Sudrab tartiblash: `ReorderableListView`
+
+```rust
+ReorderableListView::builder(
+    move || steps.get(),
+    |step: &Step| step.id,            // barqaror u64 kalit
+    |step| StepTile { step },
+)
+.enabled(move || sort.get() == Sort::Added)   // reaktiv: o'chiq paytda dastaklar yo'q
+.on_reorder(move |from, to| steps.update(|s| {
+    let item = s.remove(from);
+    s.insert(to, item);
+}));
+```
+
+- Sichqoncha va barmoq: qator chetidagi dastakni (⋮⋮) bosib sudrash. Qatorlar
+  ko'rsatkich ortidan darhol joy almashadi. Ro'yxat kalitli bo'lgani uchun tugunlar
+  qayta qurilmaydi, faqat ko'chiriladi: checkbox holati va fokus saqlanadi.
+- Klaviatura: dastakda `↑`/`↓` bitta qatorga, `Home`/`End` boshiga/oxiriga ko'chiradi.
+- Ro'yxat holati ilovada qoladi, widget faqat `on_reorder(from, to)` ni chaqiradi.
+- Brauzerda pointer voqealari ishlatiladi (`setPointerCapture`, `elementFromPoint`).
+  Rust tomoniga faqat "ko'rsatkich qaysi qator ustida" degan kalit keladi.
+  Koordinata va o'lchamlar kerak emas, shuning uchun mock backend'da ham
+  `dom.drag(dastak, "1", &["3", "4"])` bilan to'liq sinaladi.
+
+### Boshqariladigan `Checkbox` va `Switch`
+
+Flutter'dagidek, ko'rinish doim berilgan qiymatni aks ettiradi. Foydalanuvchi bosganda
+brauzer belgini o'zi almashtiradi. Agar ilova qiymatni o'zgartirmasa, belgi darhol
+qaytariladi. Masalan, takrorlanadigan vazifa bajarilganda u "bajarilmagan" holatda
+qoladi, faqat muddati suriladi.
+
+### Takrorlanadigan vazifalar
+
+Vazifa sahifasida "Takrorlash" tanlovi bor: har kuni, har hafta yoki har oy.
+
+- Bunday vazifa bajarilgan deb belgilanganda o'chib ketmaydi. Muddati keyingi sanaga
+  o'tadi, qadamlari qayta ochiladi va "Bajarildi. Keyingi muddat: 14-dekabr" xabari
+  "Qaytarish" tugmasi bilan chiqadi.
+- Kechikkan vazifada o'tib ketgan sanalar sakrab o'tiladi.
+- Oylik takrorlashda kun oy oxiriga qisiladi: 31-yanvardan keyin 28-fevral keladi.
+- Bosh ro'yxatni ham sudrab tartiblash mumkin, lekin faqat "Qo'shilgan tartibda",
+  "Hammasi" yorlig'i va bo'sh qidiruv bilan. Aks holda tartiblashning ma'nosi yo'q,
+  dastaklar yashiriladi.
+
+Saqlash formati `vazifa/4`. Eski `vazifa/1`–`vazifa/3` ham o'qiladi.
+
+| Qadamlarni sudrash | Takrorlanadigan vazifa |
+|---|---|
+| ![sudrash](docs/reorder.png) | ![takrorlash](docs/recurring.png) |
 
 ### Bosishlar qaysi elementga tegishli
 

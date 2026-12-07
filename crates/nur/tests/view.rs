@@ -384,3 +384,114 @@ fn date_field_and_today() {
     assert_eq!(due.get_untracked(), "2026-12-31");
     assert_eq!(nur::today(), "2026-12-07");
 }
+
+#[test]
+fn reorderable_list_drag_and_keyboard() {
+    let dom = MockBackend::install();
+    let fruits = signal(vec!["olma", "nok", "uzum", "anor"]);
+    let key = |f: &&str| match *f {
+        "olma" => 1,
+        "nok" => 2,
+        "uzum" => 3,
+        _ => 4,
+    };
+    let built = signal(0u32);
+    nur::mount("#app", move || {
+        ReorderableListView::builder(
+            move || fruits.get(),
+            key,
+            move |f| {
+                built.update(|b| *b += 1);
+                Text::new(f)
+            },
+        )
+        .on_reorder(move |from, to| {
+            fruits.update(|v| {
+                let item = v.remove(from);
+                v.insert(to, item);
+            })
+        })
+    });
+    let order = |dom: &MockBackend| -> Vec<String> {
+        dom.by_class("nur-reorder__body")
+            .into_iter()
+            .map(|n| dom.text(n))
+            .collect()
+    };
+    let handle = |dom: &MockBackend, i: usize| dom.by_class("nur-reorder__handle")[i];
+    assert_eq!(order(&dom), ["olma", "nok", "uzum", "anor"]);
+
+    // "olma"ni sudrab "uzum" ustiga, so'ng "anor" ustiga olib boramiz.
+    let olma = handle(&dom, 0);
+    dom.fire(
+        olma,
+        "pointerdown",
+        nur::prelude::Event {
+            value: "1".into(),
+            key: "handle".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(dom.by_class("is-dragging").len(), 1);
+    assert_eq!(dom.by_class("is-reordering").len(), 1);
+    dom.drag(olma, "1", &["3", "4"]);
+    assert_eq!(order(&dom), ["nok", "uzum", "anor", "olma"]);
+    assert!(
+        dom.by_class("is-dragging").is_empty(),
+        "qo'yib yuborilgach tugaydi"
+    );
+    assert_eq!(
+        built.get_untracked(),
+        4,
+        "qatorlar qayta qurilmaydi, ko'chiriladi"
+    );
+
+    // Dastaksiz bosish sudrashni boshlamaydi.
+    dom.fire(
+        dom.by_class("nur-reorder__body")[0],
+        "pointerdown",
+        nur::prelude::Event {
+            value: "2".into(),
+            ..Default::default()
+        },
+    );
+    assert!(dom.by_class("is-dragging").is_empty());
+
+    // Klaviatura: "olma" (oxirida) — yuqoriga, so'ng boshiga.
+    let olma = handle(&dom, 3);
+    dom.key(olma, "ArrowUp");
+    assert_eq!(order(&dom), ["nok", "uzum", "olma", "anor"]);
+    dom.key(olma, "Home");
+    assert_eq!(order(&dom), ["olma", "nok", "uzum", "anor"]);
+    assert_eq!(dom.focused(), Some(olma), "fokus dastakda qoladi");
+    dom.key(olma, "ArrowUp");
+    assert_eq!(order(&dom)[0], "olma", "chegaradan chiqmaydi");
+    dom.key(olma, "End");
+    assert_eq!(order(&dom), ["nok", "uzum", "anor", "olma"]);
+}
+
+#[test]
+fn toggles_are_controlled_by_their_value() {
+    let dom = MockBackend::install();
+    let locked = signal(false);
+    let on = signal(false);
+    nur::mount("#app", move || {
+        Switch::new(move || on.get()).on_changed(move |v| {
+            if !locked.get_untracked() {
+                on.set(v);
+            }
+        })
+    });
+    let switch = dom.by_class("nur-switch")[0];
+    dom.toggle(switch);
+    assert_eq!(dom.prop(switch, "checked").as_deref(), Some("true"));
+    locked.set(true);
+    dom.toggle(switch);
+    assert_eq!(
+        dom.prop(switch, "checked").as_deref(),
+        Some("true"),
+        "ilova rad etdi — kalit qaytdi"
+    );
+    on.set(false);
+    assert_eq!(dom.prop(switch, "checked").as_deref(), Some("false"));
+}

@@ -51,6 +51,9 @@ impl Icons {
     pub const SORT: IconData = IconData("M7 4v16M4 17l3 3l3-3M13 6h8M13 12h6M13 18h4");
     pub const DOWNLOAD: IconData = IconData("M12 4v11M7 10l5 5l5-5M5 20h14");
     pub const UPLOAD: IconData = IconData("M12 15V4M7 9l5-5l5 5M5 20h14");
+    pub const DRAG: IconData = IconData("M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01");
+    pub const REPEAT: IconData =
+        IconData("M17 3l3 3l-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3l3-3M4 18h12a4 4 0 0 0 4-4v-1");
     pub const EXPAND_MORE: IconData = IconData("M6 9l6 6l6-6");
     pub const FLAG: IconData = IconData("M5 21V4M5 4h11l-2 4l2 4H5");
     pub const INFO: IconData = IconData("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 11v5M12 8h.01");

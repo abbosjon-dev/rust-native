@@ -12,6 +12,7 @@ pub struct Task {
     pub due: String,
     /// Kichik qadamlar (checklist).
     pub steps: Vec<Step>,
+    pub repeat: Repeat,
 }
 
 /// Vazifa ichidagi bitta qadam. `id` faqat shu vazifa ichida yagona.
@@ -108,15 +109,101 @@ fn parse_date(date: &str) -> Option<(i64, u32, u32)> {
     let y = parts.next()?.parse::<i64>().ok()?;
     let m = parts.next()?.parse::<u32>().ok()?;
     let d = parts.next()?.parse::<u32>().ok()?;
+    (1..=days_in_month(y, m)?).contains(&d).then_some((y, m, d))
+}
+
+fn days_in_month(y: i64, m: u32) -> Option<u32> {
     let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days = match m {
+    Some(match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
         2 if leap => 29,
         2 => 28,
         _ => return None,
-    };
-    (1..=days).contains(&d).then_some((y, m, d))
+    })
+}
+
+fn format_ymd(y: i64, m: u32, d: u32) -> String {
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 1970-01-01 dan beri kunlar → sana (`day_number`ga teskari).
+fn date_of(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format_ymd(y, m, d)
+}
+
+/// Takrorlanish.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Repeat {
+    #[default]
+    Never,
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+impl Repeat {
+    pub const OPTIONS: [(Repeat, &'static str); 4] = [
+        (Repeat::Never, "Takrorlanmaydi"),
+        (Repeat::Daily, "Har kuni"),
+        (Repeat::Weekly, "Har hafta"),
+        (Repeat::Monthly, "Har oy"),
+    ];
+
+    pub fn label(self) -> &'static str {
+        Repeat::OPTIONS[self as usize].1
+    }
+
+    fn code(self) -> char {
+        match self {
+            Repeat::Never => '-',
+            Repeat::Daily => 'd',
+            Repeat::Weekly => 'w',
+            Repeat::Monthly => 'm',
+        }
+    }
+
+    fn from_code(code: &str) -> Repeat {
+        match code {
+            "d" => Repeat::Daily,
+            "w" => Repeat::Weekly,
+            "m" => Repeat::Monthly,
+            _ => Repeat::Never,
+        }
+    }
+
+    /// Keyingi sana. Oylik: 31-yanvar → 28/29-fevral (oy oxiriga qisiladi).
+    pub fn next(self, date: &str) -> Option<String> {
+        let (y, m, d) = parse_date(date)?;
+        match self {
+            Repeat::Never => None,
+            Repeat::Daily => Some(date_of(day_number(date)? + 1)),
+            Repeat::Weekly => Some(date_of(day_number(date)? + 7)),
+            Repeat::Monthly => {
+                let (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+                Some(format_ymd(y, m, d.min(days_in_month(y, m)?)))
+            }
+        }
+    }
+}
+
+/// Vazifani "bajarildi" deb belgilash natijasi.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Completion {
+    Done,
+    Undone,
+    /// Takrorlanadigan vazifa: bajarilgan deb hisoblandi va keyingi muddatga o'tdi.
+    Rescheduled(String),
+    NotFound,
 }
 
 /// Sana → 1970-01-01 dan beri kunlar (Howard Hinnant algoritmi).
@@ -239,7 +326,8 @@ pub struct Tasks {
 
 impl Tasks {
     pub const MAX_TITLE: usize = 200;
-    const FORMAT: &'static str = "vazifa/3";
+    const FORMAT: &'static str = "vazifa/4";
+    const FORMAT_V3: &'static str = "vazifa/3";
     const FORMAT_V2: &'static str = "vazifa/2";
     const FORMAT_V1: &'static str = "vazifa/1";
     pub const MAX_STEPS: usize = 50;
@@ -266,6 +354,7 @@ impl Tasks {
             priority: Priority::Normal,
             due: String::new(),
             steps: Vec::new(),
+            repeat: Repeat::Never,
         });
         Ok(id)
     }
@@ -277,6 +366,72 @@ impl Tasks {
     /// Holatni almashtiradi. Topilmasa `false`.
     pub fn toggle(&mut self, id: u64) -> bool {
         self.find_mut(id).map(|t| t.done = !t.done).is_some()
+    }
+
+    /// Foydalanuvchi vazifani belgiladi/belgini olib tashladi. Takrorlanadigan
+    /// vazifa bajarilganda belgilanmaydi — muddati keyingi sanaga suriladi
+    /// (bugundan keyingi birinchi sana) va qadamlari qayta ochiladi.
+    pub fn complete(&mut self, id: u64, today: &str) -> Completion {
+        let Some(task) = self.find_mut(id) else {
+            return Completion::NotFound;
+        };
+        if task.done {
+            task.done = false;
+            return Completion::Undone;
+        }
+        let base = if parse_date(&task.due).is_some() {
+            task.due.as_str()
+        } else {
+            today
+        };
+        let Some(mut next) = task.repeat.next(base) else {
+            task.done = true;
+            return Completion::Done;
+        };
+        // Kechikkan vazifa: o'tib ketgan sanalarni sakrab o'tamiz.
+        while next.as_str() <= today {
+            match task.repeat.next(&next) {
+                Some(n) => next = n,
+                None => break,
+            }
+        }
+        task.due = next.clone();
+        for step in &mut task.steps {
+            step.done = false;
+        }
+        Completion::Rescheduled(next)
+    }
+
+    /// Vazifani avvalgi holatiga qaytaradi ("Qaytarish" uchun). Topilmasa — hech narsa.
+    pub fn replace(&mut self, task: Task) {
+        if let Some(t) = self.find_mut(task.id) {
+            *t = task;
+        }
+    }
+
+    pub fn set_repeat(&mut self, id: u64, repeat: Repeat) {
+        if let Some(t) = self.find_mut(id) {
+            t.repeat = repeat;
+        }
+    }
+
+    /// Vazifani `from` o'rindan `to` o'ringa ko'chiradi (qo'shilgan tartibda).
+    pub fn move_task(&mut self, from: usize, to: usize) {
+        if from < self.items.len() && to < self.items.len() {
+            let task = self.items.remove(from);
+            self.items.insert(to, task);
+        }
+    }
+
+    /// Qadamni `from` o'rindan `to` o'ringa ko'chiradi.
+    pub fn move_step(&mut self, id: u64, from: usize, to: usize) {
+        if let Some(t) = self.find_mut(id)
+            && from < t.steps.len()
+            && to < t.steps.len()
+        {
+            let step = t.steps.remove(from);
+            t.steps.insert(to, step);
+        }
     }
 
     pub fn rename(&mut self, id: u64, title: &str) -> Result<(), TitleError> {
@@ -445,6 +600,7 @@ impl Tasks {
                     && t.done == task.done
                     && t.priority == task.priority
                     && t.due == task.due
+                    && t.repeat == task.repeat
             });
             if duplicate {
                 continue;
@@ -479,18 +635,20 @@ impl Tasks {
             .count()
     }
 
-    /// Oddiy matnli format: `id<TAB>0|1<TAB>l|n|h<TAB>muddat<TAB>nom`, undan keyin
+    /// Oddiy matnli format: `id<TAB>0|1<TAB>l|n|h<TAB>-|d|w|m<TAB>muddat<TAB>nom`, undan keyin
     /// shu vazifaning qadamlari: `-<TAB>0|1<TAB>nom`. Maxsus belgilar ekranlanadi.
-    /// Eski `vazifa/1` (`id<TAB>0|1<TAB>nom`) va `vazifa/2` (qadamsiz) ham o'qiladi.
+    /// Eski formatlar ham o'qiladi: `vazifa/1` (`id<TAB>0|1<TAB>nom`), `vazifa/2`
+    /// (qadamsiz, takrorlanishsiz) va `vazifa/3` (takrorlanishsiz).
     pub fn serialize(&self) -> String {
         let mut out = String::from(Self::FORMAT);
         for t in &self.items {
             out.push('\n');
             out.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}",
                 t.id,
                 u8::from(t.done),
                 t.priority.code(),
+                t.repeat.code(),
                 t.due,
                 escape(&t.title)
             ));
@@ -508,9 +666,11 @@ impl Tasks {
     /// Buzilgan qatorlar tashlab yuboriladi; format umuman tanilmasa — `None`.
     pub fn parse(data: &str) -> Option<Tasks> {
         let mut lines = data.lines();
-        let v2 = match lines.next()? {
-            Self::FORMAT | Self::FORMAT_V2 => true,
-            Self::FORMAT_V1 => false,
+        // Vazifa qatoridagi ustunlar soni.
+        let columns = match lines.next()? {
+            Self::FORMAT => 6,
+            Self::FORMAT_V3 | Self::FORMAT_V2 => 5,
+            Self::FORMAT_V1 => 3,
             _ => return None,
         };
         let mut tasks = Tasks::default();
@@ -531,20 +691,24 @@ impl Tasks {
                 continue;
             }
             owner_ok = false;
-            let mut parts = line.splitn(if v2 { 5 } else { 3 }, '\t');
+            let mut parts = line.splitn(columns, '\t');
             let (Some(id), Some(done)) = (parts.next(), parts.next()) else {
                 continue;
             };
-            let (priority, due) = if v2 {
-                let (Some(p), Some(d)) = (parts.next(), parts.next()) else {
-                    continue;
-                };
-                (
-                    Priority::from_code(p),
-                    if parse_date(d).is_some() { d } else { "" },
-                )
-            } else {
-                (Priority::Normal, "")
+            let priority = match columns {
+                3 => Priority::Normal,
+                _ => Priority::from_code(parts.next().unwrap_or("")),
+            };
+            let repeat = match columns {
+                6 => Repeat::from_code(parts.next().unwrap_or("")),
+                _ => Repeat::Never,
+            };
+            let due = match columns {
+                3 => "",
+                _ => parts
+                    .next()
+                    .filter(|d| parse_date(d).is_some())
+                    .unwrap_or(""),
             };
             let Some(title) = parts.next() else {
                 continue;
@@ -563,6 +727,7 @@ impl Tasks {
                 priority,
                 due: due.to_owned(),
                 steps: Vec::new(),
+                repeat,
             });
             owner_ok = true;
             tasks.next_id = tasks.next_id.max(id + 1);
@@ -828,6 +993,10 @@ mod tests {
 
         // Buzuq vazifadan keyingi qadamlar boshqa vazifaga yopishmaydi.
         let data = "vazifa/3\n0\t0\tn\t\tbir\n-\t1\tqadam\nx\t0\tn\t\tbuzuq\n-\t0\tbegona";
+        assert_eq!(
+            Tasks::parse(data).unwrap().get(0).unwrap().repeat,
+            Repeat::Never
+        );
         let t = Tasks::parse(data).unwrap();
         let steps: Vec<_> = t.get(0).unwrap().steps.iter().map(|s| &s.title).collect();
         assert_eq!(steps, ["qadam"]);
@@ -838,6 +1007,99 @@ mod tests {
             many.add_step(id, &format!("q{i}")).unwrap();
         }
         assert_eq!(many.add_step(id, "ortiqcha"), Err(TitleError::TooManySteps));
+    }
+
+    #[test]
+    fn repeat_dates() {
+        assert_eq!(
+            Repeat::Daily.next("2026-12-31").as_deref(),
+            Some("2027-01-01")
+        );
+        assert_eq!(
+            Repeat::Weekly.next("2026-02-25").as_deref(),
+            Some("2026-03-04")
+        );
+        assert_eq!(
+            Repeat::Monthly.next("2026-01-31").as_deref(),
+            Some("2026-02-28")
+        );
+        assert_eq!(
+            Repeat::Monthly.next("2028-01-31").as_deref(),
+            Some("2028-02-29")
+        );
+        assert_eq!(
+            Repeat::Monthly.next("2026-12-15").as_deref(),
+            Some("2027-01-15")
+        );
+        assert_eq!(Repeat::Never.next("2026-12-15"), None);
+        assert_eq!(Repeat::Daily.next("bugun"), None);
+        for days in [-1000, 0, 59, 365, 20_000] {
+            assert_eq!(day_number(&date_of(days)), Some(days));
+        }
+    }
+
+    #[test]
+    fn completing_recurring_task_reschedules() {
+        let today = "2026-12-07";
+        let mut t = Tasks::default();
+        let a = t.add("Gullarga suv quyish").unwrap();
+        t.set_repeat(a, Repeat::Daily);
+        t.add_step(a, "Xona gullari").unwrap();
+        t.toggle_step(a, 0);
+
+        // Muddatsiz: bugundan boshlab hisoblanadi.
+        assert_eq!(
+            t.complete(a, today),
+            Completion::Rescheduled("2026-12-08".into())
+        );
+        let task = t.get(a).unwrap();
+        assert!(!task.done && !task.steps[0].done, "qayta ochiladi");
+
+        // Kechikkan: o'tgan sanalar sakrab o'tiladi.
+        t.set_due(a, "2026-12-01");
+        assert_eq!(
+            t.complete(a, today),
+            Completion::Rescheduled("2026-12-08".into())
+        );
+        t.set_repeat(a, Repeat::Weekly);
+        t.set_due(a, "2026-12-07");
+        assert_eq!(
+            t.complete(a, today),
+            Completion::Rescheduled("2026-12-14".into())
+        );
+
+        // Oddiy vazifa — odatdagidek.
+        let b = t.add("oddiy").unwrap();
+        assert_eq!(t.complete(b, today), Completion::Done);
+        assert_eq!(t.complete(b, today), Completion::Undone);
+        assert_eq!(t.complete(99, today), Completion::NotFound);
+
+        let restored = Tasks::parse(&t.serialize()).unwrap();
+        assert_eq!(restored, t);
+    }
+
+    #[test]
+    fn move_step_keeps_bounds() {
+        let mut t = Tasks::default();
+        let a = t.add("a").unwrap();
+        for s in ["1", "2", "3"] {
+            t.add_step(a, s).unwrap();
+        }
+        t.move_step(a, 0, 2);
+        t.move_step(a, 5, 0);
+        let order: Vec<_> = t
+            .get(a)
+            .unwrap()
+            .steps
+            .iter()
+            .map(|s| s.title.as_str())
+            .collect();
+        assert_eq!(order, ["2", "3", "1"]);
+
+        let b = t.add("b").unwrap();
+        t.move_task(1, 0);
+        t.move_task(0, 9);
+        assert_eq!(t.query(Filter::All, "", Sort::Added)[0].id, b);
     }
 
     #[test]
@@ -880,7 +1142,7 @@ mod tests {
     fn parse_is_robust() {
         assert!(Tasks::parse("").is_none());
         assert!(Tasks::parse("boshqa format").is_none());
-        let data = "vazifa/3\n5\t1\th\t2026-02-30\tbir\nbuzuq qator\nx\t0\tn\t\tid emas\n5\t0\tn\t\ttakror\n7\t0\tn\t\t   ";
+        let data = "vazifa/2\n5\t1\th\t2026-02-30\tbir\nbuzuq qator\nx\t0\tn\t\tid emas\n5\t0\tn\t\ttakror\n7\t0\tn\t\t   ";
         let mut t = Tasks::parse(data).unwrap();
         assert_eq!(t.len(), 1);
         assert!(t.get(5).unwrap().done);

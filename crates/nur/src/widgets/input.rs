@@ -2,7 +2,10 @@
 
 use super::icon::{Icon, IconData};
 use crate::flow::when;
-use crate::reactive::Signal;
+use std::rc::Rc;
+
+use crate::backend;
+use crate::reactive::{Signal, effect, signal};
 use crate::view::{BoolProp, IntoBool, IntoProp, Prop, View, Widget, el, text};
 
 type StrHandler = Box<dyn FnMut(String)>;
@@ -246,11 +249,23 @@ struct Toggle {
 }
 
 impl Toggle {
+    /// "Boshqariladigan" element (Flutter'dagidek): ko'rinish doim `value`ni
+    /// aks ettiradi. Foydalanuvchi bosganda brauzer belgini o'zi almashtiradi —
+    /// agar ilova qiymatni o'zgartirmasa (masalan, takrorlanadigan vazifa
+    /// "bajarilmagan" bo'lib qoladi), belgi darhol qaytariladi.
     fn build(self) -> View {
-        let mut root = el("input")
-            .attr("type", "checkbox")
-            .class(self.class)
-            .bool_prop("checked", self.value);
+        let value: Rc<dyn Fn() -> bool> = match self.value {
+            BoolProp::Static(v) => Rc::new(move || v),
+            BoolProp::Dynamic(f) => Rc::from(f),
+        };
+        let resync = signal(0u32);
+        let mut root = el("input").attr("type", "checkbox").class(self.class);
+        let node = root.node();
+        effect(move || {
+            resync.get();
+            let checked = value();
+            backend::current().set_bool_property(node, "checked", checked);
+        });
         if let Some(role) = self.role {
             root = root.attr("role", role);
         }
@@ -258,7 +273,12 @@ impl Toggle {
             root = root.aria_label(label);
         }
         match self.on_changed {
-            Some(f) => root = root.on_toggle(f),
+            Some(mut f) => {
+                root = root.on_toggle(move |checked| {
+                    f(checked);
+                    resync.update(|n| *n = n.wrapping_add(1));
+                })
+            }
             None => root = root.disabled(true),
         }
         root.into_view()

@@ -36,6 +36,20 @@ export async function start(wasmUrl) {
   const dispatch = (callback, event, el) => {
     if (event.isComposing) return; // IME (masalan, kirill/xitoy) kiritish tugamagan
     const t = event.target ?? {};
+    if (event.type.startsWith("pointer")) {
+      // Sudrash: `value` — ko'rsatkich ostidagi `[data-key]` qator kaliti,
+      // `key` — voqea sudrash dastagidan (`[data-drag-handle]`) boshlangan bo'lsa "handle".
+      const handle = t.closest ? t.closest("[data-drag-handle]") : null;
+      if (event.type === "pointerdown") {
+        if (!handle || !el.contains(handle) || event.button > 0) return;
+        el.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      }
+      const under = document.elementFromPoint(event.clientX, event.clientY);
+      const row = under ? under.closest("[data-key]") : null;
+      send(callback, row && el.contains(row) ? row.dataset.key : "", handle ? "handle" : "", 0);
+      return;
+    }
     if (t.type === "file") {
       // Fayl tanlandi: matnini o'qib, `value` = matn, `key` = fayl nomi.
       const file = t.files && t.files[0];

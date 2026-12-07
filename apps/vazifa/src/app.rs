@@ -7,7 +7,9 @@
 
 use nur::prelude::*;
 
-use crate::model::{Due, Filter, Priority, Sort, Step, Task, Tasks, format_date};
+use crate::model::{
+    Completion, Due, Filter, Priority, Repeat, Sort, Step, Task, Tasks, format_date,
+};
 
 const TASKS_KEY: &str = "vazifa";
 const THEME_KEY: &str = "vazifa.theme";
@@ -72,6 +74,30 @@ impl Store {
                 },
             ),
         );
+    }
+
+    /// Vazifani belgilaydi. Takrorlanadigan vazifa keyingi muddatga o'tadi —
+    /// buni xabar bilan aytamiz va "Qaytarish" imkonini beramiz.
+    fn complete(self, id: u64, messenger: Messenger) {
+        let tasks = self.tasks;
+        let Some(before) = tasks.with_untracked(|t| t.get(id).cloned()) else {
+            return;
+        };
+        let result = tasks.update(|t| t.complete(id, &nur::today()));
+        if let Completion::Rescheduled(next) = result {
+            let when = format_date(&next).unwrap_or(next);
+            let mut before = Some(before);
+            messenger.show(
+                SnackBar::new(format!("Bajarildi. Keyingi muddat: {when}")).action(
+                    "Qaytarish",
+                    move || {
+                        if let Some(task) = before.take() {
+                            tasks.update(|t| t.replace(task));
+                        }
+                    },
+                ),
+            );
+        }
     }
 
     /// Barcha vazifalarni matnli faylga beradi.
@@ -498,11 +524,19 @@ impl StatelessWidget for TaskBoard {
                     )),
                 ),
                 tabs,
-                ListView::builder(
+                // Sudrab tartiblash faqat to'liq, saralanmagan ro'yxatda ma'noli.
+                ReorderableListView::builder(
                     move || visible.get(),
                     |task: &Task| task.id,
                     move |task| TaskTile { task, store },
-                ),
+                )
+                .handle_label("Vazifani ko'chirish")
+                .enabled(move || {
+                    filter.get() == Filter::All
+                        && sort.get() == Sort::Added
+                        && search.with(|q| q.trim().is_empty())
+                })
+                .on_reorder(move |from, to| tasks.update(|t| t.move_task(from, to))),
                 Show::when(
                     move || visible.with(Vec::is_empty),
                     move || {
@@ -548,23 +582,21 @@ impl StatelessWidget for TaskTile {
             priority,
             due,
             steps,
+            repeat,
         } = self.task;
         let store = self.store;
-        let tasks = store.tasks;
         let messenger = Messenger::of();
         let nav = Navigator::of();
 
         let steps = (steps.iter().filter(|s| s.done).count(), steps.len());
         let mut tile = ListTile::new();
-        if let Some(meta) = TaskMeta::new(priority, &due, steps, done) {
+        if let Some(meta) = TaskMeta::new(priority, &due, steps, repeat, done) {
             tile = tile.subtitle(meta);
         }
         tile.leading(
             Checkbox::new(done)
                 .semantic_label("Bajarildi")
-                .on_changed(move |_| {
-                    tasks.update(|t| t.toggle(id));
-                }),
+                .on_changed(move |_| store.complete(id, messenger)),
         )
         .title(Text::new(title).strikethrough(done))
         .on_tap(move || {
@@ -586,17 +618,27 @@ struct TaskMeta {
     due: Option<(String, Due)>,
     /// (bajarilgan, jami) qadamlar.
     steps: (usize, usize),
+    repeat: Repeat,
     done: bool,
 }
 
 impl TaskMeta {
     /// Ko'rsatadigan narsa bo'lmasa — `None`.
-    fn new(priority: Priority, due: &str, steps: (usize, usize), done: bool) -> Option<Self> {
+    fn new(
+        priority: Priority,
+        due: &str,
+        steps: (usize, usize),
+        repeat: Repeat,
+        done: bool,
+    ) -> Option<Self> {
         let due = format_date(due).map(|label| (label, Due::of(due, &nur::today())));
-        (priority != Priority::Normal || due.is_some() || steps.1 > 0).then_some(Self {
+        let any =
+            priority != Priority::Normal || due.is_some() || steps.1 > 0 || repeat != Repeat::Never;
+        any.then_some(Self {
             priority,
             due,
             steps,
+            repeat,
             done,
         })
     }
@@ -619,6 +661,9 @@ impl StatelessWidget for TaskMeta {
                 Due::Later(_) | Due::None => Chip::new(date),
             };
             chips.push(chip.icon(Icons::CALENDAR).dense());
+        }
+        if self.repeat != Repeat::Never {
+            chips.push(Chip::new(self.repeat.label()).icon(Icons::REPEAT).dense());
         }
         if let (done, total @ 1..) = self.steps {
             let chip = Chip::new(format!("{done}/{total}")).icon(Icons::CHECKLIST);
@@ -697,13 +742,21 @@ impl StatelessWidget for TaskEditor {
         let draft = signal(saved());
         let error = signal(None::<String>);
         let messenger = Messenger::of();
-        let (priority, due) = tasks.with_untracked(|t| {
-            t.get(id)
-                .map(|t| (t.priority, t.due.clone()))
-                .unwrap_or_default()
+        // Maydonlar ombordagi qiymatni kuzatadi (masalan, takrorlanadigan vazifa
+        // bajarilganda muddat o'zi yangilanadi).
+        let priority = signal(Priority::Normal);
+        let repeat = signal(Repeat::Never);
+        let due = signal(String::new());
+        effect(move || {
+            let Some((p, r, d)) =
+                tasks.with(|t| t.get(id).map(|t| (t.priority, t.repeat, t.due.clone())))
+            else {
+                return;
+            };
+            priority.set_if_changed(p);
+            repeat.set_if_changed(r);
+            due.set_if_changed(d);
         });
-        let priority = signal(priority);
-        let due = signal(due);
 
         let save = move || {
             let new_title = draft.get_untracked();
@@ -751,9 +804,7 @@ impl StatelessWidget for TaskEditor {
                         ),
                         Switch::new(move || done.get())
                             .semantic_label("Bajarildi")
-                            .on_changed(move |_| {
-                                tasks.update(|t| t.toggle(id));
-                            }),
+                            .on_changed(move |_| store.complete(id, messenger)),
                     )),
                     Divider::new(),
                     Wrap::new().spacing(16).children((
@@ -764,6 +815,10 @@ impl StatelessWidget for TaskEditor {
                         TextField::date(due)
                             .label("Muddat")
                             .on_changed(move |d| tasks.update(|t| t.set_due(id, &d))),
+                        DropdownButton::new(repeat)
+                            .label("Takrorlash")
+                            .items(Repeat::OPTIONS)
+                            .on_changed(move |r| tasks.update(|t| t.set_repeat(id, r))),
                     )),
                 )),
             ),
@@ -829,7 +884,7 @@ impl StatelessWidget for StepList {
                         ),
                     )),
                 ),
-                ListView::builder(
+                ReorderableListView::builder(
                     move || steps.get(),
                     |step: &Step| u64::from(step.id),
                     move |step: Step| {
@@ -851,7 +906,9 @@ impl StatelessWidget for StepList {
                                     }),
                             )
                     },
-                ),
+                )
+                .handle_label("Qadamni ko'chirish")
+                .on_reorder(move |from, to| tasks.update(|t| t.move_step(id, from, to))),
                 Padding::new(
                     EdgeInsets::ltrb(16, 8, 16, 16),
                     TextField::new(draft)
