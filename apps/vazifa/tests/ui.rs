@@ -768,7 +768,11 @@ fn main_list_reorder_only_when_unfiltered() {
     assert_eq!(enabled(), 3);
     dom.drag(handles()[2], "2", &["1", "0"]);
     assert_eq!(titles(&dom), ["Uch", "Bir", "Ikki"]);
-    assert!(dom.storage_get("vazifa").unwrap().contains("2\t0\tn\t-\t\tUch\n0\t0"));
+    assert!(
+        dom.storage_get("vazifa")
+            .unwrap()
+            .contains("2\t0\tn\t-\t\tUch\n0\t0")
+    );
 
     // Qidiruvda dastaklar o'chadi va sudrash ishlamaydi.
     let search = dom.by_attr("type", "search")[0];
