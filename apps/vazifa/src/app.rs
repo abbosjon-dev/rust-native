@@ -7,7 +7,7 @@
 
 use nur::prelude::*;
 
-use crate::model::{Filter, Task, Tasks};
+use crate::model::{Due, Filter, Priority, Task, Tasks, format_date};
 
 const TASKS_KEY: &str = "vazifa";
 const THEME_KEY: &str = "vazifa.theme";
@@ -407,31 +407,81 @@ struct TaskTile {
 
 impl StatelessWidget for TaskTile {
     fn build(self) -> impl Widget {
-        let Task { id, title, done } = self.task;
+        let Task {
+            id,
+            title,
+            done,
+            priority,
+            due,
+        } = self.task;
         let store = self.store;
         let tasks = store.tasks;
         let messenger = Messenger::of();
         let nav = Navigator::of();
 
-        ListTile::new()
-            .leading(
-                Checkbox::new(done)
-                    .semantic_label("Bajarildi")
-                    .on_changed(move |_| {
-                        tasks.update(|t| t.toggle(id));
-                    }),
-            )
-            .title(Text::new(title).strikethrough(done))
-            .on_tap(move || {
-                nav.push_named(&format!("/vazifa/{id}"));
-            })
-            .trailing((
-                IconButton::new(Icons::DELETE)
-                    .tooltip("O'chirish")
-                    .danger()
-                    .on_pressed(move || store.delete_with_undo(id, messenger)),
-                Icon::new(Icons::CHEVRON_RIGHT).size(20).color(Color::MUTED),
-            ))
+        let mut tile = ListTile::new();
+        if let Some(meta) = TaskMeta::new(priority, &due, done) {
+            tile = tile.subtitle(meta);
+        }
+        tile.leading(
+            Checkbox::new(done)
+                .semantic_label("Bajarildi")
+                .on_changed(move |_| {
+                    tasks.update(|t| t.toggle(id));
+                }),
+        )
+        .title(Text::new(title).strikethrough(done))
+        .on_tap(move || {
+            nav.push_named(&format!("/vazifa/{id}"));
+        })
+        .trailing((
+            IconButton::new(Icons::DELETE)
+                .tooltip("O'chirish")
+                .danger()
+                .on_pressed(move || store.delete_with_undo(id, messenger)),
+            Icon::new(Icons::CHEVRON_RIGHT).size(20).color(Color::MUTED),
+        ))
+    }
+}
+
+/// Vazifa qatori ostidagi belgilar: muhimlik va muddat.
+struct TaskMeta {
+    priority: Priority,
+    due: Option<(String, Due)>,
+    done: bool,
+}
+
+impl TaskMeta {
+    /// Ko'rsatadigan narsa bo'lmasa — `None`.
+    fn new(priority: Priority, due: &str, done: bool) -> Option<Self> {
+        let due = format_date(due).map(|label| (label, Due::of(due, &nur::today())));
+        (priority != Priority::Normal || due.is_some()).then_some(Self {
+            priority,
+            due,
+            done,
+        })
+    }
+}
+
+impl StatelessWidget for TaskMeta {
+    fn build(self) -> impl Widget {
+        let mut chips = Vec::new();
+        match self.priority {
+            Priority::High => chips.push(Chip::new("Muhim").icon(Icons::FLAG).danger().dense()),
+            Priority::Low => chips.push(Chip::new("Past").dense()),
+            Priority::Normal => {}
+        }
+        if let Some((date, due)) = self.due {
+            let chip = match due {
+                _ if self.done => Chip::new(date),
+                Due::Overdue(days) => Chip::new(format!("{days} kun kechikdi")).danger(),
+                Due::Today => Chip::new("Bugun").primary(),
+                Due::Tomorrow => Chip::new("Ertaga"),
+                Due::Later(_) | Due::None => Chip::new(date),
+            };
+            chips.push(chip.icon(Icons::CALENDAR).dense());
+        }
+        Wrap::new().spacing(6).children(chips)
     }
 }
 
@@ -503,6 +553,13 @@ impl StatelessWidget for TaskEditor {
         let draft = signal(saved());
         let error = signal(None::<String>);
         let messenger = Messenger::of();
+        let (priority, due) = tasks.with_untracked(|t| {
+            t.get(id)
+                .map(|t| (t.priority, t.due.clone()))
+                .unwrap_or_default()
+        });
+        let priority = signal(priority);
+        let due = signal(due);
 
         let save = move || {
             let new_title = draft.get_untracked();
@@ -553,6 +610,16 @@ impl StatelessWidget for TaskEditor {
                             .on_changed(move |_| {
                                 tasks.update(|t| t.toggle(id));
                             }),
+                    )),
+                    Divider::new(),
+                    Wrap::new().spacing(16).children((
+                        DropdownButton::new(priority)
+                            .label("Muhimlik")
+                            .items(Priority::OPTIONS)
+                            .on_changed(move |p| tasks.update(|t| t.set_priority(id, p))),
+                        TextField::date(due)
+                            .label("Muddat")
+                            .on_changed(move |d| tasks.update(|t| t.set_due(id, &d))),
                     )),
                 )),
             ),
@@ -633,6 +700,8 @@ struct Overview {
 impl StatelessWidget for Overview {
     fn build(self) -> impl Widget {
         let tasks = self.store.tasks;
+        let today = nur::today();
+        let overdue = memo(move || tasks.with(|t| t.overdue_count(&today)));
         let stat = |label: &'static str, value: Box<dyn Fn() -> usize>, color: Color| {
             Expanded::new(
                 Card::new().padding(EdgeInsets::all(16)).child(
@@ -685,6 +754,22 @@ impl StatelessWidget for Overview {
                         Color::SUCCESS,
                     ),
                 )),
+            Show::when(
+                move || overdue.get() > 0,
+                move || {
+                    Card::new().padding(EdgeInsets::all(16)).child(
+                        Row::new().spacing(12).children((
+                            Icon::new(Icons::WARNING).color(Color::ERROR),
+                            Expanded::new(
+                                Text::new(move || {
+                                    format!("{} ta vazifaning muddati o'tgan", overdue.get())
+                                })
+                                .label(),
+                            ),
+                        )),
+                    )
+                },
+            ),
         ))
     }
 }

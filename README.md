@@ -90,7 +90,7 @@ Qoidalar:
 | Joylashuv | `Column`, `Row`, `Wrap`, `Center`, `Padding`, `SizedBox`, `Expanded`, `Spacer`, `ConstrainedBox`, `Container` |
 | Matn va belgi | `Text` (`display`/`headline`/`title`/`label`/`caption`), `Icon`, `Icons::*` (o'zimiz chizgan SVG) |
 | Tugmalar | `FilledButton`, `TonalButton`, `OutlinedButton`, `TextButton`, `IconButton`, `FloatingActionButton` |
-| Kiritish | `TextField` (label, hint, xato, belgi), `Checkbox`, `Switch`, `SegmentedButton<T>` |
+| Kiritish | `TextField` (label, hint, xato, belgi; `TextField::date` — sana), `Checkbox`, `Switch`, `SegmentedButton<T>`, `DropdownButton<T>`, `Slider` |
 | Material | `Scaffold`, `AppBar`, `Card`, `ListTile`, `Divider`, `Chip`, `LinearProgress` |
 | Xabarlar | `Messenger::of().show(SnackBar::new(..).action("Qaytarish", ..))` |
 | Dialoglar | `show_dialog(\|dialog\| AlertDialog::new()..)`, `Dialog`, `show_bottom_sheet`, `BottomSheet` |
@@ -185,6 +185,37 @@ Tabs::new()
 | Statistika (`Tabs`) | Menyu (`Drawer`) | Pastki panel |
 |---|---|---|
 | ![statistika](docs/stats.png) | ![menyu](docs/mobile-drawer.png) | ![panel](docs/mobile-sheet.png) |
+
+### Tanlash: `DropdownButton`, `Slider`, sana
+
+```rust
+DropdownButton::new(priority)          // Signal<Priority>
+    .label("Muhimlik")
+    .items(Priority::OPTIONS)          // [(Priority::High, "Yuqori"), ...]
+    .on_changed(move |p| save(p));
+
+Slider::new(minutes)                   // Signal<i32>
+    .range(5, 120)
+    .step(5)
+    .label("Davomiyligi")
+    .value_text(|m| format!("{m} daqiqa"));
+
+TextField::date(due).label("Muddat");  // Signal<String>: "2026-12-07" yoki ""
+let bugun = nur::today();              // foydalanuvchining mahalliy sanasi
+```
+
+- Uchalasi ham platformaning o'z elementiga quriladi (`<select>`, `<input type=range>`,
+  `<input type=date>`). Telefonda tizimning ro'yxati va sana g'ildiragi ochiladi,
+  klaviatura va ekran o'quvchilar alohida kodsiz ishlaydi.
+- `Slider` butun son bilan ishlaydi. `f32`ni matnga aylantirish wasm'ga ~17 KB
+  qo'shardi, interfeysda esa deyarli har doim butun qadam kerak.
+- Vazifa ilovasida har bir vazifaga muhimlik va muddat berish mumkin. Ro'yxatda
+  "Muhim", "Bugun", "Ertaga", "2 kun kechikdi" kabi belgilar chiqadi, statistikada
+  muddati o'tganlar soni ko'rsatiladi. Eski saqlangan ma'lumot (`vazifa/1`) ham o'qiladi.
+
+| Ro'yxat: muhimlik va muddat | Tahrirlash (telefon) |
+|---|---|
+| ![ro'yxat](docs/web-light.png) | ![tahrirlash](docs/mobile-task.png) |
 
 ### Bosishlar qaysi elementga tegishli
 

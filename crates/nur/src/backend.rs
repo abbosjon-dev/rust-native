@@ -47,6 +47,8 @@ pub trait Backend {
     fn storage_get(&self, key: &str) -> Option<String>;
     fn storage_set(&self, key: &str, value: &str);
     fn log(&self, level: LogLevel, message: &str);
+    /// Foydalanuvchining mahalliy sanasi: `"YYYY-MM-DD"`.
+    fn today(&self) -> String;
 
     // ───────── Navigatsiya tarixi (web'da History API) ─────────
 

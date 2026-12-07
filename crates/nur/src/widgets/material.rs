@@ -359,6 +359,7 @@ pub struct Chip {
     label: crate::view::Prop,
     icon: Option<IconData>,
     tone: &'static str,
+    dense: bool,
 }
 
 impl Chip {
@@ -367,6 +368,7 @@ impl Chip {
             label: label.into_prop(),
             icon: None,
             tone: "",
+            dense: false,
         }
     }
 
@@ -386,11 +388,26 @@ impl Chip {
         self.tone = "nur-chip--success";
         self
     }
+
+    /// Xavf/ogohlantirish (qizil) rangda.
+    pub fn danger(mut self) -> Self {
+        self.tone = "nur-chip--danger";
+        self
+    }
+
+    /// Ixcham o'lcham (ro'yxat qatori ichida).
+    pub fn dense(mut self) -> Self {
+        self.dense = true;
+        self
+    }
 }
 
 impl Widget for Chip {
     fn into_view(self) -> View {
         let mut root = el("span").class("nur-chip").class(self.tone);
+        if self.dense {
+            root = root.class("nur-chip--dense");
+        }
         if let Some(icon) = self.icon {
             root = root.child(Icon::new(icon));
         }

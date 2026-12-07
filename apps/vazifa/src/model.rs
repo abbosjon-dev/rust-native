@@ -7,6 +7,104 @@ pub struct Task {
     pub id: u64,
     pub title: String,
     pub done: bool,
+    pub priority: Priority,
+    /// Muddat: `"YYYY-MM-DD"` yoki bo'sh.
+    pub due: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+impl Priority {
+    pub const OPTIONS: [(Priority, &'static str); 3] = [
+        (Priority::High, "Yuqori"),
+        (Priority::Normal, "Oddiy"),
+        (Priority::Low, "Past"),
+    ];
+
+    fn code(self) -> char {
+        match self {
+            Priority::Low => 'l',
+            Priority::Normal => 'n',
+            Priority::High => 'h',
+        }
+    }
+
+    fn from_code(code: &str) -> Priority {
+        match code {
+            "l" => Priority::Low,
+            "h" => Priority::High,
+            _ => Priority::Normal,
+        }
+    }
+}
+
+/// Muddatning bugunga nisbatan holati.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Due {
+    None,
+    Overdue(i64),
+    Today,
+    Tomorrow,
+    Later(i64),
+}
+
+impl Due {
+    /// `due` va `today` — `"YYYY-MM-DD"`. Noto'g'ri sana — `Due::None`.
+    pub fn of(due: &str, today: &str) -> Due {
+        let (Some(due), Some(today)) = (day_number(due), day_number(today)) else {
+            return Due::None;
+        };
+        match due - today {
+            d if d < 0 => Due::Overdue(-d),
+            0 => Due::Today,
+            1 => Due::Tomorrow,
+            d => Due::Later(d),
+        }
+    }
+}
+
+/// `"2026-12-07"` → `"7-dekabr"`.
+pub fn format_date(date: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr",
+        "noyabr", "dekabr",
+    ];
+    let (_, m, d) = parse_date(date)?;
+    Some(format!("{d}-{}", MONTHS[m as usize - 1]))
+}
+
+fn parse_date(date: &str) -> Option<(i64, u32, u32)> {
+    let mut parts = date.splitn(3, '-');
+    let y = parts.next()?.parse::<i64>().ok()?;
+    let m = parts.next()?.parse::<u32>().ok()?;
+    let d = parts.next()?.parse::<u32>().ok()?;
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    (1..=days).contains(&d).then_some((y, m, d))
+}
+
+/// Sana → 1970-01-01 dan beri kunlar (Howard Hinnant algoritmi).
+fn day_number(date: &str) -> Option<i64> {
+    let (y, m, d) = parse_date(date)?;
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (i64::from(m) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,7 +154,8 @@ pub struct Tasks {
 
 impl Tasks {
     pub const MAX_TITLE: usize = 200;
-    const FORMAT: &'static str = "vazifa/1";
+    const FORMAT: &'static str = "vazifa/2";
+    const FORMAT_V1: &'static str = "vazifa/1";
 
     pub fn validate(title: &str) -> Result<&str, TitleError> {
         let title = title.trim();
@@ -77,6 +176,8 @@ impl Tasks {
             id,
             title,
             done: false,
+            priority: Priority::Normal,
+            due: String::new(),
         });
         Ok(id)
     }
@@ -96,6 +197,28 @@ impl Tasks {
             t.title = title;
         }
         Ok(())
+    }
+
+    pub fn set_priority(&mut self, id: u64, priority: Priority) {
+        if let Some(t) = self.find_mut(id) {
+            t.priority = priority;
+        }
+    }
+
+    /// Muddatni o'rnatadi; noto'g'ri sana — muddat olib tashlanadi.
+    pub fn set_due(&mut self, id: u64, due: &str) {
+        let due = if parse_date(due).is_some() { due } else { "" };
+        if let Some(t) = self.find_mut(id) {
+            t.due = due.to_owned();
+        }
+    }
+
+    /// Faol vazifalardan muddati o'tganlari soni.
+    pub fn overdue_count(&self, today: &str) -> usize {
+        self.items
+            .iter()
+            .filter(|t| !t.done && matches!(Due::of(&t.due, today), Due::Overdue(_)))
+            .count()
     }
 
     pub fn remove(&mut self, id: u64) -> bool {
@@ -197,15 +320,18 @@ impl Tasks {
             .collect()
     }
 
-    /// Oddiy matnli format: `id<TAB>0|1<TAB>nom`, maxsus belgilar ekranlanadi.
+    /// Oddiy matnli format: `id<TAB>0|1<TAB>l|n|h<TAB>muddat<TAB>nom`,
+    /// maxsus belgilar ekranlanadi. Eski `vazifa/1` (`id<TAB>0|1<TAB>nom`) ham o'qiladi.
     pub fn serialize(&self) -> String {
         let mut out = String::from(Self::FORMAT);
         for t in &self.items {
             out.push('\n');
             out.push_str(&format!(
-                "{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}",
                 t.id,
                 u8::from(t.done),
+                t.priority.code(),
+                t.due,
                 escape(&t.title)
             ));
         }
@@ -215,14 +341,29 @@ impl Tasks {
     /// Buzilgan qatorlar tashlab yuboriladi; format umuman tanilmasa — `None`.
     pub fn parse(data: &str) -> Option<Tasks> {
         let mut lines = data.lines();
-        if lines.next()? != Self::FORMAT {
-            return None;
-        }
+        let v2 = match lines.next()? {
+            Self::FORMAT => true,
+            Self::FORMAT_V1 => false,
+            _ => return None,
+        };
         let mut tasks = Tasks::default();
         for line in lines {
-            let mut parts = line.splitn(3, '\t');
-            let (Some(id), Some(done), Some(title)) = (parts.next(), parts.next(), parts.next())
-            else {
+            let mut parts = line.splitn(if v2 { 5 } else { 3 }, '\t');
+            let (Some(id), Some(done)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            let (priority, due) = if v2 {
+                let (Some(p), Some(d)) = (parts.next(), parts.next()) else {
+                    continue;
+                };
+                (
+                    Priority::from_code(p),
+                    if parse_date(d).is_some() { d } else { "" },
+                )
+            } else {
+                (Priority::Normal, "")
+            };
+            let Some(title) = parts.next() else {
                 continue;
             };
             let title = unescape(title);
@@ -236,6 +377,8 @@ impl Tasks {
                 id,
                 title: title.to_owned(),
                 done: done == "1",
+                priority,
+                due: due.to_owned(),
             });
             tasks.next_id = tasks.next_id.max(id + 1);
         }
@@ -369,18 +512,58 @@ mod tests {
         let a = t.add("tab\there \\ va \"qo'shtirnoq\"").unwrap();
         t.add("Ўзбекча ✓").unwrap();
         t.toggle(a);
+        t.set_priority(a, Priority::High);
+        t.set_due(a, "2026-12-07");
         let restored = Tasks::parse(&t.serialize()).unwrap();
         assert_eq!(restored, t);
+    }
+
+    #[test]
+    fn reads_old_format() {
+        let t = Tasks::parse("vazifa/1\n3\t1\teski\tvazifa").unwrap();
+        let task = t.get(3).unwrap();
+        assert_eq!(task.title, "eski\tvazifa");
+        assert_eq!((task.priority, task.due.as_str()), (Priority::Normal, ""));
+    }
+
+    #[test]
+    fn due_dates() {
+        let today = "2026-12-31";
+        assert_eq!(Due::of("", today), Due::None);
+        assert_eq!(Due::of("2026-13-01", today), Due::None);
+        assert_eq!(Due::of("2026-12-30", today), Due::Overdue(1));
+        assert_eq!(Due::of("2026-12-31", today), Due::Today);
+        assert_eq!(Due::of("2027-01-01", today), Due::Tomorrow);
+        assert_eq!(Due::of("2027-03-01", today), Due::Later(60));
+        assert_eq!(
+            Due::of("2024-03-01", "2024-02-28"),
+            Due::Later(2),
+            "kabisa yili"
+        );
+        assert_eq!(format_date("2026-12-07").as_deref(), Some("7-dekabr"));
+        assert_eq!(format_date("bugun"), None);
+
+        let mut t = Tasks::default();
+        let a = t.add("a").unwrap();
+        let b = t.add("b").unwrap();
+        t.set_due(a, "2026-01-01");
+        t.set_due(b, "noto'g'ri");
+        assert_eq!(t.get(b).unwrap().due, "");
+        assert_eq!(t.overdue_count(today), 1);
+        t.toggle(a);
+        assert_eq!(t.overdue_count(today), 0, "bajarilgani hisoblanmaydi");
     }
 
     #[test]
     fn parse_is_robust() {
         assert!(Tasks::parse("").is_none());
         assert!(Tasks::parse("boshqa format").is_none());
-        let data = "vazifa/1\n5\t1\tbir\nbuzuq qator\nx\t0\tid emas\n5\t0\ttakror\n7\t0\t   ";
+        let data = "vazifa/2\n5\t1\th\t2026-02-30\tbir\nbuzuq qator\nx\t0\tn\t\tid emas\n5\t0\tn\t\ttakror\n7\t0\tn\t\t   ";
         let mut t = Tasks::parse(data).unwrap();
         assert_eq!(t.len(), 1);
         assert!(t.get(5).unwrap().done);
+        assert_eq!(t.get(5).unwrap().priority, Priority::High);
+        assert_eq!(t.get(5).unwrap().due, "", "30-fevral yo'q");
         assert_eq!(t.add("keyingi").unwrap(), 6, "ID to'qnashmaydi");
     }
 }

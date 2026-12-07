@@ -20,6 +20,7 @@ type Handler = Box<dyn FnMut()>;
 /// ```
 pub struct TextField {
     value: Signal<String>,
+    kind: &'static str,
     label: Option<Prop>,
     hint: Option<Prop>,
     error: Option<Box<dyn Fn() -> Option<String>>>,
@@ -37,6 +38,7 @@ impl TextField {
     pub fn new(value: Signal<String>) -> Self {
         Self {
             value,
+            kind: "text",
             label: None,
             hint: None,
             error: None,
@@ -48,6 +50,15 @@ impl TextField {
             on_submitted: None,
             on_escape: None,
             on_blur: None,
+        }
+    }
+
+    /// Sana maydoni: qiymat `"YYYY-MM-DD"` yoki bo'sh satr. Brauzer/OS o'zining
+    /// sana tanlagichini ko'rsatadi (telefonda — tizim g'ildiragi).
+    pub fn date(value: Signal<String>) -> Self {
+        Self {
+            kind: "date",
+            ..Self::new(value)
         }
     }
 
@@ -121,7 +132,7 @@ impl Widget for TextField {
 
         let mut input = el("input")
             .class("nur-field__input")
-            .attr("type", "text")
+            .attr("type", self.kind)
             .attr("autocomplete", "off")
             .prop("value", move || value.get())
             .on_input(move |v| value.set(v));

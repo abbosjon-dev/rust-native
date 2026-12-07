@@ -7,7 +7,7 @@
 //! | Joylashuv | [`Column`], [`Row`], [`Wrap`], [`Center`], [`Padding`], [`SizedBox`], [`Expanded`], [`Spacer`], [`Container`], [`ConstrainedBox`] |
 //! | Matn va belgi | [`Text`], [`Icon`], [`Icons`] |
 //! | Tugmalar | [`FilledButton`], [`TonalButton`], [`OutlinedButton`], [`TextButton`], [`IconButton`], [`FloatingActionButton`] |
-//! | Kiritish | [`TextField`], [`Checkbox`], [`Switch`], [`SegmentedButton`] |
+//! | Kiritish | [`TextField`], [`Checkbox`], [`Switch`], [`SegmentedButton`], [`DropdownButton`], [`Slider`] |
 //! | Material | [`Scaffold`], [`AppBar`], [`Card`], [`ListTile`], [`Divider`], [`Chip`], [`LinearProgress`] |
 //! | Dinamik | [`Show`], [`ListView`] |
 //! | Xabarlar | [`Messenger`], [`SnackBar`] |
@@ -33,6 +33,7 @@ mod layout;
 mod material;
 mod messenger;
 mod navigator;
+mod select;
 mod style;
 mod tabs;
 mod text;
@@ -55,6 +56,7 @@ pub use layout::{
 pub use material::{AppBar, Card, Chip, Divider, LinearProgress, ListTile, Scaffold};
 pub use messenger::{Messenger, SnackBar};
 pub use navigator::{BackButton, Navigator, NavigatorState, RouteArgs, RouteInfo};
+pub use select::{DropdownButton, Slider};
 pub use style::{Color, CrossAxisAlignment, EdgeInsets, FontWeight, MainAxisAlignment, TextAlign};
 pub use tabs::{TabBar, Tabs};
 pub use text::Text;

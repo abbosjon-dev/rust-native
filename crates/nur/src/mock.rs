@@ -52,6 +52,7 @@ struct Dom {
     history: Vec<(String, u32)>,
     history_index: usize,
     history_callback: u32,
+    today: String,
 }
 
 impl Dom {
@@ -172,6 +173,7 @@ impl MockBackend {
     pub fn new() -> Rc<Self> {
         let mut dom = Dom::default();
         dom.history.push((String::new(), u32::MAX));
+        dom.today = "2026-01-15".to_owned();
         let mut attrs = BTreeMap::new();
         attrs.insert("id".to_owned(), "app".to_owned());
         let root = dom.push(Kind::Element {
@@ -407,6 +409,25 @@ impl MockBackend {
                 ..Event::default()
             },
         );
+    }
+
+    /// Tanlash ro'yxati (`<select>`) yoki boshqa maydonda `change` voqeasi.
+    pub fn change(&self, id: NodeId, value: &str) {
+        self.dom
+            .borrow_mut()
+            .element(id)
+            .1
+            .insert("value".into(), value.into());
+        let event = Event {
+            value: value.into(),
+            ..Event::default()
+        };
+        self.fire(id, "change", event);
+    }
+
+    /// "Bugungi sana"ni o'rnatadi (standart: `2026-01-15`).
+    pub fn set_today(&self, date: &str) {
+        self.dom.borrow_mut().today = date.to_owned();
     }
 
     /// Brauzerning "Orqaga" tugmasi.
@@ -650,6 +671,10 @@ impl Backend for MockBackend {
 
     fn history_listen(&self, callback: u32) {
         self.dom.borrow_mut().history_callback = callback;
+    }
+
+    fn today(&self) -> String {
+        self.dom.borrow().today.clone()
     }
 
     fn storage_get(&self, key: &str) -> Option<String> {

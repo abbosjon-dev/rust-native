@@ -462,3 +462,45 @@ fn drawer_navigates_to_stats_and_tabs_work() {
     assert!(dom.by_class("nur-drawer").is_empty());
     assert_eq!(dom.by_class("nur-page").len(), 1);
 }
+
+#[test]
+fn priority_and_due_date() {
+    let dom = start();
+    dom.set_today("2026-12-07");
+    add(&dom, "Hisobot");
+    assert!(
+        dom.by_class("nur-chip").is_empty(),
+        "oddiy vazifada belgi yo'q"
+    );
+
+    open_task(&dom, "Hisobot");
+    let select = dom.by_tag("select")[0];
+    dom.change(select, "0"); // Yuqori
+    let date = dom
+        .by_attr("type", "date")
+        .into_iter()
+        .find(|n| dom.is_visible(*n))
+        .unwrap();
+    dom.input(date, "2026-12-05");
+    let saved = dom.storage_get("vazifa").unwrap();
+    assert!(saved.contains("\th\t2026-12-05\tHisobot"), "{saved}");
+
+    dom.back();
+    dom.advance(0);
+    let chips: Vec<String> = dom
+        .by_class("nur-chip")
+        .into_iter()
+        .filter(|c| dom.is_visible(*c))
+        .map(|c| dom.text(c))
+        .collect();
+    assert_eq!(chips, ["Muhim", "2 kun kechikdi"]);
+
+    menu(&dom, "Statistika");
+    assert!(dom.html().contains("1 ta vazifaning muddati o'tgan"));
+
+    // Bajarilgan vazifa kechikkan hisoblanmaydi va sana oddiy ko'rinadi.
+    dom.back();
+    dom.advance(0);
+    dom.toggle(dom.by_class("nur-checkbox")[0]);
+    assert!(dom.html().contains("5-dekabr"));
+}

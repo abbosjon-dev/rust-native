@@ -39,6 +39,7 @@ mod ffi {
         pub fn history_back(steps: u32);
         pub fn location(out_len: *mut usize) -> *mut u8;
         pub fn history_listen(callback: u32);
+        pub fn today(out_len: *mut usize) -> *mut u8;
     }
 }
 
@@ -130,6 +131,12 @@ impl Backend for WebBackend {
     }
     fn history_listen(&self, callback: u32) {
         unsafe { ffi::history_listen(callback) }
+    }
+    fn today(&self) -> String {
+        let mut len = 0usize;
+        let ptr = unsafe { ffi::today(&mut len) };
+        // SAFETY: `location` bilan bir xil — bufer `nur_alloc` dan.
+        unsafe { take_string(ptr, len) }
     }
 }
 

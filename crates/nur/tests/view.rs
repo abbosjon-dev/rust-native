@@ -293,3 +293,94 @@ fn missing_root_is_reported_not_panicking() {
     assert!(nur::mount("#yoq", || Text::new("x")).is_none());
     assert!(dom.logs()[0].1.contains("topilmadi"));
 }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Size {
+    S,
+    M,
+    L,
+}
+
+#[test]
+fn dropdown_selects_by_index_and_follows_signal() {
+    let dom = MockBackend::install();
+    let size = signal(Size::M);
+    let changes = signal(0u32);
+    nur::mount("#app", move || {
+        DropdownButton::new(size)
+            .label("O'lcham")
+            .items([(Size::S, "Kichik"), (Size::M, "O'rta")])
+            .item(Size::L, "Katta")
+            .on_changed(move |_| changes.update(|c| *c += 1))
+    });
+    let select = dom.by_tag("select")[0];
+    let options = dom.by_tag("option");
+    let selected = |dom: &MockBackend| {
+        options
+            .iter()
+            .map(|o| dom.prop(*o, "selected").as_deref() == Some("true"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(options.len(), 3);
+    assert_eq!(selected(&dom), [false, true, false]);
+    assert!(dom.html().contains("O'lcham"));
+
+    dom.change(select, "2");
+    assert_eq!(size.get_untracked(), Size::L);
+    assert_eq!(changes.get_untracked(), 1);
+
+    dom.change(select, "99"); // noto'g'ri indeks — e'tiborsiz
+    dom.change(select, "x");
+    assert_eq!(
+        (size.get_untracked(), changes.get_untracked()),
+        (Size::L, 1)
+    );
+
+    size.set(Size::S);
+    assert_eq!(selected(&dom), [true, false, false]);
+}
+
+#[test]
+fn slider_clamps_and_shows_value() {
+    let dom = MockBackend::install();
+    let minutes = signal(30);
+    nur::mount("#app", move || {
+        Slider::new(minutes)
+            .range(0, 120)
+            .step(15)
+            .label("Davomiyligi")
+            .value_text(|m| format!("{m} daqiqa"))
+    });
+    let input = dom.by_class("nur-slider__input")[0];
+    assert_eq!(dom.attr(input, "type").as_deref(), Some("range"));
+    assert_eq!(dom.attr(input, "step").as_deref(), Some("15"));
+    assert_eq!(dom.prop(input, "value").as_deref(), Some("30"));
+    assert_eq!(dom.style_of(input, "--nur-fill").as_deref(), Some("25%"));
+    assert_eq!(
+        dom.attr(input, "aria-valuetext").as_deref(),
+        Some("30 daqiqa")
+    );
+
+    dom.input(input, "90");
+    assert_eq!(minutes.get_untracked(), 90);
+    assert_eq!(dom.text(dom.by_class("nur-slider__value")[0]), "90 daqiqa");
+    assert_eq!(dom.style_of(input, "--nur-fill").as_deref(), Some("75%"));
+
+    dom.input(input, "500");
+    assert_eq!(minutes.get_untracked(), 120, "chegaradan oshmaydi");
+    dom.input(input, "");
+    assert_eq!(minutes.get_untracked(), 120);
+}
+
+#[test]
+fn date_field_and_today() {
+    let dom = MockBackend::install();
+    dom.set_today("2026-12-07");
+    let due = signal(String::new());
+    nur::mount("#app", move || TextField::date(due).label("Muddat"));
+    let input = dom.by_class("nur-field__input")[0];
+    assert_eq!(dom.attr(input, "type").as_deref(), Some("date"));
+    dom.input(input, "2026-12-31");
+    assert_eq!(due.get_untracked(), "2026-12-31");
+    assert_eq!(nur::today(), "2026-12-07");
+}

@@ -85,6 +85,12 @@ export async function start(wasmUrl) {
       return ptr;
     },
     history_listen: (callback) => { popCallback = callback; },
+    today: (outLen) => {
+      const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+      const [ptr, len] = put(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+      new DataView(buffer()).setUint32(outLen, len, true);
+      return ptr;
+    },
     release: (n) => { nodes[n] = null; freeIds.push(n); },
     query: (p, l) => {
       const el = document.querySelector(str(p, l));

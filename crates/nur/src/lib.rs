@@ -120,6 +120,11 @@ pub mod storage {
 }
 
 /// Konsolga yozadi (web'da brauzer konsoli).
+/// Foydalanuvchining mahalliy sanasi `"YYYY-MM-DD"` ko'rinishida.
+pub fn today() -> String {
+    backend::current().today()
+}
+
 pub fn log(message: &str) {
     backend::current().log(LogLevel::Info, message);
 }
