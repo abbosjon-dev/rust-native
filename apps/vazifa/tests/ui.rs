@@ -605,3 +605,59 @@ fn export_then_import_with_undo() {
     );
     assert_eq!(titles(&dom).len(), 2);
 }
+
+#[test]
+fn steps_inside_task() {
+    let dom = start();
+    add(&dom, "Sayohat");
+    open_task(&dom, "Sayohat");
+    let step_field = || {
+        dom.by_attr("placeholder", "Yangi qadam qo'shish")
+            .into_iter()
+            .find(|n| dom.is_visible(*n))
+            .unwrap()
+    };
+    for title in ["Chipta olish", "Sumka yig'ish", "  "] {
+        dom.input(step_field(), title);
+        dom.key(step_field(), "Enter");
+    }
+    assert!(
+        dom.html().contains("Vazifa nomini yozing"),
+        "bo'sh qadam — xato"
+    );
+    assert_eq!(dom.prop(step_field(), "value").as_deref(), Some("  "));
+    let step_titles = |dom: &MockBackend| -> Vec<String> {
+        dom.by_class("nur-tile__title")
+            .into_iter()
+            .filter(|n| dom.is_visible(*n))
+            .map(|n| dom.text(n))
+            .collect()
+    };
+    assert_eq!(step_titles(&dom), ["Chipta olish", "Sumka yig'ish"]);
+
+    let boxes: Vec<_> = dom
+        .by_attr("aria-label", "Qadam bajarildi")
+        .into_iter()
+        .filter(|n| dom.is_visible(*n))
+        .collect();
+    dom.toggle(boxes[0]);
+    assert!(dom.html().contains("1/2"));
+    dom.click(button(&dom, "Qadamni o'chirish"));
+    assert_eq!(step_titles(&dom), ["Sumka yig'ish"]);
+
+    assert!(
+        dom.storage_get("vazifa")
+            .unwrap()
+            .ends_with("Sayohat\n-\t0\tSumka yig'ish")
+    );
+
+    dom.back();
+    dom.advance(0);
+    let chips: Vec<String> = dom
+        .by_class("nur-chip")
+        .into_iter()
+        .filter(|c| dom.is_visible(*c))
+        .map(|c| dom.text(c))
+        .collect();
+    assert_eq!(chips, ["0/1"]);
+}

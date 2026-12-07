@@ -246,9 +246,15 @@ FilePicker::new(TonalButton::new("Fayldan yuklash"))  // istalgan widgetni o'ray
   harflari uchun o'zimiz yozgan kichik funksiya bilan ishlaydi: standart
   `to_lowercase` wasm'ga ~18 KB qo'shardi.
 
-| Qidiruv | Amallar paneli |
-|---|---|
-| ![qidiruv](docs/mobile-search.png) | ![amallar](docs/mobile-sheet.png) |
+### Vazifa ichidagi qadamlar
+
+Har bir vazifa sahifasida "Qadamlar" kartasi bor: qadam qo'shish (Enter), belgilash
+va o'chirish. Ro'yxatda vazifa ostida `2/4` kabi belgi chiqadi, hammasi bajarilsa
+yashil bo'ladi. Saqlash formati `vazifa/3`; eski `vazifa/1` va `vazifa/2` ham o'qiladi.
+
+| Qidiruv | Amallar paneli | Qadamlar |
+|---|---|---|
+| ![qidiruv](docs/mobile-search.png) | ![amallar](docs/mobile-sheet.png) | ![qadamlar](docs/mobile-steps.png) |
 
 ### Bosishlar qaysi elementga tegishli
 

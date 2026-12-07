@@ -7,7 +7,7 @@
 
 use nur::prelude::*;
 
-use crate::model::{Due, Filter, Priority, Sort, Task, Tasks, format_date};
+use crate::model::{Due, Filter, Priority, Sort, Step, Task, Tasks, format_date};
 
 const TASKS_KEY: &str = "vazifa";
 const THEME_KEY: &str = "vazifa.theme";
@@ -547,14 +547,16 @@ impl StatelessWidget for TaskTile {
             done,
             priority,
             due,
+            steps,
         } = self.task;
         let store = self.store;
         let tasks = store.tasks;
         let messenger = Messenger::of();
         let nav = Navigator::of();
 
+        let steps = (steps.iter().filter(|s| s.done).count(), steps.len());
         let mut tile = ListTile::new();
-        if let Some(meta) = TaskMeta::new(priority, &due, done) {
+        if let Some(meta) = TaskMeta::new(priority, &due, steps, done) {
             tile = tile.subtitle(meta);
         }
         tile.leading(
@@ -582,16 +584,19 @@ impl StatelessWidget for TaskTile {
 struct TaskMeta {
     priority: Priority,
     due: Option<(String, Due)>,
+    /// (bajarilgan, jami) qadamlar.
+    steps: (usize, usize),
     done: bool,
 }
 
 impl TaskMeta {
     /// Ko'rsatadigan narsa bo'lmasa — `None`.
-    fn new(priority: Priority, due: &str, done: bool) -> Option<Self> {
+    fn new(priority: Priority, due: &str, steps: (usize, usize), done: bool) -> Option<Self> {
         let due = format_date(due).map(|label| (label, Due::of(due, &nur::today())));
-        (priority != Priority::Normal || due.is_some()).then_some(Self {
+        (priority != Priority::Normal || due.is_some() || steps.1 > 0).then_some(Self {
             priority,
             due,
+            steps,
             done,
         })
     }
@@ -614,6 +619,11 @@ impl StatelessWidget for TaskMeta {
                 Due::Later(_) | Due::None => Chip::new(date),
             };
             chips.push(chip.icon(Icons::CALENDAR).dense());
+        }
+        if let (done, total @ 1..) = self.steps {
+            let chip = Chip::new(format!("{done}/{total}")).icon(Icons::CHECKLIST);
+            let chip = if done == total { chip.success() } else { chip };
+            chips.push(chip.dense());
         }
         Wrap::new().spacing(6).children(chips)
     }
@@ -757,10 +767,104 @@ impl StatelessWidget for TaskEditor {
                     )),
                 )),
             ),
+            StepList { store, id },
             Text::new("Enter — saqlash, Escape — bekor qilish")
                 .caption()
                 .align(TextAlign::Center),
         ))
+    }
+}
+
+/// Vazifa qadamlari: belgilash, o'chirish va yangisini qo'shish.
+struct StepList {
+    store: Store,
+    id: u64,
+}
+
+impl StatelessWidget for StepList {
+    fn build(self) -> impl Widget {
+        let Self { store, id } = self;
+        let tasks = store.tasks;
+        let steps =
+            memo(move || tasks.with(|t| t.get(id).map(|t| t.steps.clone()).unwrap_or_default()));
+        let progress = move || {
+            steps.with(|s| match s.len() {
+                0 => 0.0,
+                n => s.iter().filter(|s| s.done).count() as f32 / n as f32,
+            })
+        };
+        let draft = signal(String::new());
+        let error = signal(None::<String>);
+        let add = move || match tasks.update(|t| t.add_step(id, &draft.get_untracked())) {
+            Ok(_) => {
+                draft.set(String::new());
+                error.set(None);
+            }
+            Err(e) => error.set(Some(e.to_string())),
+        };
+
+        Card::new().child(
+            Column::new().children((
+                Padding::new(
+                    EdgeInsets::ltrb(20, 16, 20, 8),
+                    Column::new().spacing(10).children((
+                        Row::new().spacing(8).children((
+                            Expanded::new(Text::new("Qadamlar").title()),
+                            Text::new(move || {
+                                steps.with(|s| {
+                                    let done = s.iter().filter(|s| s.done).count();
+                                    if s.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!("{done}/{}", s.len())
+                                    }
+                                })
+                            })
+                            .label()
+                            .color(Color::PRIMARY),
+                        )),
+                        Show::when(
+                            move || steps.with(|s| !s.is_empty()),
+                            move || LinearProgress::new(progress),
+                        ),
+                    )),
+                ),
+                ListView::builder(
+                    move || steps.get(),
+                    |step: &Step| u64::from(step.id),
+                    move |step: Step| {
+                        let step_id = step.id;
+                        ListTile::new()
+                            .leading(
+                                Checkbox::new(step.done)
+                                    .semantic_label("Qadam bajarildi")
+                                    .on_changed(move |_| {
+                                        tasks.update(|t| t.toggle_step(id, step_id))
+                                    }),
+                            )
+                            .title(Text::new(step.title).strikethrough(step.done))
+                            .trailing(
+                                IconButton::new(Icons::CLOSE)
+                                    .tooltip("Qadamni o'chirish")
+                                    .on_pressed(move || {
+                                        tasks.update(|t| t.remove_step(id, step_id))
+                                    }),
+                            )
+                    },
+                ),
+                Padding::new(
+                    EdgeInsets::ltrb(16, 8, 16, 16),
+                    TextField::new(draft)
+                        .hint("Yangi qadam qo'shish")
+                        .prefix_icon(Icons::ADD)
+                        .dense()
+                        .max_length(Tasks::MAX_TITLE)
+                        .error(move || error.get())
+                        .on_changed(move |_| error.set(None))
+                        .on_submitted(move |_| add()),
+                ),
+            )),
+        )
     }
 }
 

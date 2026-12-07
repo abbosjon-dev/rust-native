@@ -10,6 +10,30 @@ pub struct Task {
     pub priority: Priority,
     /// Muddat: `"YYYY-MM-DD"` yoki bo'sh.
     pub due: String,
+    /// Kichik qadamlar (checklist).
+    pub steps: Vec<Step>,
+}
+
+/// Vazifa ichidagi bitta qadam. `id` faqat shu vazifa ichida yagona.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub id: u32,
+    pub title: String,
+    pub done: bool,
+}
+
+impl Task {
+    /// (bajarilgan, jami) qadamlar.
+    pub fn step_progress(&self) -> (usize, usize) {
+        let done = self.steps.iter().filter(|s| s.done).count();
+        (done, self.steps.len())
+    }
+
+    fn push_step(&mut self, title: String, done: bool) -> u32 {
+        let id = self.steps.iter().map(|s| s.id + 1).max().unwrap_or(0);
+        self.steps.push(Step { id, title, done });
+        id
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -194,6 +218,7 @@ fn insertion_sort(items: &mut [Task], before: &dyn Fn(&Task, &Task) -> bool) {
 pub enum TitleError {
     Empty,
     TooLong,
+    TooManySteps,
 }
 
 impl fmt::Display for TitleError {
@@ -201,6 +226,7 @@ impl fmt::Display for TitleError {
         match self {
             TitleError::Empty => write!(f, "Vazifa nomini yozing"),
             TitleError::TooLong => write!(f, "Nom {} belgidan oshmasin", Tasks::MAX_TITLE),
+            TitleError::TooManySteps => write!(f, "Ko'pi bilan {} ta qadam", Tasks::MAX_STEPS),
         }
     }
 }
@@ -213,8 +239,10 @@ pub struct Tasks {
 
 impl Tasks {
     pub const MAX_TITLE: usize = 200;
-    const FORMAT: &'static str = "vazifa/2";
+    const FORMAT: &'static str = "vazifa/3";
+    const FORMAT_V2: &'static str = "vazifa/2";
     const FORMAT_V1: &'static str = "vazifa/1";
+    pub const MAX_STEPS: usize = 50;
 
     pub fn validate(title: &str) -> Result<&str, TitleError> {
         let title = title.trim();
@@ -237,6 +265,7 @@ impl Tasks {
             done: false,
             priority: Priority::Normal,
             due: String::new(),
+            steps: Vec::new(),
         });
         Ok(id)
     }
@@ -256,6 +285,32 @@ impl Tasks {
             t.title = title;
         }
         Ok(())
+    }
+
+    /// Vazifaga qadam qo'shadi; qadam ID'sini qaytaradi.
+    pub fn add_step(&mut self, id: u64, title: &str) -> Result<u32, TitleError> {
+        let title = Self::validate(title)?.to_owned();
+        let task = self.find_mut(id).ok_or(TitleError::Empty)?;
+        if task.steps.len() >= Self::MAX_STEPS {
+            return Err(TitleError::TooManySteps);
+        }
+        Ok(task.push_step(title, false))
+    }
+
+    pub fn toggle_step(&mut self, id: u64, step: u32) {
+        if let Some(s) = self.step_mut(id, step) {
+            s.done = !s.done;
+        }
+    }
+
+    pub fn remove_step(&mut self, id: u64, step: u32) {
+        if let Some(t) = self.find_mut(id) {
+            t.steps.retain(|s| s.id != step);
+        }
+    }
+
+    fn step_mut(&mut self, id: u64, step: u32) -> Option<&mut Step> {
+        self.find_mut(id)?.steps.iter_mut().find(|s| s.id == step)
     }
 
     pub fn set_priority(&mut self, id: u64, priority: Priority) {
@@ -424,8 +479,9 @@ impl Tasks {
             .count()
     }
 
-    /// Oddiy matnli format: `id<TAB>0|1<TAB>l|n|h<TAB>muddat<TAB>nom`,
-    /// maxsus belgilar ekranlanadi. Eski `vazifa/1` (`id<TAB>0|1<TAB>nom`) ham o'qiladi.
+    /// Oddiy matnli format: `id<TAB>0|1<TAB>l|n|h<TAB>muddat<TAB>nom`, undan keyin
+    /// shu vazifaning qadamlari: `-<TAB>0|1<TAB>nom`. Maxsus belgilar ekranlanadi.
+    /// Eski `vazifa/1` (`id<TAB>0|1<TAB>nom`) va `vazifa/2` (qadamsiz) ham o'qiladi.
     pub fn serialize(&self) -> String {
         let mut out = String::from(Self::FORMAT);
         for t in &self.items {
@@ -438,6 +494,13 @@ impl Tasks {
                 t.due,
                 escape(&t.title)
             ));
+            for step in &t.steps {
+                out.push_str(&format!(
+                    "\n-\t{}\t{}",
+                    u8::from(step.done),
+                    escape(&step.title)
+                ));
+            }
         }
         out
     }
@@ -446,12 +509,28 @@ impl Tasks {
     pub fn parse(data: &str) -> Option<Tasks> {
         let mut lines = data.lines();
         let v2 = match lines.next()? {
-            Self::FORMAT => true,
+            Self::FORMAT | Self::FORMAT_V2 => true,
             Self::FORMAT_V1 => false,
             _ => return None,
         };
         let mut tasks = Tasks::default();
+        // Qadam qatorlari faqat to'g'ri o'qilgan vazifaga tegishli.
+        let mut owner_ok = false;
         for line in lines {
+            if let Some(step) = line.strip_prefix("-\t") {
+                let Some((done, title)) = step.split_once('\t') else {
+                    continue;
+                };
+                let title = unescape(title);
+                let task = tasks.items.last_mut().filter(|_| owner_ok);
+                if let (Some(task), Ok(title)) = (task, Self::validate(&title))
+                    && task.steps.len() < Self::MAX_STEPS
+                {
+                    task.push_step(title.to_owned(), done == "1");
+                }
+                continue;
+            }
+            owner_ok = false;
             let mut parts = line.splitn(if v2 { 5 } else { 3 }, '\t');
             let (Some(id), Some(done)) = (parts.next(), parts.next()) else {
                 continue;
@@ -483,7 +562,9 @@ impl Tasks {
                 done: done == "1",
                 priority,
                 due: due.to_owned(),
+                steps: Vec::new(),
             });
+            owner_ok = true;
             tasks.next_id = tasks.next_id.max(id + 1);
         }
         Some(tasks)
@@ -730,6 +811,36 @@ mod tests {
     }
 
     #[test]
+    fn steps_roundtrip_and_ownership() {
+        let mut t = Tasks::default();
+        let a = t.add("Sayohat").unwrap();
+        let s1 = t.add_step(a, "Chipta olish").unwrap();
+        let s2 = t.add_step(a, "Sumka\tyig'ish").unwrap();
+        assert_eq!(t.add_step(a, "  "), Err(TitleError::Empty));
+        t.toggle_step(a, s1);
+        assert_eq!(t.get(a).unwrap().step_progress(), (1, 2));
+        let restored = Tasks::parse(&t.serialize()).unwrap();
+        assert_eq!(restored, t);
+
+        t.remove_step(a, s1);
+        assert_eq!(t.get(a).unwrap().steps[0].id, s2);
+        assert_eq!(t.add_step(a, "yangi").unwrap(), s2 + 1, "ID takrorlanmaydi");
+
+        // Buzuq vazifadan keyingi qadamlar boshqa vazifaga yopishmaydi.
+        let data = "vazifa/3\n0\t0\tn\t\tbir\n-\t1\tqadam\nx\t0\tn\t\tbuzuq\n-\t0\tbegona";
+        let t = Tasks::parse(data).unwrap();
+        let steps: Vec<_> = t.get(0).unwrap().steps.iter().map(|s| &s.title).collect();
+        assert_eq!(steps, ["qadam"]);
+
+        let mut many = Tasks::default();
+        let id = many.add("ko'p").unwrap();
+        for i in 0..Tasks::MAX_STEPS {
+            many.add_step(id, &format!("q{i}")).unwrap();
+        }
+        assert_eq!(many.add_step(id, "ortiqcha"), Err(TitleError::TooManySteps));
+    }
+
+    #[test]
     fn reads_old_format() {
         let t = Tasks::parse("vazifa/1\n3\t1\teski\tvazifa").unwrap();
         let task = t.get(3).unwrap();
@@ -769,7 +880,7 @@ mod tests {
     fn parse_is_robust() {
         assert!(Tasks::parse("").is_none());
         assert!(Tasks::parse("boshqa format").is_none());
-        let data = "vazifa/2\n5\t1\th\t2026-02-30\tbir\nbuzuq qator\nx\t0\tn\t\tid emas\n5\t0\tn\t\ttakror\n7\t0\tn\t\t   ";
+        let data = "vazifa/3\n5\t1\th\t2026-02-30\tbir\nbuzuq qator\nx\t0\tn\t\tid emas\n5\t0\tn\t\ttakror\n7\t0\tn\t\t   ";
         let mut t = Tasks::parse(data).unwrap();
         assert_eq!(t.len(), 1);
         assert!(t.get(5).unwrap().done);

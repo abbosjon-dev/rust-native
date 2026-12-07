@@ -55,9 +55,9 @@ pub fn when<A: Widget>(cond: impl Fn() -> bool + 'static, then: impl Fn() -> A +
     show(cond, then, || ())
 }
 
-struct Entry<T, K> {
-    key: K,
-    item: T,
+/// Ro'yxatdagi bitta chizilgan element: uning owner'i va ildiz tuguni.
+#[derive(Clone, Copy)]
+struct Slot {
     owner: Owner,
     node: NodeId,
 }
@@ -68,6 +68,11 @@ struct Entry<T, K> {
 /// - `items` — reaktiv ro'yxat manbai
 /// - `key` — har bir element uchun noyob kalit
 /// - `render` — bitta elementni chizadi (element qiymati o'zgarsa qayta chaqiriladi)
+///
+/// Kod hajmi: generic qism faqat kalitlarni solishtirib "reja" tuzadi
+/// (har bir yangi element uchun — qayta ishlatiladigan eski indeks yoki yangi qurish).
+/// DOM amallari esa bitta umumiy [`reconcile`] funksiyasida — u har bir element
+/// turi uchun wasm'da qayta nusxalanmaydi.
 pub fn each<T, K, V>(
     items: impl Fn() -> Vec<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
@@ -75,84 +80,122 @@ pub fn each<T, K, V>(
 ) -> View
 where
     T: Clone + PartialEq + 'static,
-    K: Eq + Hash + Clone + 'static,
+    K: Eq + Hash + 'static,
     V: Widget,
 {
     let region = create_node("nur-r");
     let parent = current_owner();
-    let mut entries: Vec<Entry<T, K>> = Vec::new();
+    // Joriy holat: parallel ro'yxatlar.
+    let mut keys: Vec<K> = Vec::new();
+    let mut values: Vec<T> = Vec::new();
+    let mut slots: Vec<Slot> = Vec::new();
 
     effect(move || {
         let next_items = items();
         untrack(|| {
-            let b = backend::current();
-            let build = |key: K, item: T| {
-                let (owner, view) = scope_in(parent, || render(item.clone()).into_view());
-                Entry {
-                    key,
-                    item,
-                    owner,
-                    node: view.node(),
+            // Bitta xarita turi (`K → indeks`) eski va yangi kalitlar uchun.
+            let old_index: HashMap<&K, usize> =
+                keys.iter().enumerate().map(|(i, k)| (k, i)).collect();
+            let next_keys: Vec<K>;
+            let mut next_values: Vec<T> = Vec::with_capacity(next_items.len());
+            let mut plan: Vec<Option<usize>> = Vec::with_capacity(next_items.len());
+            {
+                let mut seen: HashMap<&K, usize> = HashMap::with_capacity(next_items.len());
+                let mut fresh: Vec<K> = Vec::with_capacity(next_items.len());
+                for item in next_items {
+                    fresh.push(key(&item));
+                    next_values.push(item);
                 }
-            };
-
-            // Hozirgi DOM tartibi va kalit bo'yicha eski elementlar.
-            // Xaritalar faqat `kalit → indeks` saqlaydi: shunda bir xil kalit turidagi
-            // (masalan, `u64`) barcha ro'yxatlar bitta hash-jadval kodidan foydalanadi.
-            let mut dom: Vec<NodeId> = entries.iter().map(|e| e.node).collect();
-            let mut old: Vec<Option<Entry<T, K>>> = entries.drain(..).map(Some).collect();
-            let old_index: HashMap<K, usize> = old
-                .iter()
-                .enumerate()
-                .filter_map(|(i, e)| e.as_ref().map(|e| (e.key.clone(), i)))
-                .collect();
-            let mut removed: HashSet<NodeId> = HashSet::new();
-            let mut seen: HashSet<K> = HashSet::with_capacity(next_items.len());
-            let mut next: Vec<Entry<T, K>> = Vec::with_capacity(next_items.len());
-
-            for item in next_items {
-                let k = key(&item);
-                if !seen.insert(k.clone()) {
-                    b.log(
+                let mut keep = vec![true; fresh.len()];
+                for (i, k) in fresh.iter().enumerate() {
+                    if seen.insert(k, i).is_some() {
+                        keep[i] = false;
+                        continue;
+                    }
+                    let reuse = old_index
+                        .get(k)
+                        .copied()
+                        .filter(|&old| values[old] == next_values[i]);
+                    plan.push(reuse);
+                }
+                drop(seen);
+                if keep.iter().any(|k| !k) {
+                    backend::current().log(
                         LogLevel::Warn,
                         "nur::each: takroriy kalit, element o'tkazib yuborildi",
                     );
-                    continue;
+                    let mut flags = keep.iter();
+                    next_values.retain(|_| *flags.next().unwrap_or(&true));
+                    let mut flags = keep.iter();
+                    fresh.retain(|_| *flags.next().unwrap_or(&true));
                 }
-                match old_index.get(&k).and_then(|&i| old[i].take()) {
-                    Some(e) if e.item == item => next.push(e),
-                    Some(e) => {
-                        b.remove(e.node);
-                        removed.insert(e.node);
-                        dispose(e.owner);
-                        next.push(build(k, item));
-                    }
-                    None => next.push(build(k, item)),
-                }
+                next_keys = fresh;
             }
-            for e in old.into_iter().flatten() {
-                b.remove(e.node);
-                removed.insert(e.node);
-                dispose(e.owner);
-            }
-            dom.retain(|n| !removed.contains(n));
+            drop(old_index);
 
-            // Tartibni moslash: faqat joyida bo'lmagan tugunlar ko'chiriladi.
-            for (i, e) in next.iter().enumerate() {
-                if dom.get(i) == Some(&e.node) {
-                    continue;
+            let old_slots = std::mem::take(&mut slots);
+            slots = reconcile(region, old_slots, &plan, &mut |i| {
+                let item = next_values[i].clone();
+                let (owner, view) = scope_in(parent, || render(item).into_view());
+                Slot {
+                    owner,
+                    node: view.node(),
                 }
-                if let Some(pos) = dom.iter().position(|n| *n == e.node) {
-                    dom.remove(pos);
-                }
-                match dom.get(i) {
-                    Some(&before) => b.insert_before(region, e.node, before),
-                    None => b.append_child(region, e.node),
-                }
-                dom.insert(i, e.node);
-            }
-            entries = next;
+            });
+            keys = next_keys;
+            values = next_values;
         });
     });
     View::from_node(region)
+}
+
+/// `each`ning generic bo'lmagan qismi: eskilarni tozalaydi, yangilarini quradi va
+/// DOM tartibini rejaga moslaydi. `plan[i]` — `i`-o'ringa qayta ishlatiladigan eski
+/// element indeksi yoki `None` (yangi qurish).
+fn reconcile(
+    region: NodeId,
+    old: Vec<Slot>,
+    plan: &[Option<usize>],
+    build: &mut dyn FnMut(usize) -> Slot,
+) -> Vec<Slot> {
+    let b = backend::current();
+    let mut dom: Vec<NodeId> = old.iter().map(|s| s.node).collect();
+    let mut used = vec![false; old.len()];
+    for &i in plan.iter().flatten() {
+        used[i] = true;
+    }
+    let mut removed: HashSet<NodeId> = HashSet::new();
+    for (slot, used) in old.iter().zip(&used) {
+        if !used {
+            b.remove(slot.node);
+            removed.insert(slot.node);
+            dispose(slot.owner);
+        }
+    }
+    dom.retain(|n| !removed.contains(n));
+
+    let next: Vec<Slot> = plan
+        .iter()
+        .enumerate()
+        .map(|(i, reuse)| match reuse {
+            Some(old_i) => old[*old_i],
+            None => build(i),
+        })
+        .collect();
+
+    // Tartibni moslash: faqat joyida bo'lmagan tugunlar ko'chiriladi.
+    for (i, slot) in next.iter().enumerate() {
+        if dom.get(i) == Some(&slot.node) {
+            continue;
+        }
+        if let Some(pos) = dom.iter().position(|n| *n == slot.node) {
+            dom.remove(pos);
+        }
+        match dom.get(i) {
+            Some(&before) => b.insert_before(region, slot.node, before),
+            None => b.append_child(region, slot.node),
+        }
+        dom.insert(i, slot.node);
+    }
+    next
 }
