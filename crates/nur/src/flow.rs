@@ -97,9 +97,15 @@ where
             };
 
             // Hozirgi DOM tartibi va kalit bo'yicha eski elementlar.
+            // Xaritalar faqat `kalit → indeks` saqlaydi: shunda bir xil kalit turidagi
+            // (masalan, `u64`) barcha ro'yxatlar bitta hash-jadval kodidan foydalanadi.
             let mut dom: Vec<NodeId> = entries.iter().map(|e| e.node).collect();
-            let mut old: HashMap<K, Entry<T, K>> =
-                entries.drain(..).map(|e| (e.key.clone(), e)).collect();
+            let mut old: Vec<Option<Entry<T, K>>> = entries.drain(..).map(Some).collect();
+            let old_index: HashMap<K, usize> = old
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| e.as_ref().map(|e| (e.key.clone(), i)))
+                .collect();
             let mut removed: HashSet<NodeId> = HashSet::new();
             let mut seen: HashSet<K> = HashSet::with_capacity(next_items.len());
             let mut next: Vec<Entry<T, K>> = Vec::with_capacity(next_items.len());
@@ -113,7 +119,7 @@ where
                     );
                     continue;
                 }
-                match old.remove(&k) {
+                match old_index.get(&k).and_then(|&i| old[i].take()) {
                     Some(e) if e.item == item => next.push(e),
                     Some(e) => {
                         b.remove(e.node);
@@ -124,7 +130,7 @@ where
                     None => next.push(build(k, item)),
                 }
             }
-            for (_, e) in old.drain() {
+            for e in old.into_iter().flatten() {
                 b.remove(e.node);
                 removed.insert(e.node);
                 dispose(e.owner);

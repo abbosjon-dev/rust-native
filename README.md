@@ -93,8 +93,9 @@ Qoidalar:
 | Kiritish | `TextField` (label, hint, xato, belgi), `Checkbox`, `Switch`, `SegmentedButton<T>` |
 | Material | `Scaffold`, `AppBar`, `Card`, `ListTile`, `Divider`, `Chip`, `LinearProgress` |
 | Xabarlar | `Messenger::of().show(SnackBar::new(..).action("Qaytarish", ..))` |
-| Dialoglar | `show_dialog(\|dialog\| AlertDialog::new()..)`, `Dialog` |
-| Navigatsiya | `App`, `Navigator` (`push`, `push_named`, `pop`, `pop_to_root`), `BackButton` |
+| Dialoglar | `show_dialog(\|dialog\| AlertDialog::new()..)`, `Dialog`, `show_bottom_sheet`, `BottomSheet` |
+| Navigatsiya | `App`, `Navigator` (`push`, `push_named`, `pop`, `pop_to_root`), `BackButton`, `Drawer` |
+| Yorliqlar | `TabBar<T>` (`.tab(..)`, `.badge(..)`), `Tabs` (yorliq + tarkib) |
 | Dinamik | `Show::when(..).otherwise(..)`, `ListView::builder(ro'yxat, kalit, quruvchi)` |
 | Uslub | `Color::PRIMARY`/`hex`/`rgb`, `EdgeInsets`, `TextAlign`, `FontWeight`, `ThemeMode` |
 
@@ -152,6 +153,39 @@ FilledButton::new("O'chirish").on_pressed(move || {
 - Ochiq dialog paytida orqadagi sahifa `inert` bo'ladi. Fokus dialog ichida aylanadi.
 - `Dialog::new().child(..)` — istalgan tarkibli dialog. Bir nechta dialog ustma-ust ochilishi mumkin.
 
+### Menyu, pastki panel va yorliqlar
+
+```rust
+// Chap menyu: bosh sahifada AppBar o'zi "Menyu" tugmasini qo'yadi.
+Scaffold::new()
+    .app_bar(AppBar::new().title(Text::new("Vazifa")))
+    .drawer(|| Drawer::new().children((
+        ListTile::new().title(Text::new("Statistika")).on_tap(|| {
+            Navigator::of().push_named("/statistika");
+        }),
+    )))
+
+// Pastki panel.
+show_bottom_sheet(|sheet| {
+    ListTile::new().title(Text::new("Hammasini belgilash")).on_tap(move || sheet.close())
+});
+
+// Yorliqlar: qiymatli panel yoki tarkibli `Tabs`.
+TabBar::new(filter).tab(Filter::All, "Hammasi").badge(move || count.get().to_string());
+Tabs::new()
+    .tab_icon(Icons::CHART, "Umumiy", Overview)
+    .tab("Bajarilgan", DoneList)
+```
+
+- Yorliqlarni klaviaturada ham boshqarish mumkin: `←`/`→`, `Home`/`End`. Ekran
+  o'quvchilar uchun `role="tablist"`/`"tab"` belgilangan.
+- `Tabs` yashirilgan yorliqning holatini saqlaydi: yozilgan matn yo'qolmaydi.
+- `Navigator::of()` dialog, menyu va pastki panel ichida ham ishlaydi.
+
+| Statistika (`Tabs`) | Menyu (`Drawer`) | Pastki panel |
+|---|---|---|
+| ![statistika](docs/stats.png) | ![menyu](docs/mobile-drawer.png) | ![panel](docs/mobile-sheet.png) |
+
 ### Bosishlar qaysi elementga tegishli
 
 `ListTile` kabi bosiladigan qator ichidagi tugma yoki checkbox bosilsa, qatorning
@@ -174,7 +208,7 @@ crates/nur/                 ← UI tizimi (framework)
 ├── src/view.rs             Widget, StatelessWidget, El builder, statik/reaktiv xossalar
 ├── src/flow.rs             show / when / each (kalitli ro'yxat)
 ├── src/widgets/            Flutter uslubidagi widgetlar (layout, text, button, input,
-│                           material, messenger, dialog, navigator, app, icon, style…)
+│                           material, messenger, dialog, navigator, tabs, app, icon…)
 ├── src/theme.rs            ranglar → CSS o'zgaruvchilari, yorug'/qorong'i rejim
 ├── src/backend.rs          Backend trait — platforma abstraksiyasi
 ├── src/web.rs              brauzer backendi (FFI, wasm-bindgen'siz)

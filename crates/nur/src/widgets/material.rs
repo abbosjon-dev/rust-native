@@ -1,7 +1,16 @@
 //! Sahifa tuzilmasi va Material uslubidagi widgetlar.
 
+use super::button::IconButton;
+use super::dialog::{Drawer, show_dialog};
+use super::icon::Icons;
 use super::icon::{Icon, IconData};
 use super::navigator::{BackButton, RouteInfo};
+use crate::reactive::{provide_context, use_context};
+use std::rc::Rc;
+
+/// `Scaffold` menyusi: `AppBar` uni topib, "Menyu" tugmasini qo'yadi.
+#[derive(Clone)]
+struct ScaffoldDrawer(Rc<dyn Fn() -> Drawer>);
 use super::style::EdgeInsets;
 use super::{Child, Children, lazy};
 use crate::reactive::Signal;
@@ -21,6 +30,7 @@ pub struct Scaffold {
     body: Option<Child>,
     fab: Option<Child>,
     theme_mode: Option<Signal<ThemeMode>>,
+    drawer: Option<ScaffoldDrawer>,
 }
 
 impl Scaffold {
@@ -43,6 +53,13 @@ impl Scaffold {
         self
     }
 
+    /// Chap menyu. Har ochilganda qaytadan quriladi, shuning uchun funksiya beriladi:
+    /// `.drawer(|| Drawer::new().children((...)))`.
+    pub fn drawer(mut self, drawer: impl Fn() -> Drawer + 'static) -> Self {
+        self.drawer = Some(ScaffoldDrawer(Rc::new(drawer)));
+        self
+    }
+
     /// Yorug'/qorong'i rejimni boshqaradi (standart: tizim sozlamasi).
     /// Ko'p sahifali ilovada buni [`super::App::theme_mode`] da bering.
     pub fn theme_mode(mut self, mode: Signal<ThemeMode>) -> Self {
@@ -55,6 +72,9 @@ impl Widget for Scaffold {
     fn into_view(self) -> View {
         if let Some(mode) = self.theme_mode {
             super::app::follow_theme(mode);
+        }
+        if let Some(drawer) = self.drawer {
+            provide_context(drawer);
         }
         let mut root = el("div").class("nur-scaffold");
         if let Some(app_bar) = self.app_bar {
@@ -125,8 +145,21 @@ impl Widget for AppBar {
     fn into_view(self) -> View {
         let mut root = el("header").class("nur-appbar");
         let leading = self.leading.or_else(|| {
-            let inner = self.imply_leading && RouteInfo::of().is_some_and(|r| r.depth > 0);
-            inner.then(|| lazy(BackButton))
+            if !self.imply_leading {
+                return None;
+            }
+            if RouteInfo::of().is_some_and(|r| r.depth > 0) {
+                return Some(lazy(BackButton));
+            }
+            let ScaffoldDrawer(drawer) = use_context::<ScaffoldDrawer>()?;
+            Some(lazy(
+                IconButton::new(Icons::MENU)
+                    .tooltip("Menyu")
+                    .on_pressed(move || {
+                        let drawer = drawer.clone();
+                        show_dialog(move |_| drawer());
+                    }),
+            ))
         });
         if let Some(leading) = leading {
             root = root.child(el("div").class("nur-appbar__leading").child(leading()));
@@ -189,6 +222,7 @@ pub struct ListTile {
     trailing: Vec<Child>,
     on_tap: Option<Box<dyn FnMut()>>,
     on_double_tap: Option<Box<dyn FnMut()>>,
+    selected: Option<crate::view::BoolProp>,
 }
 
 impl ListTile {
@@ -222,6 +256,12 @@ impl ListTile {
         self
     }
 
+    /// Tanlangan holat (masalan, menyudagi joriy sahifa). Reaktiv bo'lishi mumkin.
+    pub fn selected(mut self, selected: impl crate::view::IntoBool) -> Self {
+        self.selected = Some(selected.into_bool());
+        self
+    }
+
     pub fn on_double_tap(mut self, f: impl FnMut() + 'static) -> Self {
         self.on_double_tap = Some(Box::new(f));
         self
@@ -231,6 +271,21 @@ impl ListTile {
 impl Widget for ListTile {
     fn into_view(self) -> View {
         let mut root = el("div").class("nur-tile");
+        match self.selected {
+            Some(crate::view::BoolProp::Static(true)) => {
+                root = root
+                    .class("nur-tile--selected")
+                    .attr("aria-current", "page");
+            }
+            Some(crate::view::BoolProp::Dynamic(f)) => {
+                let f = Rc::new(f);
+                let g = f.clone();
+                root = root
+                    .class_if("nur-tile--selected", move || f())
+                    .attr("aria-current", move || if g() { "page" } else { "false" });
+            }
+            _ => {}
+        }
         if let Some(f) = self.on_tap {
             // Ichkaridagi tugma/checkbox bosilsa — qator emas, o'sha element ishlaydi.
             let f = std::rc::Rc::new(std::cell::RefCell::new(f));
@@ -366,14 +421,14 @@ impl Widget for LinearProgress {
             .attr("aria-valuemin", "0")
             .attr("aria-valuemax", "100")
             .attr("aria-valuenow", move || {
-                (v1().clamp(0.0, 1.0) * 100.0).round() as u32
+                let v = v1();
+                let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+                (v * 100.0 + 0.5) as u32
             })
             .child(
                 el("div")
                     .class("nur-progress__bar")
-                    .style("width", move || {
-                        format!("{:.2}%", v2().clamp(0.0, 1.0) * 100.0)
-                    }),
+                    .style("width", move || super::style::percent(v2())),
             )
             .into_view()
     }

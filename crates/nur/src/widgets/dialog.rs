@@ -195,44 +195,198 @@ impl Dialog {
 
 impl Widget for Dialog {
     fn into_view(self) -> View {
-        let dialog = DialogRef::of();
-        let mut barrier = el("div")
-            .class("nur-dialog-barrier")
-            .attr("aria-hidden", "true");
-        // Panel birinchi fokuslanadi: ichidagi `autofocus` maydonlar undan keyin oladi.
-        let mut panel = el("div")
-            .class("nur-dialog")
-            .attr("role", "dialog")
-            .attr("aria-modal", "true")
-            .attr("tabindex", "-1")
-            .style("max-width", format!("{}px", self.max_width))
-            .focused();
-        if let Some(label) = self.label {
-            panel = panel.aria_label(label);
-        }
-        if let (true, Some(dialog)) = (self.dismissible, dialog) {
-            barrier = barrier.on_click(move || dialog.close());
-            panel = panel.on_escape(move || dialog.close());
-        }
-        if let Some(child) = self.child {
-            panel = panel.child(child());
-        }
-        // Fokus tuzog'i: Tab dialog chegarasidan chiqsa, fokus panelga qaytadi.
-        let target = panel.node();
-        let guard = || {
+        modal(
+            Placement::Center,
+            self.child,
+            self.dismissible,
+            self.label,
+            Some(self.max_width),
+        )
+    }
+}
+
+/// Modal panel qayerda joylashadi.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Center,
+    Bottom,
+    Start,
+}
+
+/// Barcha modal oynalar uchun umumiy asos: fon, panel, Escape, fokus tuzog'i.
+fn modal(
+    placement: Placement,
+    child: Option<Child>,
+    dismissible: bool,
+    label: Option<String>,
+    max_width: Option<u32>,
+) -> View {
+    let dialog = DialogRef::of();
+    let (layer_class, panel_class) = match placement {
+        Placement::Center => ("nur-dialog-layer", "nur-dialog"),
+        Placement::Bottom => ("nur-dialog-layer nur-dialog-layer--bottom", "nur-sheet"),
+        Placement::Start => ("nur-dialog-layer nur-dialog-layer--start", "nur-drawer"),
+    };
+    let mut barrier = el("div")
+        .class("nur-dialog-barrier")
+        .attr("aria-hidden", "true");
+    // Panel birinchi fokuslanadi: ichidagi `autofocus` maydonlar undan keyin oladi.
+    let mut panel = el("div")
+        .class(panel_class)
+        .attr("role", "dialog")
+        .attr("aria-modal", "true")
+        .attr("tabindex", "-1")
+        .focused();
+    if let Some(px) = max_width {
+        panel = panel.style("max-width", format!("{px}px"));
+    }
+    if let Some(label) = label {
+        panel = panel.aria_label(label);
+    }
+    if let (true, Some(dialog)) = (dismissible, dialog) {
+        barrier = barrier.on_click(move || dialog.close());
+        panel = panel.on_escape(move || dialog.close());
+    }
+    if placement == Placement::Bottom {
+        panel = panel.child(
             el("div")
-                .class("nur-focus-guard")
-                .attr("tabindex", "0")
-                .attr("aria-hidden", "true")
-                .on("focus", move |_| crate::backend::current().focus(target))
-        };
+                .class("nur-sheet__handle")
+                .attr("aria-hidden", "true"),
+        );
+    }
+    if let Some(child) = child {
+        panel = panel.child(child());
+    }
+    // Fokus tuzog'i: Tab panel chegarasidan chiqsa, fokus panelga qaytadi.
+    let target = panel.node();
+    let guard = || {
         el("div")
-            .class("nur-dialog-layer")
-            .child(barrier)
-            .child(guard())
-            .child(panel)
-            .child(guard())
-            .into_view()
+            .class("nur-focus-guard")
+            .attr("tabindex", "0")
+            .attr("aria-hidden", "true")
+            .on("focus", move |_| crate::backend::current().focus(target))
+    };
+    el("div")
+        .class(layer_class)
+        .child(barrier)
+        .child(guard())
+        .child(panel)
+        .child(guard())
+        .into_view()
+}
+
+/// Ekran pastidan chiqadigan panel — Flutter'dagi `showModalBottomSheet`.
+///
+/// ```ignore
+/// show_bottom_sheet(|sheet| {
+///     Column::new().children((
+///         ListTile::new().title(Text::new("Ulashish")).on_tap(move || sheet.close()),
+///         ListTile::new().title(Text::new("O'chirish")).on_tap(move || sheet.close()),
+///     ))
+/// });
+/// ```
+pub fn show_bottom_sheet<W: Widget + 'static>(
+    builder: impl FnOnce(DialogRef) -> W + 'static,
+) -> DialogRef {
+    show_dialog(move |sheet| BottomSheet::new().child(builder(sheet)))
+}
+
+/// Pastki panel widgeti (odatda [`show_bottom_sheet`] o'zi o'raydi).
+pub struct BottomSheet {
+    child: Option<Child>,
+    dismissible: bool,
+    label: Option<String>,
+}
+
+impl Default for BottomSheet {
+    fn default() -> Self {
+        Self {
+            child: None,
+            dismissible: true,
+            label: None,
+        }
+    }
+}
+
+impl BottomSheet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn child(mut self, child: impl Widget + 'static) -> Self {
+        self.child = Some(lazy(child));
+        self
+    }
+
+    pub fn dismissible(mut self, dismissible: bool) -> Self {
+        self.dismissible = dismissible;
+        self
+    }
+
+    pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+}
+
+impl Widget for BottomSheet {
+    fn into_view(self) -> View {
+        modal(
+            Placement::Bottom,
+            self.child,
+            self.dismissible,
+            self.label,
+            None,
+        )
+    }
+}
+
+/// Chap tomondan chiqadigan menyu paneli. [`super::Scaffold::drawer`] bilan ishlatiladi:
+/// `AppBar` bosh sahifada o'zi "Menyu" tugmasini qo'yadi.
+#[derive(Default)]
+pub struct Drawer {
+    header: Option<Child>,
+    children: Vec<Child>,
+}
+
+impl Drawer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Yuqoridagi sarlavha qismi (logotip, nom).
+    pub fn header(mut self, header: impl Widget + 'static) -> Self {
+        self.header = Some(lazy(header));
+        self
+    }
+
+    /// Menyu bandlari (odatda `ListTile`lar).
+    pub fn children(mut self, children: impl Children) -> Self {
+        children.collect_into(&mut self.children);
+        self
+    }
+}
+
+impl Widget for Drawer {
+    fn into_view(self) -> View {
+        let Drawer { header, children } = self;
+        let body: Child = Box::new(move || {
+            let mut root = el("nav").class("nur-drawer__body");
+            if let Some(header) = header {
+                root = root.child(el("div").class("nur-drawer__header").child(header()));
+            }
+            for child in children {
+                root = root.child(child());
+            }
+            root.into_view()
+        });
+        modal(
+            Placement::Start,
+            Some(body),
+            true,
+            Some("Menyu".to_owned()),
+            None,
+        )
     }
 }
 

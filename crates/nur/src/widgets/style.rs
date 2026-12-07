@@ -41,10 +41,7 @@ impl Color {
 
     /// `alpha`: 0.0 – 1.0
     pub fn rgba(r: u8, g: u8, b: u8, alpha: f32) -> Color {
-        Color(Cow::Owned(format!(
-            "rgb({r} {g} {b} / {})",
-            alpha.clamp(0.0, 1.0)
-        )))
+        Color(Cow::Owned(format!("rgb({r} {g} {b} / {})", percent(alpha))))
     }
 
     pub fn css(&self) -> &str {
@@ -188,5 +185,34 @@ impl FontWeight {
             Self::SemiBold => "600",
             Self::Bold => "700",
         }
+    }
+}
+
+/// 0.0 – 1.0 ulushni `"12.34%"` ko'rinishiga keltiradi.
+///
+/// Butun sonlar bilan hisoblanadi: `f32` ni `format!` qilish WebAssembly
+/// fayliga ~17 KB suzuvchi nuqta formatlash kodini qo'shib yuborardi.
+pub(crate) fn percent(fraction: f32) -> String {
+    let fraction = if fraction.is_nan() {
+        0.0
+    } else {
+        fraction.clamp(0.0, 1.0)
+    };
+    let hundredths = (fraction * 10_000.0 + 0.5) as u32;
+    format!("{}.{:02}%", hundredths / 100, hundredths % 100)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_without_float_formatting() {
+        assert_eq!(percent(0.0), "0.00%");
+        assert_eq!(percent(0.5), "50.00%");
+        assert_eq!(percent(2.0 / 3.0), "66.67%");
+        assert_eq!(percent(1.5), "100.00%");
+        assert_eq!(percent(f32::NAN), "0.00%");
+        assert_eq!(Color::rgba(1, 2, 3, 0.25).css(), "rgb(1 2 3 / 25.00%)");
     }
 }

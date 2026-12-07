@@ -371,3 +371,126 @@ fn inner_controls_claim_clicks_from_tappable_tile() {
     dom.key(delete, "Enter");
     assert_eq!(taps.get_untracked(), 3);
 }
+
+// ───────────────────────── Drawer, BottomSheet, Tabs ─────────────────────────
+
+#[test]
+fn drawer_menu_button_and_navigator_inside_overlays() {
+    let dom = MockBackend::install();
+    nur::mount("#app", || {
+        App::new()
+            .home(
+                Scaffold::new()
+                    .app_bar(AppBar::new().title(Text::new("Bosh")))
+                    .drawer(|| {
+                        // Drawer ilova ildizida chiziladi — Navigator baribir topiladi.
+                        let nav = Navigator::of();
+                        let menu = DialogRef::of().expect("drawer dialog ichida");
+                        Drawer::new()
+                            .header(Text::new("Menyu sarlavhasi"))
+                            .children(ListTile::new().title(Text::new("Mahsulot 7")).on_tap(
+                                move || {
+                                    menu.close();
+                                    nav.push_named("/mahsulot/7");
+                                },
+                            ))
+                    }),
+            )
+            .route("/mahsulot/:id", |args| Product {
+                id: args.parse("id").unwrap_or(0),
+            })
+    })
+    .unwrap();
+
+    let open = dom.by_attr("aria-label", "Menyu")[0];
+    dom.click(open);
+    assert_eq!(dom.by_class("nur-drawer").len(), 1);
+    assert!(dom.html().contains("Menyu sarlavhasi"));
+    dom.click(dom.by_text("Mahsulot 7").unwrap());
+    assert!(dom.by_class("nur-drawer").is_empty());
+    assert_eq!(title(&dom), "Mahsulot #7");
+
+    dom.back();
+    dom.click(open);
+    assert_eq!(
+        dom.prop(dom.by_class("nur-root__app")[0], "inert")
+            .as_deref(),
+        Some("true")
+    );
+    dom.key(dom.by_class("nur-drawer")[0], "Escape");
+    assert!(dom.by_class("nur-drawer").is_empty());
+}
+
+#[test]
+fn bottom_sheet_and_handlers_without_owner() {
+    let dom = MockBackend::install();
+    let picked = signal(None::<&'static str>);
+    nur::mount("#app", move || {
+        FilledButton::new("Ulashish").on_pressed(move || {
+            // Ishlovchi ichida (owner yo'q) — xizmatlar ilova ildizidan topiladi.
+            show_bottom_sheet(move |sheet| {
+                Column::new().children((
+                    ListTile::new().title(Text::new("Havola")).on_tap(move || {
+                        picked.set(Some("havola"));
+                        sheet.close();
+                    }),
+                    ListTile::new()
+                        .title(Text::new("Telegram"))
+                        .on_tap(move || {
+                            picked.set(Some("telegram"));
+                            sheet.close();
+                        }),
+                ))
+            });
+        })
+    })
+    .unwrap();
+
+    dom.click(dom.by_text("Ulashish").unwrap());
+    assert_eq!(dom.by_class("nur-sheet").len(), 1);
+    assert_eq!(dom.by_class("nur-sheet__handle").len(), 1);
+    dom.click(dom.by_text("Telegram").unwrap());
+    assert_eq!(picked.get_untracked(), Some("telegram"));
+    assert!(dom.by_class("nur-sheet").is_empty());
+}
+
+#[test]
+fn tab_bar_generic_values_and_tabs_keep_state() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum View {
+        List,
+        Grid,
+    }
+    let dom = MockBackend::install();
+    let view = signal(View::List);
+    nur::mount("#app", move || {
+        Column::new().children((
+            TabBar::new(view)
+                .tab(View::List, "Ro'yxat")
+                .badge("3")
+                .tab_icon(View::Grid, Icons::MENU, "To'r"),
+            Tabs::new()
+                .tab("Birinchi", TextField::new(signal(String::new())))
+                .tab("Ikkinchi", Text::new("ikkinchi tarkib")),
+        ))
+    })
+    .unwrap();
+
+    let tabs = dom.by_class("nur-tab");
+    assert_eq!(dom.attr(tabs[0], "role").as_deref(), Some("tab"));
+    assert_eq!(dom.attr(tabs[0], "tabindex").as_deref(), Some("0"));
+    assert_eq!(dom.attr(tabs[1], "tabindex").as_deref(), Some("-1"));
+    assert_eq!(dom.text(dom.by_class("nur-tab__badge")[0]), "3");
+    dom.key(tabs[0], "End");
+    assert_eq!(view.get_untracked(), View::Grid);
+    assert_eq!(dom.focused(), Some(tabs[1]));
+
+    // Tabs: yashirilgan yorliq holatini yo'qotmaydi.
+    let input = dom.by_class("nur-field__input")[0];
+    dom.input(input, "saqlanadi");
+    dom.click(dom.by_text("Ikkinchi").unwrap());
+    assert!(!dom.is_visible(input));
+    dom.click(dom.by_text("Birinchi").unwrap());
+    assert!(dom.is_visible(input));
+    assert_eq!(dom.prop(input, "value").as_deref(), Some("saqlanadi"));
+}

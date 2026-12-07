@@ -144,6 +144,11 @@ fn path_of(url: &str) -> String {
 
 type PageBuilder = Rc<RefCell<Option<Child>>>;
 
+thread_local! {
+    /// Brauzer manzili bilan ishlaydigan asosiy navigator (va uni o'rnatgan tinglovchi ID'si).
+    static ROOT: std::cell::Cell<Option<(u32, NavigatorState)>> = const { std::cell::Cell::new(None) };
+}
+
 #[derive(Clone)]
 struct Page {
     id: u64,
@@ -373,10 +378,13 @@ impl Navigator {
         Self::maybe_of().expect("nur: Navigator topilmadi — widget App/Navigator ichidami?")
     }
 
+    /// Sahifa ichida — eng yaqin navigator; sahifadan tashqarida (dialog, drawer,
+    /// bottom sheet) — ilovaning asosiy navigatori.
     pub fn maybe_of() -> Option<NavigatorState> {
         RouteInfo::of()
             .map(|r| r.navigator)
             .or_else(use_context::<NavigatorState>)
+            .or_else(|| ROOT.with(|r| r.get()).map(|(_, nav)| nav))
     }
 
     pub(crate) fn with_routes(mut self, routes: Vec<(String, RouteBuilder)>) -> Self {
@@ -414,9 +422,15 @@ impl Widget for Navigator {
             }
             let id = events::register(move |e| state.on_popstate(e));
             b.history_listen(id);
+            ROOT.with(|r| r.set(Some((id, state))));
             on_cleanup(move || {
                 backend::current().history_listen(0);
                 events::free(id);
+                ROOT.with(|r| {
+                    if r.get().is_some_and(|(owner, _)| owner == id) {
+                        r.set(None);
+                    }
+                });
             });
         }
 

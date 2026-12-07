@@ -3,6 +3,7 @@
 //! Sahifalar:
 //! - `/` — vazifalar ro'yxati ([`HomePage`])
 //! - `/vazifa/:id` — bitta vazifa ([`TaskPage`]): nomini o'zgartirish, holat, o'chirish
+//! - `/statistika` — umumiy ko'rsatkichlar va ro'yxatlar yorliqlarda ([`StatsPage`])
 
 use nur::prelude::*;
 
@@ -41,6 +42,27 @@ impl Store {
         }
     }
 
+    /// Bajarilganlarni tozalaydi va "Qaytarish" tugmali xabar ko'rsatadi.
+    fn clear_done_with_undo(self, messenger: Messenger) {
+        let tasks = self.tasks;
+        let taken = tasks.update(Tasks::take_done);
+        if taken.is_empty() {
+            return;
+        }
+        let count = taken.len();
+        let mut taken = Some(taken);
+        messenger.show(
+            SnackBar::new(format!("{count} ta bajarilgan vazifa tozalandi")).action(
+                "Qaytarish",
+                move || {
+                    if let Some(taken) = taken.take() {
+                        tasks.update(|t| t.restore_all(taken));
+                    }
+                },
+            ),
+        );
+    }
+
     /// Vazifani o'chiradi va "Qaytarish" tugmali xabar ko'rsatadi.
     fn delete_with_undo(self, id: u64, messenger: Messenger) {
         let tasks = self.tasks;
@@ -63,6 +85,7 @@ pub fn app() -> impl Widget {
             store,
             id: args.parse("id").unwrap_or(u64::MAX),
         })
+        .route("/statistika", move |_| StatsPage { store })
 }
 
 /// Barcha sahifalar uchun umumiy skelet: tor ustun, chekinishlar.
@@ -84,15 +107,18 @@ struct HomePage {
 impl StatelessWidget for HomePage {
     fn build(self) -> impl Widget {
         let store = self.store;
+        let messenger = Messenger::of();
         page(
             AppBar::new()
-                .leading(Icon::new(Icons::CHECKLIST).size(26).color(Color::PRIMARY))
-                .title(Text::new("Vazifa"))
+                .title(Row::new().spacing(10).children((
+                    Icon::new(Icons::CHECKLIST).size(26).color(Color::PRIMARY),
+                    Text::new("Vazifa"),
+                )))
                 .actions((
-                    IconButton::new(Icons::INFO)
-                        .tooltip("Ilova haqida")
-                        .on_pressed(show_about),
                     ThemeToggle { theme: store.theme },
+                    IconButton::new(Icons::MORE)
+                        .tooltip("Boshqa amallar")
+                        .on_pressed(move || show_actions(store, messenger)),
                 )),
             Column::new().spacing(16).children((
                 Composer { store },
@@ -103,7 +129,115 @@ impl StatelessWidget for HomePage {
                     .align(TextAlign::Center),
             )),
         )
+        .drawer(main_menu)
     }
+}
+
+/// Chap menyu: sahifalar va "Ilova haqida".
+fn main_menu() -> Drawer {
+    let nav = Navigator::of();
+    let menu = DialogRef::of();
+    let close = move || {
+        if let Some(menu) = menu {
+            menu.close();
+        }
+    };
+    let on_page = move |path: &'static str| move || nav.current_path() == path;
+    let go = move |path: &'static str| {
+        move || {
+            close();
+            if nav.current_path() != path {
+                nav.pop_to_root();
+                if path != "/" {
+                    nav.push_named(path);
+                }
+            }
+        }
+    };
+    Drawer::new()
+        .header(
+            Row::new().spacing(12).children((
+                Container::new()
+                    .padding(EdgeInsets::all(10))
+                    .color(Color::PRIMARY_SOFT)
+                    .radius(14)
+                    .child(Icon::new(Icons::CHECKLIST).size(24).color(Color::PRIMARY)),
+                Column::new().children((
+                    Text::new("Vazifa").title(),
+                    Text::new("Nur UI namunasi").caption(),
+                )),
+            )),
+        )
+        .children((
+            ListTile::new()
+                .leading(Icon::new(Icons::CHECKLIST))
+                .title(Text::new("Vazifalar"))
+                .selected(on_page("/"))
+                .on_tap(go("/")),
+            ListTile::new()
+                .leading(Icon::new(Icons::CHART))
+                .title(Text::new("Statistika"))
+                .selected(on_page("/statistika"))
+                .on_tap(go("/statistika")),
+            ListTile::new()
+                .leading(Icon::new(Icons::INFO))
+                .title(Text::new("Ilova haqida"))
+                .on_tap(move || {
+                    close();
+                    show_about();
+                }),
+        ))
+}
+
+/// "Boshqa amallar" pastki paneli.
+fn show_actions(store: Store, messenger: Messenger) {
+    let tasks = store.tasks;
+    show_bottom_sheet(move |sheet| {
+        Column::new().spacing(4).children((
+            Padding::new(EdgeInsets::ltrb(16, 0, 16, 8), Text::new("Amallar").title()),
+            Show::when(
+                move || tasks.with(Tasks::is_empty),
+                || {
+                    Padding::all(
+                        16,
+                        Text::new("Hozircha amal yo'q — avval vazifa qo'shing").caption(),
+                    )
+                },
+            )
+            .otherwise(move || {
+                Column::new().children((
+                    ListTile::new()
+                        .leading(Icon::new(Icons::CHECK_CIRCLE))
+                        .title(Text::new(move || {
+                            if tasks.with(Tasks::all_done) {
+                                "Hammasini faol qilish"
+                            } else {
+                                "Hammasini bajarilgan deb belgilash"
+                            }
+                        }))
+                        .on_tap(move || {
+                            tasks.update(Tasks::toggle_all);
+                            sheet.close();
+                        }),
+                    Show::when(
+                        move || tasks.with(|t| t.done_count() > 0),
+                        move || {
+                            ListTile::new()
+                                .leading(Icon::new(Icons::SWEEP))
+                                .title(Text::new("Bajarilganlarni tozalash"))
+                                .subtitle(Text::new(move || {
+                                    format!("{} ta vazifa", tasks.with(Tasks::done_count))
+                                }))
+                                .on_tap(move || {
+                                    sheet.close();
+                                    store.clear_done_with_undo(messenger);
+                                })
+                        },
+                    ),
+                ))
+            }),
+        ))
+    });
 }
 
 /// "Ilova haqida" dialogi.
@@ -214,46 +348,28 @@ impl StatelessWidget for TaskBoard {
         let store = self.store;
         let (tasks, filter) = (store.tasks, store.filter);
         let visible = memo(move || tasks.with(|t| t.visible(filter.get())));
-        let messenger = Messenger::of();
 
-        let mut segments = SegmentedButton::new(filter);
+        let count = move |f: Filter| move || tasks.with(|t| t.visible(f).len()).to_string();
+        let mut tabs = TabBar::new(filter);
         for (value, label) in Filter::OPTIONS {
-            segments = segments.segment(value, label);
+            tabs = tabs.tab(value, label).badge(count(value));
         }
-
-        let clear_done = move || {
-            let taken = tasks.update(Tasks::take_done);
-            let count = taken.len();
-            let mut taken = Some(taken);
-            messenger.show(
-                SnackBar::new(format!("{count} ta bajarilgan vazifa tozalandi")).action(
-                    "Qaytarish",
-                    move || {
-                        if let Some(taken) = taken.take() {
-                            tasks.update(|t| t.restore_all(taken));
-                        }
-                    },
-                ),
-            );
-        };
 
         Card::new().child(
             Column::new().children((
                 Padding::new(
-                    EdgeInsets::ltrb(18, 16, 18, 16),
+                    EdgeInsets::ltrb(18, 16, 18, 12),
                     Column::new().spacing(12).children((
                         Row::new().spacing(8).children((
                             Expanded::new(Text::new("Vazifalar").title()),
-                            Chip::new(move || format!("{} faol", tasks.with(Tasks::active_count)))
-                                .primary(),
-                            Chip::new(move || format!("{} tayyor", tasks.with(Tasks::done_count)))
-                                .icon(Icons::CHECK)
-                                .success(),
+                            Text::new(move || percent(tasks.with(Tasks::progress)))
+                                .label()
+                                .color(Color::PRIMARY),
                         )),
                         LinearProgress::new(move || tasks.with(Tasks::progress)),
                     )),
                 ),
-                Divider::new(),
+                tabs,
                 ListView::builder(
                     move || visible.get(),
                     |task: &Task| task.id,
@@ -273,23 +389,14 @@ impl StatelessWidget for TaskBoard {
                         )
                     },
                 ),
-                Divider::new(),
-                Padding::new(
-                    EdgeInsets::symmetric(12, 10),
-                    Row::new()
-                        .spacing(8)
-                        .main_axis(MainAxisAlignment::SpaceBetween)
-                        .children((
-                            segments,
-                            IconButton::new(Icons::SWEEP)
-                                .tooltip("Bajarilganlarni tozalash")
-                                .enabled(move || tasks.with(|t| t.done_count() > 0))
-                                .on_pressed(clear_done),
-                        )),
-                ),
             )),
         )
     }
+}
+
+/// 0.0 – 1.0 → `"67%"`.
+fn percent(fraction: f32) -> String {
+    format!("{}%", (fraction.clamp(0.0, 1.0) * 100.0 + 0.5) as u32)
 }
 
 /// Ro'yxatdagi bitta vazifa. Bosilsa — vazifa sahifasi ochiladi.
@@ -481,5 +588,159 @@ impl StatelessWidget for NotFound {
                     TonalButton::new("Bosh sahifaga").on_pressed(move || nav.pop_to_root()),
                 )),
         )
+    }
+}
+
+// ───────────────────────── Statistika ─────────────────────────
+
+struct StatsPage {
+    store: Store,
+}
+
+impl StatelessWidget for StatsPage {
+    fn build(self) -> impl Widget {
+        let store = self.store;
+        let tasks = store.tasks;
+        page(
+            AppBar::new().title(Text::new("Statistika")),
+            Tabs::new()
+                .tab_icon(Icons::CHART, "Umumiy", Overview { store })
+                .tab_icon(
+                    Icons::CIRCLE,
+                    move || format!("Faol ({})", tasks.with(Tasks::active_count)),
+                    TaskList {
+                        store,
+                        filter: Filter::Active,
+                    },
+                )
+                .tab_icon(
+                    Icons::CHECK_CIRCLE,
+                    move || format!("Bajarilgan ({})", tasks.with(Tasks::done_count)),
+                    TaskList {
+                        store,
+                        filter: Filter::Done,
+                    },
+                ),
+        )
+    }
+}
+
+/// Umumiy ko'rsatkichlar.
+struct Overview {
+    store: Store,
+}
+
+impl StatelessWidget for Overview {
+    fn build(self) -> impl Widget {
+        let tasks = self.store.tasks;
+        let stat = |label: &'static str, value: Box<dyn Fn() -> usize>, color: Color| {
+            Expanded::new(
+                Card::new().padding(EdgeInsets::all(16)).child(
+                    Column::new().spacing(4).children((
+                        Text::new(move || value().to_string())
+                            .headline()
+                            .color(color),
+                        Text::new(label).caption(),
+                    )),
+                ),
+            )
+        };
+        Column::new().spacing(16).children((
+            Card::new().padding(EdgeInsets::all(20)).child(
+                Column::new().spacing(12).children((
+                    Row::new().spacing(12).children((
+                        Expanded::new(Text::new("Bajarilganlik").title()),
+                        Text::new(move || percent(tasks.with(Tasks::progress)))
+                            .display()
+                            .color(Color::PRIMARY),
+                    )),
+                    LinearProgress::new(move || tasks.with(Tasks::progress)),
+                    Text::new(move || {
+                        tasks.with(|t| match (t.len(), t.active_count()) {
+                            (0, _) => "Hali vazifa qo'shilmagan".to_owned(),
+                            (_, 0) => "Hamma vazifalar bajarilgan — ajoyib!".to_owned(),
+                            (_, n) => format!("Yana {n} ta vazifa qoldi"),
+                        })
+                    })
+                    .caption(),
+                )),
+            ),
+            Row::new()
+                .spacing(12)
+                .cross_axis(CrossAxisAlignment::Stretch)
+                .children((
+                    stat(
+                        "Jami",
+                        Box::new(move || tasks.with(Tasks::len)),
+                        Color::TEXT,
+                    ),
+                    stat(
+                        "Faol",
+                        Box::new(move || tasks.with(Tasks::active_count)),
+                        Color::PRIMARY,
+                    ),
+                    stat(
+                        "Bajarilgan",
+                        Box::new(move || tasks.with(Tasks::done_count)),
+                        Color::SUCCESS,
+                    ),
+                )),
+        ))
+    }
+}
+
+/// Filtr bo'yicha vazifalar ro'yxati (bosilsa — vazifa sahifasi).
+struct TaskList {
+    store: Store,
+    filter: Filter,
+}
+
+impl StatelessWidget for TaskList {
+    fn build(self) -> impl Widget {
+        let Self { store, filter } = self;
+        let tasks = store.tasks;
+        let items = memo(move || tasks.with(|t| t.visible(filter)));
+        let nav = Navigator::of();
+        Card::new().child(Column::new().children((
+            ListView::builder(
+                move || items.get(),
+                |task: &Task| task.id,
+                move |task: Task| {
+                    let id = task.id;
+                    ListTile::new()
+                        .leading(
+                            Icon::new(if task.done {
+                                Icons::CHECK_CIRCLE
+                            } else {
+                                Icons::CIRCLE
+                            })
+                            .color(if task.done {
+                                Color::SUCCESS
+                            } else {
+                                Color::MUTED
+                            }),
+                        )
+                        .title(Text::new(task.title))
+                        .trailing(Icon::new(Icons::CHEVRON_RIGHT).size(20).color(Color::MUTED))
+                        .on_tap(move || {
+                            nav.push_named(&format!("/vazifa/{id}"));
+                        })
+                },
+            ),
+            Show::when(
+                move || items.with(Vec::is_empty),
+                move || {
+                    Padding::all(
+                        28,
+                        Text::new(match filter {
+                            Filter::Done => "Hali bajarilgan vazifa yo'q",
+                            _ => "Faol vazifa yo'q",
+                        })
+                        .caption()
+                        .align(TextAlign::Center),
+                    )
+                },
+            ),
+        )))
     }
 }

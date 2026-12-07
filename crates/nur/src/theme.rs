@@ -289,6 +289,32 @@ body:has(.nur-dialog-layer){overflow:hidden}
 .nur-dialog-barrier{position:fixed;inset:0;background:rgb(10 10 20/.45);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:nur-fade .2s ease-out}
 .nur-dialog{position:relative;width:100%;max-height:calc(100dvh - 32px);overflow:auto;background:var(--nur-surface);color:var(--nur-text);border:1px solid var(--nur-outline);border-radius:28px;box-shadow:0 24px 64px -16px rgb(0 0 0/.45);outline:none;animation:nur-pop .24s cubic-bezier(.2,.9,.25,1.05)}
 .nur-focus-guard{position:fixed;width:1px;height:1px;overflow:hidden;opacity:0}
+.nur-dialog-layer--bottom{place-items:end center;padding:0}
+.nur-dialog-layer--start{place-items:stretch start;padding:0}
+.nur-sheet{position:relative;width:100%;max-width:640px;max-height:85dvh;overflow:auto;padding:8px 8px max(16px,env(safe-area-inset-bottom));background:var(--nur-surface);color:var(--nur-text);border:1px solid var(--nur-outline);border-bottom:0;border-radius:28px 28px 0 0;box-shadow:0 -16px 48px -16px rgb(0 0 0/.4);outline:none;animation:nur-sheet .28s cubic-bezier(.2,.8,.2,1)}
+.nur-sheet__handle{width:36px;height:4px;margin:4px auto 10px;border-radius:999px;background:var(--nur-outline)}
+.nur-sheet .nur-tile,.nur-drawer .nur-tile{border-radius:16px;border-top:0!important;animation:none}
+.nur-drawer{position:relative;display:flex;flex-direction:column;width:min(320px,85vw);height:100%;overflow:auto;padding:max(16px,env(safe-area-inset-top)) 12px max(16px,env(safe-area-inset-bottom));background:var(--nur-surface);color:var(--nur-text);border-right:1px solid var(--nur-outline);border-radius:0 28px 28px 0;box-shadow:16px 0 48px -16px rgb(0 0 0/.4);outline:none;animation:nur-drawer .28s cubic-bezier(.2,.8,.2,1)}
+.nur-drawer__body{display:flex;flex-direction:column;gap:2px}
+.nur-drawer__header{padding:12px 16px 20px;margin-bottom:8px;border-bottom:1px solid var(--nur-outline)}
+.nur-tile--selected{background:var(--nur-primary-soft);color:var(--nur-primary)}
+.nur-tile--selected:hover{background:var(--nur-primary-soft)}
+.nur-tile--selected .nur-icon{color:var(--nur-primary)}
+
+.nur-tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--nur-outline)}
+.nur-tabs::-webkit-scrollbar{display:none}
+.nur-tab{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:1 0 auto;min-height:48px;padding:0 16px;border:0;background:transparent;color:var(--nur-muted);font:inherit;font-size:.875rem;font-weight:650;white-space:nowrap;cursor:pointer;transition:color .2s,background-color .2s;border-radius:12px 12px 0 0}
+.nur-tab:hover{color:var(--nur-text);background:color-mix(in srgb,var(--nur-surface-2) 55%,transparent)}
+.nur-tab.is-active{color:var(--nur-primary)}
+.nur-tab__badge{min-width:22px;padding:1px 7px;border-radius:999px;background:var(--nur-surface-2);color:var(--nur-muted);font-size:.75rem;font-weight:700;line-height:1.5;text-align:center;font-variant-numeric:tabular-nums}
+.nur-tab.is-active .nur-tab__badge{background:var(--nur-primary-soft);color:var(--nur-primary)}
+.nur-tab::after{content:"";position:absolute;left:16px;right:16px;bottom:-1px;height:3px;border-radius:3px 3px 0 0;background:var(--nur-primary);transform:scaleX(0);transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+.nur-tab.is-active::after{transform:scaleX(1)}
+.nur-tab:focus-visible{outline:2px solid var(--nur-primary);outline-offset:-2px}
+.nur-tabs-view{display:flex;flex-direction:column;gap:16px}
+.nur-tab-panel{animation:nur-fade .2s ease-out}
+.nur-tab-panel[hidden]{display:none}
+
 .nur-alert{display:flex;flex-direction:column;gap:12px;padding:24px}
 .nur-alert__icon{display:grid;place-items:center;align-self:center;width:52px;height:52px;border-radius:999px;background:var(--nur-primary-soft);color:var(--nur-primary)}
 .nur-alert__icon--danger{background:var(--nur-error-soft);color:var(--nur-error)}
@@ -299,6 +325,8 @@ body:has(.nur-dialog-layer){overflow:hidden}
 .nur-alert__actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px}
 
 @keyframes nur-page{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes nur-sheet{from{transform:translateY(100%)}to{transform:none}}
+@keyframes nur-drawer{from{transform:translateX(-100%)}to{transform:none}}
 @keyframes nur-fade{from{opacity:0}to{opacity:1}}
 @keyframes nur-pop{from{opacity:0;transform:scale(.94) translateY(8px)}to{opacity:1;transform:none}}
 @keyframes nur-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}

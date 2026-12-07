@@ -111,3 +111,62 @@ fn readme_navigation_and_dialog() {
     dom.click(dom.by_text("Bekor qilish").unwrap());
     assert!(dom.by_class("nur-dialog").is_empty());
 }
+
+#[test]
+fn readme_drawer_sheet_tabs() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Filter {
+        All,
+    }
+    struct Overview;
+    impl StatelessWidget for Overview {
+        fn build(self) -> impl Widget {
+            Text::new("umumiy")
+        }
+    }
+    let dom = nur::mock::MockBackend::install();
+    nur::mount("#app", || {
+        let filter = signal(Filter::All);
+        let count = signal(3);
+        App::new()
+            .home(
+                Scaffold::new()
+                    .app_bar(AppBar::new().title(Text::new("Vazifa")))
+                    .drawer(|| {
+                        Drawer::new().children((ListTile::new()
+                            .title(Text::new("Statistika"))
+                            .on_tap(|| {
+                                Navigator::of().push_named("/statistika");
+                            }),))
+                    })
+                    .body(
+                        Column::new().children((
+                            TabBar::new(filter)
+                                .tab(Filter::All, "Hammasi")
+                                .badge(move || count.get().to_string()),
+                            FilledButton::new("Panel").on_pressed(|| {
+                                show_bottom_sheet(|sheet| {
+                                    ListTile::new()
+                                        .title(Text::new("Hammasini belgilash"))
+                                        .on_tap(move || sheet.close())
+                                });
+                            }),
+                        )),
+                    ),
+            )
+            .route("/statistika", |_| {
+                Tabs::new()
+                    .tab_icon(Icons::CHART, "Umumiy", Overview)
+                    .tab("Bajarilgan", Text::new("ro'yxat"))
+            })
+    })
+    .unwrap();
+    assert_eq!(dom.text(dom.by_class("nur-tab__badge")[0]), "3");
+    dom.click(dom.by_text("Panel").unwrap());
+    dom.click(dom.by_text("Hammasini belgilash").unwrap());
+    assert!(dom.by_class("nur-sheet").is_empty());
+    dom.click(dom.by_attr("aria-label", "Menyu")[0]);
+    dom.click(dom.by_text("Statistika").unwrap());
+    assert_eq!(dom.url(), "#/statistika");
+    assert!(dom.html().contains("umumiy"));
+}

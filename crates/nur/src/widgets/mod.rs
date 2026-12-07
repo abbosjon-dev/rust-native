@@ -11,8 +11,8 @@
 //! | Material | [`Scaffold`], [`AppBar`], [`Card`], [`ListTile`], [`Divider`], [`Chip`], [`LinearProgress`] |
 //! | Dinamik | [`Show`], [`ListView`] |
 //! | Xabarlar | [`Messenger`], [`SnackBar`] |
-//! | Dialoglar | [`show_dialog`], [`AlertDialog`], [`Dialog`] |
-//! | Navigatsiya | [`App`], [`Navigator`], [`BackButton`] |
+//! | Dialoglar | [`show_dialog`], [`AlertDialog`], [`Dialog`], [`show_bottom_sheet`], [`BottomSheet`] |
+//! | Navigatsiya | [`App`], [`Navigator`], [`BackButton`], [`Drawer`], [`Tabs`], [`TabBar`] |
 //!
 //! Bolalar Flutter'dagi `children: [...]` kabi — tuple, massiv yoki `Vec` bilan:
 //!
@@ -34,6 +34,7 @@ mod material;
 mod messenger;
 mod navigator;
 mod style;
+mod tabs;
 mod text;
 
 pub use app::App;
@@ -42,7 +43,9 @@ pub use button::{
     FilledButton, FloatingActionButton, IconButton, OutlinedButton, TextButton, TonalButton,
 };
 pub(crate) use dialog::Dialogs;
-pub use dialog::{AlertDialog, Dialog, DialogRef, show_dialog};
+pub use dialog::{
+    AlertDialog, BottomSheet, Dialog, DialogRef, Drawer, show_bottom_sheet, show_dialog,
+};
 pub use dynamic::{ListView, Show};
 pub use icon::{Icon, IconData, Icons, IntoIcon};
 pub use input::{Checkbox, SegmentedButton, Switch, TextField};
@@ -53,6 +56,7 @@ pub use material::{AppBar, Card, Chip, Divider, LinearProgress, ListTile, Scaffo
 pub use messenger::{Messenger, SnackBar};
 pub use navigator::{BackButton, Navigator, NavigatorState, RouteArgs, RouteInfo};
 pub use style::{Color, CrossAxisAlignment, EdgeInsets, FontWeight, MainAxisAlignment, TextAlign};
+pub use tabs::{TabBar, Tabs};
 pub use text::Text;
 
 use crate::view::{View, Widget};

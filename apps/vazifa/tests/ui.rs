@@ -35,6 +35,35 @@ fn button(dom: &MockBackend, label: &str) -> NodeId {
         .unwrap_or_else(|| panic!("tugma topilmadi: {label}"))
 }
 
+/// Filtr yorliqlaridagi sonlar: [Hammasi, Faol, Bajarilgan].
+fn badges(dom: &MockBackend) -> Vec<String> {
+    dom.by_class("nur-tab__badge")
+        .into_iter()
+        .filter(|b| dom.is_visible(*b))
+        .map(|b| dom.text(b))
+        .collect()
+}
+
+/// "Boshqa amallar" pastki panelidagi bandni bosadi.
+fn action(dom: &MockBackend, title: &str) {
+    dom.click(button(dom, "Boshqa amallar"));
+    assert_eq!(dom.by_class("nur-sheet").len(), 1);
+    dom.click(
+        dom.by_text(title)
+            .unwrap_or_else(|| panic!("amal topilmadi: {title}")),
+    );
+}
+
+/// Chap menyudagi bandni bosadi.
+fn menu(dom: &MockBackend, title: &str) {
+    dom.click(button(dom, "Menyu"));
+    assert_eq!(dom.by_class("nur-drawer").len(), 1);
+    dom.click(
+        dom.by_text(title)
+            .unwrap_or_else(|| panic!("menyu bandi topilmadi: {title}")),
+    );
+}
+
 fn snackbar(dom: &MockBackend) -> Option<String> {
     dom.by_class("nur-snackbar__text")
         .first()
@@ -56,10 +85,13 @@ fn add_toggle_filter_and_progress() {
     add(&dom, "Kod yozish");
     assert_eq!(titles(&dom), ["Non olish", "Kod yozish"]);
     assert_eq!(dom.prop(composer(&dom), "value").as_deref(), Some(""));
-    assert!(dom.html().contains("2 faol") && dom.html().contains("0 tayyor"));
+    assert_eq!(badges(&dom), ["2", "2", "0"]);
 
     dom.toggle(dom.by_class("nur-checkbox")[0]);
-    assert!(dom.html().contains("1 faol") && dom.html().contains("1 tayyor"));
+    assert_eq!(badges(&dom), ["2", "1", "1"]);
+    assert!(dom.html().contains("50%"));
+    let tab = dom.by_class("nur-tab")[1];
+    assert_eq!(dom.attr(tab, "aria-selected").as_deref(), Some("false"));
     let bar = dom.by_class("nur-progress__bar")[0];
     assert_eq!(dom.style_of(bar, "width").as_deref(), Some("50.00%"));
     let first = dom.by_class("nur-text--strike");
@@ -67,7 +99,9 @@ fn add_toggle_filter_and_progress() {
 
     dom.click(dom.by_text("Faol").unwrap());
     assert_eq!(titles(&dom), ["Kod yozish"]);
-    dom.click(dom.by_text("Bajarilgan").unwrap());
+    assert_eq!(dom.attr(tab, "aria-selected").as_deref(), Some("true"));
+    // Klaviatura: → keyingi yorliq.
+    dom.key(tab, "ArrowRight");
     assert_eq!(titles(&dom), ["Non olish"]);
     dom.toggle(dom.by_class("nur-checkbox")[0]);
     assert!(titles(&dom).is_empty());
@@ -155,7 +189,7 @@ fn task_page_rename_toggle_and_back() {
     // Switch bosh sahifadagi checkbox bilan bir xil holatni boshqaradi.
     dom.toggle(dom.by_class("nur-switch")[0]);
     assert!(dom.html().contains("Vazifa bajarilgan"));
-    assert!(dom.html().contains("1 tayyor"));
+    assert!(dom.html().contains("100%"));
 
     // AppBar'dagi avtomatik "Orqaga" tugmasi.
     dom.click(button(&dom, "Orqaga"));
@@ -222,7 +256,8 @@ fn deep_link_to_task_and_missing_task() {
 #[test]
 fn about_dialog() {
     let dom = start();
-    dom.click(button(&dom, "Ilova haqida"));
+    menu(&dom, "Ilova haqida");
+    assert!(dom.by_class("nur-drawer").is_empty(), "menyu yopiladi");
     assert!(dom.html().contains("Vazifa haqida"));
     dom.click(dom.by_text("Yopish").unwrap());
     assert!(dom.by_class("nur-dialog").is_empty());
@@ -255,13 +290,17 @@ fn clear_done_with_undo() {
     for t in ["a", "b", "c"] {
         add(&dom, t);
     }
-    let clear = button(&dom, "Bajarilganlarni tozalash");
-    assert_eq!(dom.prop(clear, "disabled").as_deref(), Some("true"));
+    dom.click(button(&dom, "Boshqa amallar"));
+    assert!(
+        dom.by_text("Bajarilganlarni tozalash").is_none(),
+        "bajarilgan yo'q — band yo'q"
+    );
+    dom.key(dom.by_class("nur-sheet")[0], "Escape");
     dom.toggle(dom.by_class("nur-checkbox")[0]);
     dom.toggle(dom.by_class("nur-checkbox")[2]);
-    assert_eq!(dom.prop(clear, "disabled").as_deref(), Some("false"));
 
-    dom.click(clear);
+    action(&dom, "Bajarilganlarni tozalash");
+    assert!(dom.by_class("nur-sheet").is_empty());
     assert_eq!(titles(&dom), ["b"]);
     assert_eq!(
         snackbar(&dom).as_deref(),
@@ -296,7 +335,7 @@ fn persists_to_storage_and_restores() {
     dom2.storage_set("vazifa.theme", "dark");
     nur::mount("#app", vazifa::app);
     assert_eq!(titles(&dom2), ["Saqlanadi"]);
-    assert!(dom2.html().contains("1 tayyor"));
+    assert_eq!(badges(&dom2), ["1", "0", "1"]);
     let root = dom2.by_class("nur-root")[0];
     assert_eq!(dom2.attr(root, "data-theme").as_deref(), Some("dark"));
 }
@@ -318,7 +357,10 @@ fn no_leaks_after_many_operations() {
         dom.click(button(&dom, "Vazifani o'chirish"));
         dom.key(dom.by_class("nur-dialog")[0], "Escape");
         dom.back();
-        dom.click(button(&dom, "Bajarilganlarni tozalash"));
+        action(&dom, "Bajarilganlarni tozalash");
+        menu(&dom, "Statistika");
+        dom.click(dom.by_text("Umumiy").unwrap());
+        dom.back();
         dom.advance(5000);
     }
     assert_eq!(titles(&dom), ["boshlang'ich"]);
@@ -337,4 +379,86 @@ fn no_leaks_after_many_operations() {
         base_reactive,
         "signal/effektlar oqmasligi kerak"
     );
+}
+
+#[test]
+fn actions_sheet_toggles_all() {
+    let dom = start();
+    action(&dom, "Hozircha amal yo'q — avval vazifa qo'shing");
+    dom.click(dom.by_class("nur-dialog-barrier")[0]);
+    assert!(dom.by_class("nur-sheet").is_empty());
+
+    add(&dom, "a");
+    add(&dom, "b");
+    action(&dom, "Hammasini bajarilgan deb belgilash");
+    assert_eq!(badges(&dom), ["2", "0", "2"]);
+    action(&dom, "Hammasini faol qilish");
+    assert_eq!(badges(&dom), ["2", "2", "0"]);
+}
+
+#[test]
+fn drawer_navigates_to_stats_and_tabs_work() {
+    let dom = start();
+    for t in ["a", "b", "c"] {
+        add(&dom, t);
+    }
+    dom.toggle(dom.by_class("nur-checkbox")[1]);
+
+    // Bosh sahifada menyuda "Vazifalar" tanlangan.
+    dom.click(button(&dom, "Menyu"));
+    let selected = dom.by_class("nur-tile--selected");
+    assert_eq!(selected.len(), 1);
+    assert_eq!(dom.text(selected[0]), "Vazifalar");
+    dom.key(dom.by_class("nur-drawer")[0], "Escape");
+
+    menu(&dom, "Statistika");
+    assert_eq!(page_title(&dom), "Statistika");
+    assert_eq!(dom.url(), "#/statistika");
+    assert!(dom.html().contains("33%"));
+    assert!(dom.html().contains("Yana 2 ta vazifa qoldi"));
+
+    // Yorliqlar: faqat tanlangan panel ko'rinadi.
+    let panels = dom.by_class("nur-tab-panel");
+    let visible = |dom: &MockBackend| panels.iter().filter(|p| dom.is_visible(**p)).count();
+    assert_eq!(visible(&dom), 1);
+    dom.click(dom.by_text("Bajarilgan (1)").unwrap());
+    assert!(dom.is_visible(panels[2]) && !dom.is_visible(panels[0]));
+    let tabs: Vec<_> = dom
+        .by_class("nur-tab")
+        .into_iter()
+        .filter(|t| dom.is_visible(*t))
+        .collect();
+    dom.key(tabs[2], "Home");
+    assert!(dom.is_visible(panels[0]));
+    assert_eq!(dom.focused(), Some(tabs[0]), "fokus yangi yorliqqa o'tadi");
+    dom.key(tabs[0], "ArrowLeft");
+    assert!(dom.is_visible(panels[2]), "chapga — oxirgisiga aylanadi");
+
+    // Ro'yxatdan vazifa sahifasiga o'tish.
+    dom.click(dom.by_text("Faol (2)").unwrap());
+    let a = dom
+        .by_text("a")
+        .into_iter()
+        .find(|n| dom.is_visible(*n))
+        .unwrap();
+    dom.click(a);
+    assert_eq!(page_title(&dom), "Vazifa");
+    assert_eq!(dom.url(), "#/vazifa/0");
+
+    // Ichki sahifalarda menyu o'rniga "Orqaga" tugmasi.
+    dom.back();
+    assert_eq!(page_title(&dom), "Statistika");
+    assert!(
+        dom.by_attr("aria-label", "Menyu")
+            .iter()
+            .all(|m| !dom.is_visible(*m))
+    );
+    dom.click(button(&dom, "Orqaga"));
+    dom.advance(0);
+    assert!(dom.is_visible(composer(&dom)));
+    assert_eq!(dom.by_class("nur-page").len(), 1);
+    // Bosh sahifada "Vazifalar" bandi faqat menyuni yopadi.
+    menu(&dom, "Vazifalar");
+    assert!(dom.by_class("nur-drawer").is_empty());
+    assert_eq!(dom.by_class("nur-page").len(), 1);
 }
