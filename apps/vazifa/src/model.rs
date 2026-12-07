@@ -131,6 +131,65 @@ impl Filter {
     }
 }
 
+/// Ro'yxat tartibi.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    /// Qo'shilgan tartibda.
+    #[default]
+    Added,
+    /// Muddati yaqinlari oldin, muddatsizlar oxirida.
+    Due,
+    /// Muhimlari oldin.
+    Priority,
+}
+
+impl Sort {
+    pub const OPTIONS: [(Sort, &'static str); 3] = [
+        (Sort::Added, "Qo'shilgan tartibda"),
+        (Sort::Due, "Muddat bo'yicha"),
+        (Sort::Priority, "Muhimlik bo'yicha"),
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Sort::Added => "added",
+            Sort::Due => "due",
+            Sort::Priority => "priority",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Sort> {
+        Sort::OPTIONS
+            .iter()
+            .map(|(sort, _)| *sort)
+            .find(|sort| sort.as_str() == s)
+    }
+
+    /// Barqaror saralash: teng elementlar qo'shilgan tartibini saqlaydi.
+    pub fn apply(self, tasks: &mut [Task]) {
+        match self {
+            Sort::Added => {}
+            // "YYYY-MM-DD" satrlari sana tartibida solishtiriladi; muddatsizlar oxirida.
+            Sort::Due => insertion_sort(tasks, &|a, b| {
+                !a.due.is_empty() && (b.due.is_empty() || a.due < b.due)
+            }),
+            Sort::Priority => insertion_sort(tasks, &|a, b| a.priority > b.priority),
+        }
+    }
+}
+
+/// Qo'yib saralash: barqaror va juda ixcham. Standart `sort_by` har bir
+/// solishtirish uchun wasm'ga bir necha KB kod qo'shadi, vazifalar esa yuzlab, xolos.
+fn insertion_sort(items: &mut [Task], before: &dyn Fn(&Task, &Task) -> bool) {
+    for i in 1..items.len() {
+        let mut j = i;
+        while j > 0 && before(&items[j], &items[j - 1]) {
+            items.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleError {
     Empty,
@@ -318,6 +377,13 @@ impl Tasks {
             .filter(|t| filter.matches(t))
             .cloned()
             .collect()
+    }
+
+    /// Filtrlangan va saralangan ro'yxat.
+    pub fn sorted(&self, filter: Filter, sort: Sort) -> Vec<Task> {
+        let mut out = self.visible(filter);
+        sort.apply(&mut out);
+        out
     }
 
     /// Oddiy matnli format: `id<TAB>0|1<TAB>l|n|h<TAB>muddat<TAB>nom`,
@@ -516,6 +582,34 @@ mod tests {
         t.set_due(a, "2026-12-07");
         let restored = Tasks::parse(&t.serialize()).unwrap();
         assert_eq!(restored, t);
+    }
+
+    #[test]
+    fn sorting_is_stable() {
+        let mut t = Tasks::default();
+        for (title, priority, due) in [
+            ("a", Priority::Normal, ""),
+            ("b", Priority::High, "2026-03-01"),
+            ("c", Priority::Low, "2026-01-10"),
+            ("d", Priority::High, ""),
+            ("e", Priority::Normal, "2026-01-10"),
+        ] {
+            let id = t.add(title).unwrap();
+            t.set_priority(id, priority);
+            t.set_due(id, due);
+        }
+        let titles = |sort| {
+            t.sorted(Filter::All, sort)
+                .into_iter()
+                .map(|t| t.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(Sort::Added), ["a", "b", "c", "d", "e"]);
+        assert_eq!(titles(Sort::Due), ["c", "e", "b", "a", "d"]);
+        assert_eq!(titles(Sort::Priority), ["b", "d", "a", "e", "c"]);
+        for (sort, _) in Sort::OPTIONS {
+            assert_eq!(Sort::parse(sort.as_str()), Some(sort));
+        }
     }
 
     #[test]

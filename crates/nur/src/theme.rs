@@ -259,9 +259,10 @@ nur-r{display:contents}
 .nur-seg__item:hover{color:var(--nur-text)}
 .nur-seg__item.is-active{background:var(--nur-surface);color:var(--nur-text);box-shadow:0 1px 3px rgb(0 0 0/.16)}
 
-.nur-root{min-height:100vh;min-height:100dvh;background:var(--nur-bg);color:var(--nur-text)}
+.nur-root{min-height:100vh;min-height:100dvh;overflow-x:clip;background:var(--nur-bg);color:var(--nur-text)}
 .nur-navigator,.nur-page{display:contents}
-.nur-page:not([hidden]) > *{animation:nur-page .26s cubic-bezier(.2,.8,.2,1)}
+.nur-page:not([hidden]) > *{animation:nur-page .28s cubic-bezier(.2,.8,.2,1)}
+.nur-navigator[data-dir=back] > nur-r > .nur-page:not([hidden]) > *{animation-name:nur-page-back}
 .nur-page[hidden]{display:none!important}
 body:has(.nur-dialog-layer){overflow:hidden}
 
@@ -342,7 +343,8 @@ body:has(.nur-dialog-layer){overflow:hidden}
 .nur-alert__content{color:var(--nur-muted);font-size:.9375rem}
 .nur-alert__actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px}
 
-@keyframes nur-page{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes nur-page{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes nur-page-back{from{opacity:0;transform:translateX(-28px)}to{opacity:1;transform:none}}
 @keyframes nur-sheet{from{transform:translateY(100%)}to{transform:none}}
 @keyframes nur-drawer{from{transform:translateX(-100%)}to{transform:none}}
 @keyframes nur-fade{from{opacity:0}to{opacity:1}}

@@ -7,16 +7,18 @@
 
 use nur::prelude::*;
 
-use crate::model::{Due, Filter, Priority, Task, Tasks, format_date};
+use crate::model::{Due, Filter, Priority, Sort, Task, Tasks, format_date};
 
 const TASKS_KEY: &str = "vazifa";
 const THEME_KEY: &str = "vazifa.theme";
+const SORT_KEY: &str = "vazifa.sort";
 
 /// Ilova holati. `Copy` — istalgan widgetga bemalol uzatiladi.
 #[derive(Clone, Copy)]
 pub struct Store {
     pub tasks: Signal<Tasks>,
     pub filter: Signal<Filter>,
+    pub sort: Signal<Sort>,
     pub theme: Signal<ThemeMode>,
 }
 
@@ -34,10 +36,17 @@ impl Store {
                 .unwrap_or_default(),
         );
         effect(move || tasks.with(|t| nur::storage::set(TASKS_KEY, &t.serialize())));
+        let sort = signal(
+            nur::storage::get(SORT_KEY)
+                .and_then(|s| Sort::parse(&s))
+                .unwrap_or_default(),
+        );
         effect(move || nur::storage::set(THEME_KEY, theme.get().as_str()));
+        effect(move || nur::storage::set(SORT_KEY, sort.get().as_str()));
         Self {
             tasks,
             filter: signal(Filter::All),
+            sort,
             theme,
         }
     }
@@ -236,8 +245,40 @@ fn show_actions(store: Store, messenger: Messenger) {
                     ),
                 ))
             }),
+            Divider::new(),
+            Padding::new(
+                EdgeInsets::ltrb(16, 8, 16, 4),
+                Text::new("Saralash").label(),
+            ),
+            Column::new().children(
+                Sort::OPTIONS
+                    .into_iter()
+                    .map(|(value, label)| sort_tile(store.sort, value, label, sheet))
+                    .collect::<Vec<_>>(),
+            ),
         ))
     });
+}
+
+/// Saralash variantlaridan biri: tanlangani belgilanadi.
+fn sort_tile(sort: Signal<Sort>, value: Sort, label: &'static str, sheet: DialogRef) -> ListTile {
+    let icon = match value {
+        Sort::Added => Icons::CHECKLIST,
+        Sort::Due => Icons::CALENDAR,
+        Sort::Priority => Icons::FLAG,
+    };
+    ListTile::new()
+        .leading(Icon::new(icon))
+        .title(Text::new(label))
+        .selected(move || sort.get() == value)
+        .trailing(Show::when(
+            move || sort.get() == value,
+            || Icon::new(Icons::CHECK).color(Color::PRIMARY),
+        ))
+        .on_tap(move || {
+            sort.set(value);
+            sheet.close();
+        })
 }
 
 /// "Ilova haqida" dialogi.
@@ -346,8 +387,8 @@ struct TaskBoard {
 impl StatelessWidget for TaskBoard {
     fn build(self) -> impl Widget {
         let store = self.store;
-        let (tasks, filter) = (store.tasks, store.filter);
-        let visible = memo(move || tasks.with(|t| t.visible(filter.get())));
+        let (tasks, filter, sort) = (store.tasks, store.filter, store.sort);
+        let visible = memo(move || tasks.with(|t| t.sorted(filter.get(), sort.get())));
 
         let count = move |f: Filter| move || tasks.with(|t| t.visible(f).len()).to_string();
         let mut tabs = TabBar::new(filter);
@@ -362,6 +403,17 @@ impl StatelessWidget for TaskBoard {
                     Column::new().spacing(12).children((
                         Row::new().spacing(8).children((
                             Expanded::new(Text::new("Vazifalar").title()),
+                            Show::when(
+                                move || sort.get() != Sort::Added,
+                                move || {
+                                    Chip::new(move || match sort.get() {
+                                        Sort::Due => "Muddat bo'yicha",
+                                        _ => "Muhimlik bo'yicha",
+                                    })
+                                    .icon(Icons::SORT)
+                                    .dense()
+                                },
+                            ),
                             Text::new(move || percent(tasks.with(Tasks::progress)))
                                 .label()
                                 .color(Color::PRIMARY),

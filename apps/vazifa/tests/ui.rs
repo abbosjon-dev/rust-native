@@ -22,7 +22,7 @@ fn add(dom: &MockBackend, title: &str) {
 }
 
 fn titles(dom: &MockBackend) -> Vec<String> {
-    dom.by_class("nur-tile__text")
+    dom.by_class("nur-tile__title")
         .into_iter()
         .map(|n| dom.text(n))
         .collect()
@@ -503,4 +503,25 @@ fn priority_and_due_date() {
     dom.advance(0);
     dom.toggle(dom.by_class("nur-checkbox")[0]);
     assert!(dom.html().contains("5-dekabr"));
+}
+
+#[test]
+fn sort_from_actions_sheet_is_saved() {
+    let dom = start();
+    add(&dom, "Oddiy");
+    add(&dom, "Shoshilinch");
+    open_task(&dom, "Shoshilinch");
+    dom.change(dom.by_tag("select")[0], "0"); // Yuqori
+    dom.back();
+    dom.advance(0);
+    assert_eq!(titles(&dom), ["Oddiy", "Shoshilinch"]);
+
+    action(&dom, "Muhimlik bo'yicha");
+    assert_eq!(titles(&dom), ["Shoshilinch", "Oddiy"]);
+    assert!(dom.by_class("nur-sheet").is_empty(), "panel yopiladi");
+    assert_eq!(dom.storage_get("vazifa.sort").as_deref(), Some("priority"));
+    assert!(dom.html().contains("Muhimlik bo'yicha"), "sarlavhada belgi");
+
+    action(&dom, "Qo'shilgan tartibda");
+    assert_eq!(titles(&dom), ["Oddiy", "Shoshilinch"]);
 }

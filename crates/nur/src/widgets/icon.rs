@@ -48,6 +48,7 @@ impl Icons {
     pub const CHART: IconData = IconData("M5 20V11M12 20V5M19 20v-6M3 20h18");
     pub const ARROW_BACK: IconData = IconData("M19 12H5M11 6l-6 6l6 6");
     pub const CHEVRON_RIGHT: IconData = IconData("M9 6l6 6l-6 6");
+    pub const SORT: IconData = IconData("M7 4v16M4 17l3 3l3-3M13 6h8M13 12h6M13 18h4");
     pub const EXPAND_MORE: IconData = IconData("M6 9l6 6l6-6");
     pub const FLAG: IconData = IconData("M5 21V4M5 4h11l-2 4l2 4H5");
     pub const INFO: IconData = IconData("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 11v5M12 8h.01");

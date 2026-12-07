@@ -181,6 +181,9 @@ Tabs::new()
   o'quvchilar uchun `role="tablist"`/`"tab"` belgilangan.
 - `Tabs` yashirilgan yorliqning holatini saqlaydi: yozilgan matn yo'qolmaydi.
 - `Navigator::of()` dialog, menyu va pastki panel ichida ham ishlaydi.
+- Sahifa o'tishlari yo'nalishni biladi: yangi sahifa o'ngdan, orqaga qaytilganda
+  oldingisi chapdan kiradi. Tizimda "harakatni kamaytirish" yoqilgan bo'lsa,
+  animatsiyalar o'chadi.
 
 | Statistika (`Tabs`) | Menyu (`Drawer`) | Pastki panel |
 |---|---|---|
@@ -213,9 +216,12 @@ let bugun = nur::today();              // foydalanuvchining mahalliy sanasi
   "Muhim", "Bugun", "Ertaga", "2 kun kechikdi" kabi belgilar chiqadi, statistikada
   muddati o'tganlar soni ko'rsatiladi. Eski saqlangan ma'lumot (`vazifa/1`) ham o'qiladi.
 
-| Ro'yxat: muhimlik va muddat | Tahrirlash (telefon) |
-|---|---|
-| ![ro'yxat](docs/web-light.png) | ![tahrirlash](docs/mobile-task.png) |
+- Ro'yxatni "Boshqa amallar" panelidan saralash mumkin: qo'shilgan tartibda, muddat
+  yoki muhimlik bo'yicha. Tanlov saqlanadi va sarlavhada belgi bilan ko'rinadi.
+
+| Ro'yxat: muhimlik va muddat | Tahrirlash (telefon) | Saralash | Muddat bo'yicha |
+|---|---|---|---|
+| ![ro'yxat](docs/web-light.png) | ![tahrirlash](docs/mobile-task.png) | ![saralash](docs/mobile-sort.png) | ![saralangan](docs/mobile-sorted.png) |
 
 ### Bosishlar qaysi elementga tegishli
 

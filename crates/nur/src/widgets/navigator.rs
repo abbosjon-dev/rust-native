@@ -435,8 +435,16 @@ impl Widget for Navigator {
         }
 
         let pages = state.pages;
+        // O'tish yo'nalishi: yangi sahifa o'ngdan, orqaga qaytilganda — chapdan kiradi.
+        let shown = std::cell::Cell::new(0usize);
+        let direction = move || {
+            let len = pages.with(Vec::len);
+            let back = len < shown.replace(len);
+            if back { "back" } else { "forward" }
+        };
         el("div")
             .class("nur-navigator")
+            .attr("data-dir", direction)
             .child(each(
                 move || pages.get(),
                 |page: &Page| page.id,

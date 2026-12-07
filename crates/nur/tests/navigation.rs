@@ -494,3 +494,19 @@ fn tab_bar_generic_values_and_tabs_keep_state() {
     assert!(dom.is_visible(input));
     assert_eq!(dom.prop(input, "value").as_deref(), Some("saqlanadi"));
 }
+
+#[test]
+fn transition_direction_follows_navigation() {
+    let dom = start();
+    let nav = dom.by_class("nur-navigator")[0];
+    assert_eq!(dom.attr(nav, "data-dir").as_deref(), Some("forward"));
+    dom.click(dom.by_text("Mahsulot 7").unwrap());
+    assert_eq!(dom.attr(nav, "data-dir").as_deref(), Some("forward"));
+    dom.click(back_button(&dom).unwrap());
+    assert_eq!(dom.attr(nav, "data-dir").as_deref(), Some("back"));
+    dom.click(dom.by_text("Sozlamalar").unwrap());
+    assert_eq!(dom.attr(nav, "data-dir").as_deref(), Some("forward"));
+    dom.back();
+    dom.advance(0);
+    assert_eq!(dom.attr(nav, "data-dir").as_deref(), Some("back"));
+}

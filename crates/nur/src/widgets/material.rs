@@ -309,7 +309,7 @@ impl Widget for ListTile {
         }
         let mut body = el("div").class("nur-tile__text");
         if let Some(title) = self.title {
-            body = body.child(title());
+            body = body.child(el("div").class("nur-tile__title").child(title()));
         }
         if let Some(subtitle) = self.subtitle {
             body = body.child(el("div").class("nur-tile__subtitle").child(subtitle()));
