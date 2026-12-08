@@ -8,7 +8,8 @@
 use nur::prelude::*;
 
 use crate::model::{
-    Completion, Due, Filter, Priority, Repeat, Sort, Step, Task, Tasks, format_date,
+    Completion, Due, Filter, Priority, Repeat, Sort, Step, Task, Tasks, WEEKDAYS, format_date,
+    weekday,
 };
 
 const TASKS_KEY: &str = "vazifa";
@@ -83,7 +84,8 @@ impl Store {
         let Some(before) = tasks.with_untracked(|t| t.get(id).cloned()) else {
             return;
         };
-        let result = tasks.update(|t| t.complete(id, &nur::today()));
+        let today = nur::today();
+        let result = tasks.update(|t| t.complete(id, &today));
         if let Completion::Rescheduled(next) = result {
             let when = format_date(&next).unwrap_or(next);
             let mut before = Some(before);
@@ -92,7 +94,10 @@ impl Store {
                     "Qaytarish",
                     move || {
                         if let Some(task) = before.take() {
-                            tasks.update(|t| t.replace(task));
+                            tasks.update(|t| {
+                                t.replace(task);
+                                t.record(&today, false);
+                            });
                         }
                     },
                 ),
@@ -293,7 +298,7 @@ fn show_actions(store: Store, messenger: Messenger) {
                             }
                         }))
                         .on_tap(move || {
-                            tasks.update(Tasks::toggle_all);
+                            tasks.update(|t| t.toggle_all(&nur::today()));
                             sheet.close();
                         }),
                     Show::when(
@@ -583,6 +588,7 @@ impl StatelessWidget for TaskTile {
             due,
             steps,
             repeat,
+            ..
         } = self.task;
         let store = self.store;
         let messenger = Messenger::of();
@@ -996,7 +1002,10 @@ impl StatelessWidget for Overview {
     fn build(self) -> impl Widget {
         let tasks = self.store.tasks;
         let today = nur::today();
-        let overdue = memo(move || tasks.with(|t| t.overdue_count(&today)));
+        let overdue = {
+            let today = today.clone();
+            memo(move || tasks.with(|t| t.overdue_count(&today)))
+        };
         let stat = |label: &'static str, value: Box<dyn Fn() -> usize>, color: Color| {
             Expanded::new(
                 Card::new().padding(EdgeInsets::all(16)).child(
@@ -1049,6 +1058,7 @@ impl StatelessWidget for Overview {
                         Color::SUCCESS,
                     ),
                 )),
+            WeekChart { tasks, today },
             Show::when(
                 move || overdue.get() > 0,
                 move || {
@@ -1066,6 +1076,70 @@ impl StatelessWidget for Overview {
                 },
             ),
         ))
+    }
+}
+
+/// So'nggi 7 kunda nechta vazifa bajarilgani.
+struct WeekChart {
+    tasks: Signal<Tasks>,
+    today: String,
+}
+
+impl StatelessWidget for WeekChart {
+    fn build(self) -> impl Widget {
+        const DAYS: [&str; 7] = [
+            "dushanba",
+            "seshanba",
+            "chorshanba",
+            "payshanba",
+            "juma",
+            "shanba",
+            "yakshanba",
+        ];
+        let Self { tasks, today } = self;
+        let week = {
+            let today = today.clone();
+            memo(move || tasks.with(|t| t.completed_last(&today, 7)))
+        };
+        let total = move || week.with(|w| w.iter().map(|(_, n)| n).sum::<u32>());
+        let chart = BarChart::new(move || {
+            week.get()
+                .into_iter()
+                .map(|(day, count)| {
+                    let wd = weekday(&day).unwrap_or(0);
+                    let date = format_date(&day).unwrap_or_default();
+                    Bar::new(WEEKDAYS[wd], count)
+                        .detail(format!("{date}, {}", DAYS[wd]))
+                        .highlight(day == today)
+                })
+                .collect()
+        })
+        .semantic_label("So'nggi 7 kunda bajarilgan vazifalar")
+        .value_text(|n| format!("{n} ta"));
+
+        Card::new().padding(EdgeInsets::all(20)).child(
+            Column::new().spacing(4).children((
+                Row::new().spacing(12).children((
+                    Expanded::new(Text::new("So'nggi 7 kun").title()),
+                    Text::new(move || format!("{} ta bajarildi", total())).label(),
+                )),
+                Text::new(move || match total() {
+                    0 => "Bu hafta hali hech narsa bajarilmagan".to_owned(),
+                    _ => week.with(|w| {
+                        let (day, _) = w
+                            .iter()
+                            .rev()
+                            .max_by_key(|(_, n)| *n)
+                            .cloned()
+                            .unwrap_or_default();
+                        let wd = weekday(&day).unwrap_or(0);
+                        format!("Eng faol kun — {}", DAYS[wd])
+                    }),
+                })
+                .caption(),
+                chart,
+            )),
+        )
     }
 }
 

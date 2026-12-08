@@ -13,6 +13,8 @@ pub struct Task {
     /// Kichik qadamlar (checklist).
     pub steps: Vec<Step>,
     pub repeat: Repeat,
+    /// Bajarilgan sana (`"YYYY-MM-DD"`); bajarilmagan bo'lsa — bo'sh.
+    pub done_on: String,
 }
 
 /// Vazifa ichidagi bitta qadam. `id` faqat shu vazifa ichida yagona.
@@ -322,11 +324,24 @@ impl fmt::Display for TitleError {
 pub struct Tasks {
     items: Vec<Task>,
     next_id: u64,
+    /// Kunlik bajarilganlar soni: `(sana, son)`, sana bo'yicha tartiblangan.
+    /// Takrorlanadigan vazifalar har bajarilganda ham hisoblanadi.
+    history: Vec<(String, u32)>,
+}
+
+/// Haftaning qisqa kun nomlari (dushanbadan).
+pub const WEEKDAYS: [&str; 7] = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"];
+
+/// Haftaning kuni: 0 — dushanba ... 6 — yakshanba.
+pub fn weekday(date: &str) -> Option<usize> {
+    // 1970-01-01 — payshanba (3).
+    day_number(date).map(|d| (d + 3).rem_euclid(7) as usize)
 }
 
 impl Tasks {
     pub const MAX_TITLE: usize = 200;
-    const FORMAT: &'static str = "vazifa/4";
+    const FORMAT: &'static str = "vazifa/5";
+    const FORMAT_V4: &'static str = "vazifa/4";
     const FORMAT_V3: &'static str = "vazifa/3";
     const FORMAT_V2: &'static str = "vazifa/2";
     const FORMAT_V1: &'static str = "vazifa/1";
@@ -355,6 +370,7 @@ impl Tasks {
             due: String::new(),
             steps: Vec::new(),
             repeat: Repeat::Never,
+            done_on: String::new(),
         });
         Ok(id)
     }
@@ -377,6 +393,8 @@ impl Tasks {
         };
         if task.done {
             task.done = false;
+            let day = std::mem::take(&mut task.done_on);
+            self.record(&day, false);
             return Completion::Undone;
         }
         let base = if parse_date(&task.due).is_some() {
@@ -386,6 +404,8 @@ impl Tasks {
         };
         let Some(mut next) = task.repeat.next(base) else {
             task.done = true;
+            task.done_on = today.to_owned();
+            self.record(today, true);
             return Completion::Done;
         };
         // Kechikkan vazifa: o'tib ketgan sanalarni sakrab o'tamiz.
@@ -399,7 +419,47 @@ impl Tasks {
         for step in &mut task.steps {
             step.done = false;
         }
+        self.record(today, true);
         Completion::Rescheduled(next)
+    }
+
+    /// Kunlik hisobni bittaga oshiradi/kamaytiradi. 120 kundan eskilari tashlanadi.
+    pub fn record(&mut self, day: &str, add: bool) {
+        if parse_date(day).is_none() {
+            return;
+        }
+        let at = self.history.partition_point(|(d, _)| d.as_str() < day);
+        match self.history.get_mut(at) {
+            Some((d, n)) if d == day => {
+                *n = if add { *n + 1 } else { n.saturating_sub(1) };
+                if *n == 0 {
+                    self.history.remove(at);
+                }
+            }
+            _ if add => self.history.insert(at, (day.to_owned(), 1)),
+            _ => {}
+        }
+        let excess = self.history.len().saturating_sub(120);
+        self.history.drain(..excess);
+    }
+
+    /// `today` bilan tugaydigan `days` kunlik hisob: `(sana, son)`, eskisidan.
+    pub fn completed_last(&self, today: &str, days: usize) -> Vec<(String, u32)> {
+        let Some(end) = day_number(today) else {
+            return Vec::new();
+        };
+        (0..days as i64)
+            .rev()
+            .map(|back| {
+                let day = date_of(end - back);
+                let count = self
+                    .history
+                    .iter()
+                    .find(|(d, _)| *d == day)
+                    .map_or(0, |(_, n)| *n);
+                (day, count)
+            })
+            .collect()
     }
 
     /// Vazifani avvalgi holatiga qaytaradi ("Qaytarish" uchun). Topilmasa — hech narsa.
@@ -550,10 +610,25 @@ impl Tasks {
     }
 
     /// Hammasi bajarilgan bo'lsa — hammasini faol qiladi, aks holda hammasini bajarilgan.
-    pub fn toggle_all(&mut self) {
+    /// Hammasini bajarilgan (yoki hammasi bajarilgan bo'lsa — faol) qiladi.
+    /// Tarix ham yangilanadi; takrorlanadigan vazifalar bu yerda surilmaydi.
+    pub fn toggle_all(&mut self, today: &str) {
         let target = !self.all_done();
+        let mut changes = Vec::new();
         for t in &mut self.items {
+            if t.done == target {
+                continue;
+            }
             t.done = target;
+            if target {
+                t.done_on = today.to_owned();
+                changes.push(today.to_owned());
+            } else {
+                changes.push(std::mem::take(&mut t.done_on));
+            }
+        }
+        for day in changes {
+            self.record(&day, target);
         }
     }
 
@@ -644,9 +719,10 @@ impl Tasks {
         for t in &self.items {
             out.push('\n');
             out.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 t.id,
                 u8::from(t.done),
+                t.done_on,
                 t.priority.code(),
                 t.repeat.code(),
                 t.due,
@@ -660,6 +736,9 @@ impl Tasks {
                 ));
             }
         }
+        for (day, count) in &self.history {
+            out.push_str(&format!("\n@\t{day}\t{count}"));
+        }
         out
     }
 
@@ -668,7 +747,8 @@ impl Tasks {
         let mut lines = data.lines();
         // Vazifa qatoridagi ustunlar soni.
         let columns = match lines.next()? {
-            Self::FORMAT => 6,
+            Self::FORMAT => 7,
+            Self::FORMAT_V4 => 6,
             Self::FORMAT_V3 | Self::FORMAT_V2 => 5,
             Self::FORMAT_V1 => 3,
             _ => return None,
@@ -677,6 +757,16 @@ impl Tasks {
         // Qadam qatorlari faqat to'g'ri o'qilgan vazifaga tegishli.
         let mut owner_ok = false;
         for line in lines {
+            if let Some(entry) = line.strip_prefix("@\t") {
+                if let Some((day, count)) = entry.split_once('\t')
+                    && let Ok(count) = count.parse::<u32>()
+                {
+                    for _ in 0..count.min(1000) {
+                        tasks.record(day, true);
+                    }
+                }
+                continue;
+            }
             if let Some(step) = line.strip_prefix("-\t") {
                 let Some((done, title)) = step.split_once('\t') else {
                     continue;
@@ -695,12 +785,19 @@ impl Tasks {
             let (Some(id), Some(done)) = (parts.next(), parts.next()) else {
                 continue;
             };
+            let done_on = match columns {
+                7 => parts
+                    .next()
+                    .filter(|d| parse_date(d).is_some())
+                    .unwrap_or(""),
+                _ => "",
+            };
             let priority = match columns {
                 3 => Priority::Normal,
                 _ => Priority::from_code(parts.next().unwrap_or("")),
             };
             let repeat = match columns {
-                6 => Repeat::from_code(parts.next().unwrap_or("")),
+                6 | 7 => Repeat::from_code(parts.next().unwrap_or("")),
                 _ => Repeat::Never,
             };
             let due = match columns {
@@ -728,6 +825,11 @@ impl Tasks {
                 due: due.to_owned(),
                 steps: Vec::new(),
                 repeat,
+                done_on: if done == "1" {
+                    done_on.to_owned()
+                } else {
+                    String::new()
+                },
             });
             owner_ok = true;
             tasks.next_id = tasks.next_id.max(id + 1);
@@ -839,11 +941,11 @@ mod tests {
         let mut t = Tasks::default();
         t.add("a").unwrap();
         t.add("b").unwrap();
-        t.toggle_all();
+        t.toggle_all("2026-12-07");
         assert!(t.all_done());
-        t.toggle_all();
+        t.toggle_all("2026-12-07");
         assert_eq!(t.active_count(), 2);
-        t.toggle_all();
+        t.toggle_all("2026-12-07");
         assert_eq!(t.clear_done(), 2);
         assert!(t.is_empty() && !t.all_done());
     }
@@ -1100,6 +1202,49 @@ mod tests {
         t.move_task(1, 0);
         t.move_task(0, 9);
         assert_eq!(t.query(Filter::All, "", Sort::Added)[0].id, b);
+    }
+
+    #[test]
+    fn history_counts_completions() {
+        let mut t = Tasks::default();
+        let a = t.add("a").unwrap();
+        let b = t.add("b").unwrap();
+        let sport = t.add("sport").unwrap();
+        t.set_repeat(sport, Repeat::Daily);
+
+        assert_eq!(t.complete(a, "2026-12-06"), Completion::Done);
+        t.complete(b, "2026-12-07");
+        t.complete(sport, "2026-12-07");
+        t.complete(sport, "2026-12-07");
+        let last = t.completed_last("2026-12-07", 3);
+        assert_eq!(
+            last,
+            [
+                ("2026-12-05".to_owned(), 0),
+                ("2026-12-06".to_owned(), 1),
+                ("2026-12-07".to_owned(), 3)
+            ]
+        );
+        // Belgini olib tashlash — o'sha kun kamayadi.
+        assert_eq!(t.complete(a, "2026-12-07"), Completion::Undone);
+        assert_eq!(t.completed_last("2026-12-07", 2)[0].1, 0);
+
+        let restored = Tasks::parse(&t.serialize()).unwrap();
+        assert_eq!(restored, t);
+        assert_eq!(weekday("2026-12-07"), Some(0), "dushanba");
+        assert_eq!(weekday("2026-12-13"), Some(6), "yakshanba");
+
+        // toggle_all tarixni ham yangilaydi.
+        t.toggle_all("2026-12-08");
+        assert_eq!(t.completed_last("2026-12-08", 1)[0].1, 2);
+        t.toggle_all("2026-12-08");
+        assert_eq!(t.completed_last("2026-12-08", 1)[0].1, 0);
+
+        let mut long = Tasks::default();
+        for d in 0..200 {
+            long.record(&date_of(20_000 + d), true);
+        }
+        assert_eq!(long.history.len(), 120);
     }
 
     #[test]

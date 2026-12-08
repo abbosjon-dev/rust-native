@@ -469,6 +469,19 @@ pub fn scope<R>(f: impl FnOnce() -> R) -> (Owner, R) {
     scope_in(current_owner(), f)
 }
 
+/// [`scope_in`] kabi, lekin ichidagi o'qishlar joriy kuzatuvchiga (effektga)
+/// yoziladi: [`crate::flow::dynamic`] shu orqali qayta qurilishni biladi.
+pub(crate) fn scope_tracked<R>(parent: Option<Owner>, f: &dyn Fn() -> R) -> (Owner, R) {
+    let (owner, prev) = rt(|r| {
+        let owner = r.new_owner(parent, None);
+        let prev = r.owner.replace(owner);
+        (owner, prev)
+    });
+    let result = f();
+    rt(|r| r.owner = prev);
+    (owner, result)
+}
+
 /// Berilgan ota ostida yangi owner ochadi. Ichidagi o'qishlar kuzatilmaydi.
 pub fn scope_in<R>(parent: Option<Owner>, f: impl FnOnce() -> R) -> (Owner, R) {
     let (owner, prev) = rt(|r| {

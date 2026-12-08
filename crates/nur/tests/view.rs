@@ -495,3 +495,62 @@ fn toggles_are_controlled_by_their_value() {
     on.set(false);
     assert_eq!(dom.prop(switch, "checked").as_deref(), Some("false"));
 }
+
+#[test]
+fn bar_chart_scales_labels_and_table() {
+    let dom = MockBackend::install();
+    let data = signal(vec![2u32, 0, 4]);
+    nur::mount("#app", move || {
+        BarChart::new(move || {
+            data.get()
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    Bar::new(["Du", "Se", "Ch"][i], v)
+                        .detail(["Dushanba", "Seshanba", "Chorshanba"][i])
+                        .highlight(i == 0)
+                })
+                .collect()
+        })
+        .semantic_label("Haftalik")
+        .value_text(|n| format!("{n} ta"))
+    });
+    let heights = |dom: &MockBackend| -> Vec<String> {
+        dom.by_class("nur-chart__bar")
+            .into_iter()
+            .map(|b| dom.style_of(b, "height").unwrap())
+            .collect()
+    };
+    let values = |dom: &MockBackend| -> Vec<String> {
+        dom.by_class("nur-chart__value")
+            .into_iter()
+            .map(|b| dom.text(b))
+            .collect()
+    };
+    assert_eq!(heights(&dom), ["50%", "0%", "100%"]);
+    assert_eq!(
+        values(&dom),
+        ["2 ta", "4 ta"],
+        "faqat bugungi va eng kattasi"
+    );
+    let cols = dom.by_class("nur-chart__col");
+    assert_eq!(
+        dom.attr(cols[1], "aria-label").as_deref(),
+        Some("Seshanba: 0 ta")
+    );
+    assert_eq!(dom.attr(cols[0], "tabindex").as_deref(), Some("0"));
+
+    data.set(vec![8, 0, 4]);
+    assert_eq!(heights(&dom), ["100%", "0%", "50%"]);
+    assert_eq!(values(&dom), ["8 ta"]);
+
+    // Jadval ko'rinishi.
+    dom.click(dom.by_text("Jadval").unwrap());
+    assert!(dom.by_class("nur-chart__plot").is_empty());
+    let rows: Vec<String> = dom.by_tag("tr").into_iter().map(|r| dom.text(r)).collect();
+    assert_eq!(rows, ["Dushanba8 ta", "Seshanba0 ta", "Chorshanba4 ta"]);
+    dom.click(dom.by_text("Grafik").unwrap());
+    assert_eq!(dom.by_class("nur-chart__col").len(), 3);
+    data.set(vec![]);
+    assert!(dom.by_class("nur-chart__col").is_empty());
+}

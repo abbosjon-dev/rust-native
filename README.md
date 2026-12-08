@@ -96,7 +96,8 @@ Qoidalar:
 | Dialoglar | `show_dialog(\|dialog\| AlertDialog::new()..)`, `Dialog`, `show_bottom_sheet`, `BottomSheet` |
 | Navigatsiya | `App`, `Navigator` (`push`, `push_named`, `pop`, `pop_to_root`), `BackButton`, `Drawer` |
 | Yorliqlar | `TabBar<T>` (`.tab(..)`, `.badge(..)`), `Tabs` (yorliq + tarkib) |
-| Dinamik | `Show::when(..).otherwise(..)`, `ListView::builder(ro'yxat, kalit, quruvchi)` |
+| Dinamik | `Show::when(..).otherwise(..)`, `ListView::builder(ro'yxat, kalit, quruvchi)`, `ReorderableListView` |
+| Grafik | `BarChart::new(\|\| Vec<Bar>)` — ustunli grafik, tooltip va jadval ko'rinishi bilan |
 | Uslub | `Color::PRIMARY`/`hex`/`rgb`, `EdgeInsets`, `TextAlign`, `FontWeight`, `ThemeMode` |
 
 ### Sahifalar: `App` va `Navigator`
@@ -301,11 +302,54 @@ Vazifa sahifasida "Takrorlash" tanlovi bor: har kuni, har hafta yoki har oy.
   "Hammasi" yorlig'i va bo'sh qidiruv bilan. Aks holda tartiblashning ma'nosi yo'q,
   dastaklar yashiriladi.
 
-Saqlash formati `vazifa/4`. Eski `vazifa/1`–`vazifa/3` ham o'qiladi.
+Saqlash formati `vazifa/5`. Eski `vazifa/1`–`vazifa/4` ham o'qiladi.
 
 | Qadamlarni sudrash | Takrorlanadigan vazifa |
 |---|---|
 | ![sudrash](docs/reorder.png) | ![takrorlash](docs/recurring.png) |
+
+### Grafik: `BarChart`
+
+Statistika sahifasidagi "So'nggi 7 kun" kartasi har kuni nechta vazifa bajarilganini
+ko'rsatadi:
+
+```rust
+BarChart::new(move || {
+    week.get()
+        .into_iter()
+        .map(|(day, n)| {
+            Bar::new(WEEKDAYS[weekday(&day)], n)
+                .detail(format!("{}, {}", format_date(&day), day_name(&day)))
+                .highlight(day == today)
+        })
+        .collect()
+})
+.semantic_label("So'nggi 7 kunda bajarilgan vazifalar")
+.value_text(|n| format!("{n} ta"))
+```
+
+Grafik o'qilishi oson bo'lishi uchun quyidagi qoidalarga amal qiladi:
+
+- Bitta rang ishlatiladi: mavzuning asosiy rangi. U yorug' va qorong'i fonda kontrast
+  bo'yicha tekshirilgan.
+- Ustunlar ingichka (≤ 24px), faqat yuqori uchi yumaloq. Bitta asos chizig'i bor,
+  legend yo'q, chunki qator bitta.
+- Raqam faqat bugungi va eng katta ustun ustida yoziladi. Qolganlari sichqoncha
+  ustiga kelganda yoki Tab bilan fokusda tooltip'da chiqadi.
+- Har bir ustun ekran o'quvchiga "8-dekabr, seshanba: 2 ta" deb o'qiladi.
+- "Jadval" tugmasi xuddi shu ma'lumotni jadval ko'rinishida ko'rsatadi.
+
+Bajarilgan vazifalar kunlar bo'yicha saqlanadi, oxirgi 120 kun. Vazifa o'chirilsa
+ham hisob qoladi. Belgi qaytarilsa yoki "Qaytarish" bosilsa, hisob kamayadi.
+
+Grafik kalitli ro'yxat o'rniga yangi `dynamic(|| View)` primitividan foydalanadi. Bu
+primitiv bog'liq signal o'zgarganda blokni butunlay qayta quradi. Bir necha ustun
+uchun bu eng sodda yo'l va wasm'da ham eng arzoni: `each` + `show` bilan grafik
+~6 KB qimmatroq chiqardi.
+
+| Yorug' | Qorong'i |
+|---|---|
+| ![grafik](docs/chart.png) | ![grafik, qorong'i](docs/chart-dark.png) |
 
 ### Bosishlar qaysi elementga tegishli
 

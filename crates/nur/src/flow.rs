@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::backend::{self, LogLevel, NodeId};
-use crate::reactive::{Owner, current_owner, dispose, effect, scope_in, untrack};
+use crate::reactive::{Owner, current_owner, dispose, effect, scope_in, scope_tracked, untrack};
 use crate::view::{View, Widget, create_node};
 
 /// Shart bo'yicha ikki ko'rinishdan birini ko'rsatadi.
@@ -45,6 +45,37 @@ where
             });
             b.append_child(region, view.node());
             current = Some((c, owner, view.node()));
+        });
+    });
+    View::from_node(region)
+}
+
+/// Bog'liq signallardan biri o'zgarganda butun ko'rinishni qaytadan quradi.
+///
+/// Kichik, tez-tez o'zgarmaydigan bloklar uchun eng sodda (va wasm'da eng
+/// arzon) yo'l: kalit ham, solishtirish ham yo'q. Katta ro'yxatlar uchun — [`each`].
+pub fn dynamic(render: impl Fn() -> View + 'static) -> View {
+    rebuild(Box::new(render))
+}
+
+fn rebuild(render: Box<dyn Fn() -> View>) -> View {
+    let region = create_node("nur-r");
+    let parent = current_owner();
+    let mut current: Option<Slot> = None;
+    effect(move || {
+        // Bog'liqliklar shu effektga yozilsin, ichki effektlar esa yangi owner'da.
+        let (owner, view) = scope_tracked(parent, &render);
+        untrack(|| {
+            let b = backend::current();
+            if let Some(old) = current.take() {
+                b.remove(old.node);
+                dispose(old.owner);
+            }
+            b.append_child(region, view.node());
+        });
+        current = Some(Slot {
+            owner,
+            node: view.node(),
         });
     });
     View::from_node(region)

@@ -771,7 +771,7 @@ fn main_list_reorder_only_when_unfiltered() {
     assert!(
         dom.storage_get("vazifa")
             .unwrap()
-            .contains("2\t0\tn\t-\t\tUch\n0\t0")
+            .contains("2\t0\t\tn\t-\t\tUch\n0\t0")
     );
 
     // Qidiruvda dastaklar o'chadi va sudrash ishlamaydi.
@@ -787,4 +787,56 @@ fn main_list_reorder_only_when_unfiltered() {
     assert_eq!(enabled(), 0);
     action(&dom, "Qo'shilgan tartibda");
     assert_eq!(enabled(), 3);
+}
+
+#[test]
+fn weekly_chart_counts_completions_per_day() {
+    let dom = start();
+    for t in ["a", "b", "c"] {
+        add(&dom, t);
+    }
+    dom.set_today("2026-12-06");
+    dom.toggle(dom.by_class("nur-checkbox")[0]);
+    dom.set_today("2026-12-08");
+    dom.toggle(dom.by_class("nur-checkbox")[1]);
+    dom.toggle(dom.by_class("nur-checkbox")[2]);
+
+    menu(&dom, "Statistika");
+    let cols = dom.by_class("nur-chart__col");
+    assert_eq!(cols.len(), 7);
+    let labels: Vec<String> = dom
+        .by_class("nur-chart__label")
+        .into_iter()
+        .map(|n| dom.text(n))
+        .collect();
+    assert_eq!(labels, ["Ch", "Pa", "Ju", "Sh", "Ya", "Du", "Se"]);
+    assert_eq!(
+        dom.attr(cols[6], "aria-label").as_deref(),
+        Some("8-dekabr, seshanba: 2 ta")
+    );
+    assert_eq!(
+        dom.attr(cols[4], "aria-label").as_deref(),
+        Some("6-dekabr, yakshanba: 1 ta")
+    );
+    // Raqam faqat bugungi (va eng katta) ustun ustida.
+    let values: Vec<String> = dom
+        .by_class("nur-chart__value")
+        .into_iter()
+        .map(|n| dom.text(n))
+        .collect();
+    assert_eq!(values, ["2 ta"]);
+    assert!(dom.html().contains("3 ta bajarildi"));
+    assert!(dom.html().contains("Eng faol kun — seshanba"));
+
+    // Jadval ko'rinishi.
+    dom.click(dom.by_text("Jadval").unwrap());
+    assert!(dom.by_class("nur-chart__col").is_empty());
+    assert_eq!(dom.by_tag("tr").len(), 7);
+
+    // Bekor qilish tarixdan ham ayiradi.
+    dom.back();
+    dom.advance(0);
+    dom.toggle(dom.by_class("nur-checkbox")[2]);
+    menu(&dom, "Statistika");
+    assert!(dom.html().contains("2 ta bajarildi"));
 }

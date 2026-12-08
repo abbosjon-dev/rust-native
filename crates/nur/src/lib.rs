@@ -42,7 +42,7 @@ pub mod web;
 pub mod widgets;
 
 pub use events::timeout;
-pub use flow::{each, show, when};
+pub use flow::{dynamic, each, show, when};
 pub use reactive::{
     Memo, Owner, Signal, batch, dispose, effect, memo, on_cleanup, provide_context, scope, signal,
     untrack, use_context,

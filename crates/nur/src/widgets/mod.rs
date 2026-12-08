@@ -10,6 +10,7 @@
 //! | Kiritish | [`TextField`], [`Checkbox`], [`Switch`], [`SegmentedButton`], [`DropdownButton`], [`Slider`] |
 //! | Material | [`Scaffold`], [`AppBar`], [`Card`], [`ListTile`], [`Divider`], [`Chip`], [`LinearProgress`] |
 //! | Dinamik | [`Show`], [`ListView`], [`ReorderableListView`] |
+//! | Grafik | [`BarChart`], [`Bar`] |
 //! | Fayllar | [`FilePicker`], [`nur::save_file`](crate::save_file) |
 //! | Xabarlar | [`Messenger`], [`SnackBar`] |
 //! | Dialoglar | [`show_dialog`], [`AlertDialog`], [`Dialog`], [`show_bottom_sheet`], [`BottomSheet`] |
@@ -26,6 +27,7 @@
 
 mod app;
 mod button;
+mod chart;
 mod dialog;
 mod dynamic;
 mod file;
@@ -46,6 +48,7 @@ pub(crate) use app::RootTheme;
 pub use button::{
     FilledButton, FloatingActionButton, IconButton, OutlinedButton, TextButton, TonalButton,
 };
+pub use chart::{Bar, BarChart};
 pub(crate) use dialog::Dialogs;
 pub use dialog::{
     AlertDialog, BottomSheet, Dialog, DialogRef, Drawer, show_bottom_sheet, show_dialog,
