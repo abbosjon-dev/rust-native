@@ -99,6 +99,27 @@ fn cookie(display: &str) -> Option<Vec<u8>> {
 
 impl Conn {
     /// Oyna nomi: `_NET_WM_NAME` (UTF-8) va eski `WM_NAME` (Latin-1).
+    /// `_NET_WM_STATE_FULLSCREEN`ni almashtirish so'rovi oyna boshqaruvchisiga
+    /// (EWMH ClientMessage, ildiz oynaga SendEvent).
+    pub fn toggle_fullscreen(&mut self) -> io::Result<()> {
+        let state = self.intern("_NET_WM_STATE")?;
+        let full = self.intern("_NET_WM_STATE_FULLSCREEN")?;
+        let mut r = vec![25, 0];
+        r.extend_from_slice(&11u16.to_le_bytes());
+        r.extend_from_slice(&self.root.to_le_bytes());
+        // SubstructureNotify | SubstructureRedirect.
+        r.extend_from_slice(&0x0018_0000u32.to_le_bytes());
+        let mut ev = vec![33, 32, 0, 0];
+        ev.extend_from_slice(&self.window.to_le_bytes());
+        ev.extend_from_slice(&state.to_le_bytes());
+        // 2 — almashtirish; 1 — so'rov oddiy dasturdan.
+        for v in [2u32, full, 0, 1, 0] {
+            ev.extend_from_slice(&v.to_le_bytes());
+        }
+        r.extend_from_slice(&ev);
+        self.sock.write_all(&r)
+    }
+
     pub fn set_title(&mut self, title: &str) -> io::Result<()> {
         let latin: Vec<u8> = title
             .chars()
@@ -753,6 +774,10 @@ const KOI8: &str = "юабцдефгхийклмнопярстужвьызшэщ
 pub fn keysym_char(ks: u32) -> Option<char> {
     match ks {
         0x20..=0x7e | 0xa0..=0xff => char::from_u32(ks),
+        // Raqamli klaviatura (NumLock yoqilgan).
+        0xffb0..=0xffb9 => char::from_digit(ks - 0xffb0, 10),
+        0xffaa..=0xffaf => Some(b"*+,-./"[(ks - 0xffaa) as usize] as char),
+        0xffbd => Some('='),
         0x6c0..=0x6df => KOI8.chars().nth((ks - 0x6c0) as usize),
         0x6e0..=0x6ff => KOI8
             .chars()
@@ -814,7 +839,19 @@ pub fn key_name(ks: u32) -> Option<&'static str> {
         0xff1b => "Escape",
         0xff08 => "Backspace",
         0xff09 | 0xfe20 => "Tab",
-        0xffff => "Delete",
+        0xffff | 0xff9f => "Delete",
+        0xff63 | 0xff9e => "Insert",
+        0xff95 => "Home",
+        0xff96 => "ArrowLeft",
+        0xff97 => "ArrowUp",
+        0xff98 => "ArrowRight",
+        0xff99 => "ArrowDown",
+        0xff9a => "PageUp",
+        0xff9b => "PageDown",
+        0xff9c => "End",
+        0xffbe..=0xffc9 => [
+            "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+        ][(ks - 0xffbe) as usize],
         0xff51 => "ArrowLeft",
         0xff52 => "ArrowUp",
         0xff53 => "ArrowRight",
@@ -840,6 +877,10 @@ mod tests {
         assert_eq!(keysym_char(0x6be), Some('Ў'));
         assert_eq!(keysym_char(0x0100_0493), Some('ғ'));
         assert_eq!(key_name(0xff0d), Some("Enter"));
+        assert_eq!(keysym_char(0xffb7), Some('7'));
+        assert_eq!(keysym_char(0xffad), Some('-'));
+        assert_eq!(key_name(0xff96), Some("ArrowLeft"));
+        assert_eq!(key_name(0xffc2), Some("F5"));
     }
 
     #[test]

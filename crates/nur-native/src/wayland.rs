@@ -391,6 +391,10 @@ pub struct Wl {
     last_bar_click: Option<Instant>,
     /// Kattalashtirishdan oldingi o'lcham (qaytarishda kompozitor 0×0 yuborishi mumkin).
     floating: (u32, u32),
+    /// To'liq ekran: o'z sarlavhamiz va chetlar yashiriladi.
+    fullscreen: bool,
+    /// Keyingi configure'da o'lcham o'zgarmasa ham Resize yuboriladi.
+    reflow: bool,
     // Kiritish.
     events: Vec<WinEvent>,
     pointer_at: (f32, f32),
@@ -476,6 +480,8 @@ impl Wl {
             content_pressed: false,
             last_bar_click: None,
             floating: (w, h),
+            fullscreen: false,
+            reflow: false,
             events: Vec::new(),
             pointer_at: (0.0, 0.0),
             serial: 0,
@@ -609,7 +615,11 @@ impl Wl {
 
     /// Sarlavha balandligi (mantiqiy px; ramkani kompozitor chizsa — 0).
     fn bar_h(&self) -> u32 {
-        if self.csd { deco::HEIGHT as u32 } else { 0 }
+        if self.csd && !self.fullscreen {
+            deco::HEIGHT as u32
+        } else {
+            0
+        }
     }
 
     /// Mantiqiy px → fizik px.
@@ -689,7 +699,7 @@ impl Wl {
 
     /// Oyna chetida bosilsa — o'lchamni o'zgartirish yo'nalishi (xdg_toplevel.resize_edge).
     fn edge_at(&self, x: f32, y: f32) -> u32 {
-        if !self.csd || self.bar.maximized {
+        if !self.csd || self.bar.maximized || self.fullscreen {
             return 0;
         }
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
@@ -883,10 +893,9 @@ impl Wl {
                 let xs = self.xdg_surface;
                 self.send(Msg::new(xs, 4).u(serial))?; // ack_configure
                 self.configured = true;
-                if let Some(s) = self.pending_size.take()
-                    && s != self.size
-                {
-                    self.size = s;
+                let size = self.pending_size.take().unwrap_or(self.size);
+                if size != self.size || std::mem::take(&mut self.reflow) {
+                    self.size = size;
                     self.emit_size();
                     self.bar_cache = None;
                 }
@@ -903,6 +912,20 @@ impl Wl {
                     .map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
                     .collect();
                 let (maximized, active) = (states.contains(&1), states.contains(&4));
+                // 2 — to'liq ekran.
+                let full = states.contains(&2);
+                if full != self.fullscreen {
+                    if full {
+                        if !self.bar.maximized {
+                            self.floating = self.size;
+                        }
+                    } else if w <= 0 || h <= 0 {
+                        self.pending_size = Some(self.floating);
+                    }
+                    self.fullscreen = full;
+                    // Sarlavha qo'shiladi/olinadi: o'lcham bir xil bo'lsa ham qayta hisob.
+                    self.reflow = true;
+                }
                 if maximized && !self.bar.maximized {
                     self.floating = self.size;
                 } else if !maximized && self.bar.maximized && (w <= 0 || h <= 0) {
@@ -1458,6 +1481,15 @@ impl Window for Wl {
 
     fn ctrl_held(&self) -> bool {
         self.mods & 4 != 0
+    }
+
+    fn toggle_fullscreen(&mut self) -> io::Result<()> {
+        // xdg_toplevel: 11 — set_fullscreen(output: null), 12 — unset_fullscreen.
+        if self.fullscreen {
+            self.send(Msg::new(self.toplevel, 12))
+        } else {
+            self.send(Msg::new(self.toplevel, 11).u(0))
+        }
     }
 
     fn set_title(&mut self, title: &str) -> io::Result<()> {
@@ -2038,6 +2070,12 @@ pub fn keysym_from_name(name: &str) -> u32 {
     {
         return char::from_u32(u).map_or(0, crate::x11::char_keysym);
     }
+    if let Some(n) = name.strip_prefix('F')
+        && let Ok(d) = n.parse::<u32>()
+        && (1..=35).contains(&d)
+    {
+        return 0xffbd + d;
+    }
     if let Some(n) = name.strip_prefix("KP_")
         && let Ok(d) = n.parse::<u32>()
         && d < 10
@@ -2151,6 +2189,7 @@ xkb_symbols "(unnamed)" {
         assert_eq!(keysym_from_name("odiaeresis"), 0xf6);
         assert_eq!(keysym_from_name("U2019"), 0x0100_2019);
         assert_eq!(keysym_from_name("dead_acute"), 0xfe51);
+        assert_eq!(keysym_from_name("F5"), 0xffc2);
         let ch = |n| crate::x11::keysym_char(keysym_from_name(n));
         assert_eq!(ch("Cyrillic_ka_descender"), Some('қ'));
         assert_eq!(ch("Cyrillic_GHE_BAR"), Some('Ғ'));

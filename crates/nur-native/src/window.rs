@@ -72,8 +72,12 @@ pub trait Window {
     /// Bufer bizda bo'lsa — matni darhol; aks holda javob keyinroq
     /// [`WinEvent::Paste`] bo'lib keladi.
     fn request_paste(&mut self) -> io::Result<Option<String>>;
-    /// Sichqoncha kursori shaklini o'zgartiradi.
+    /// Oyna sarlavhasi.
     fn set_title(&mut self, _title: &str) -> io::Result<()> {
+        Ok(())
+    }
+    /// To'liq ekran rejimini almashtiradi (F11).
+    fn toggle_fullscreen(&mut self) -> io::Result<()> {
         Ok(())
     }
 
@@ -159,6 +163,9 @@ fn rezoom(
     Backend::storage_set(backend, ZOOM_KEY, &to.to_string());
     Some(k)
 }
+
+/// F11 keysym'i: to'liq ekran.
+const F11: u32 = 0xffc8;
 
 /// Keysym → `NativeBackend::key` chaqiruvi. `dead` — kutilayotgan o'lik tugma
 /// (´, ¨, ^ ...): keyingi harf bilan birlashtiriladi (´ + e → é).
@@ -295,6 +302,7 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                     let to = zoom_step(zoom, zoom_key(keysym).unwrap_or(0));
                     k = rezoom(backend, base * density, &mut zoom, size, to).unwrap_or(k);
                 }
+                WinEvent::Key { keysym: F11, .. } => win.toggle_fullscreen()?,
                 WinEvent::Key {
                     keysym,
                     shift,
@@ -428,6 +436,10 @@ impl Window for crate::x11::Conn {
 
     fn set_title(&mut self, title: &str) -> io::Result<()> {
         crate::x11::Conn::set_title(self, title)
+    }
+
+    fn toggle_fullscreen(&mut self) -> io::Result<()> {
+        crate::x11::Conn::toggle_fullscreen(self)
     }
 
     fn shift_held(&self) -> bool {

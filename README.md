@@ -538,6 +538,10 @@ O'lik tugmalar (dead keys, masalan `us intl` tartibi): ´ + e → é, ¨ + O →
 yozadi. X11'da klaviatura tartibi o'zgarsa (`setxkbmap`, MappingNotify), xarita
 qayta o'qiladi.
 
+F11 — to'liq ekran (Wayland: `xdg_toplevel.set_fullscreen`, o'z sarlavhamiz
+yashiriladi; X11: EWMH `_NET_WM_STATE_FULLSCREEN`). Raqamli klaviatura (NumLock),
+F1–F12 va Insert nomlari ham `KeyboardEvent.key` kabi keladi.
+
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,
 `translate`, kenglik/balandlik), `cubic-bezier` vaqt funksiyalari bilan. Shaffoflik
