@@ -1486,6 +1486,8 @@ pub fn compute(
                 }
             }
             "font" => font_shorthand(&v, &mut s, parent, env),
+            // Yo'nalish ham oldin: mantiqiy xossalar (`*-inline-start`) unga bog'liq.
+            "direction" => s.rtl = v.trim() == "rtl",
             _ => {}
         }
     }
@@ -1697,7 +1699,9 @@ const PROPERTIES: [&str; 156] = [
 
 /// `@supports (nom: qiymat)`: xossa taniladimi (maxsus `--x` — har doim).
 pub fn is_supported(name: &str) -> bool {
-    name.starts_with("--") || PROPERTIES.binary_search(&name).is_ok()
+    name.starts_with("--")
+        || PROPERTIES.binary_search(&name).is_ok()
+        || logical(name, false).is_some()
 }
 
 pub fn apply_decl(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
@@ -1718,6 +1722,19 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.lh_factor = parent.lh_factor;
             }
             _ => {}
+        }
+        return;
+    }
+    if let Some(names) = logical(k, s.rtl) {
+        // Mantiqiy xossa → jismoniy (bir yoki ikki tomon).
+        let vals: Vec<&str> = split_top(v, b' ')
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect();
+        let two = names.len() == 2 && !k.starts_with("border") && vals.len() == 2;
+        for (i, n) in names.iter().enumerate() {
+            let val = if two { vals[i] } else { v };
+            apply(s, n, val, parent, env);
         }
         return;
     }
@@ -3209,6 +3226,68 @@ fn hsl_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
         l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
     };
     (f(0.0), f(8.0), f(4.0))
+}
+
+/// Mantiqiy xossa nomi (`margin-inline-start`, `block-size`, …) → jismoniy nomlar.
+/// Gorizontal yozuvda: block — yuqori/past, inline — chap/o'ng (`rtl` da teskari).
+fn logical(k: &str, rtl: bool) -> Option<Vec<String>> {
+    let simple = match k {
+        "block-size" => "height",
+        "min-block-size" => "min-height",
+        "max-block-size" => "max-height",
+        "min-inline-size" => "min-width",
+        "max-inline-size" => "max-width",
+        _ => "",
+    };
+    if !simple.is_empty() {
+        return Some(vec![simple.to_owned()]);
+    }
+    let (start, end) = if rtl {
+        ("right", "left")
+    } else {
+        ("left", "right")
+    };
+    for prop in ["margin", "padding", "inset", "border"] {
+        let Some(rest) = k.strip_prefix(prop).and_then(|r| r.strip_prefix('-')) else {
+            continue;
+        };
+        let (axis, rest) = if let Some(r) = rest.strip_prefix("inline") {
+            ((start, end), r)
+        } else if let Some(r) = rest.strip_prefix("block") {
+            (("top", "bottom"), r)
+        } else {
+            continue;
+        };
+        // `margin-inline`/`padding-block` — mavjud qisqa yozuvlar o'zida qoladi.
+        if rest.is_empty() && prop != "inset" && prop != "border" {
+            return None;
+        }
+        let (sides, suffix): (Vec<&str>, &str) = if let Some(r) = rest.strip_prefix("-start") {
+            (vec![axis.0], r)
+        } else if let Some(r) = rest.strip_prefix("-end") {
+            (vec![axis.1], r)
+        } else {
+            (vec![axis.0, axis.1], rest)
+        };
+        if !matches!(suffix, "" | "-width" | "-color" | "-style")
+            || (prop != "border" && !suffix.is_empty())
+        {
+            return None;
+        }
+        return Some(
+            sides
+                .into_iter()
+                .map(|side| {
+                    if prop == "inset" {
+                        side.to_owned()
+                    } else {
+                        format!("{prop}-{side}{suffix}")
+                    }
+                })
+                .collect(),
+        );
+    }
+    None
 }
 
 /// Hisoblagich amali: (tur, nom, qiymat) — tur 0 reset, 1 set, 2 increment.

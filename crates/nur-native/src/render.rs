@@ -87,17 +87,35 @@ impl Builder<'_> {
             .inline_styles(id)
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
             .unwrap_or_default();
+        // `dir` atributi (CSS `direction` bermagan bo'lsa) — hisoblashdan oldin,
+        // chunki mantiqiy xossalar yo'nalishga bog'liq.
+        let dir = match dom.attr(id, "dir") {
+            Some(d @ ("rtl" | "ltr"))
+                if !decls.iter().any(|d| d.name == "direction")
+                    && !inline.iter().any(|(k, _)| k == "direction") =>
+            {
+                Some(d == "rtl")
+            }
+            _ => None,
+        };
+        let flipped;
+        let parent = match dir {
+            Some(rtl) if rtl != parent.rtl => {
+                flipped = Style {
+                    rtl,
+                    ..parent.clone()
+                };
+                &flipped
+            }
+            _ => parent,
+        };
         let mut s = compute(dom.tag(id), &decls, &inline, parent, self.env);
         // UA qoidasi: `[hidden] { display: none }` (agar CSS boshqacha demasa).
         if dom.flag(id, "hidden") && !decls.iter().any(|d| d.name == "display") {
             s.display = Display::None;
         }
-        // `dir` atributi: `[dir=rtl] { direction: rtl }`.
-        if let Some(dir @ ("rtl" | "ltr")) = dom.attr(id, "dir")
-            && !decls.iter().any(|d| d.name == "direction")
-            && !inline.iter().any(|(k, _)| k == "direction")
-        {
-            s.rtl = dir == "rtl";
+        if let Some(rtl) = dir {
+            s.rtl = rtl;
         }
         // UA: `a:any-link { color: -webkit-link; text-decoration: underline; cursor: pointer }`.
         if dom.tag(id) == "a" && dom.attr(id, "href").is_some() {

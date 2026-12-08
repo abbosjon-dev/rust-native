@@ -738,6 +738,9 @@ ulanadi, lam-alif — bitta belgi. Kursor va belgilash RTL matnda ham ishlaydi.
 o'ngdan boshlanadi (`text-align: start/end` yo'nalishga bog'liq, `left/right` — yo'q),
 qatordagi bo'laklar o'ngdan tiziladi, flex qatori ko'zgu aksida, bloklar va matn
 maydonlari o'ngga tekislanadi.
+Mantiqiy xossalar (`margin-inline-start`, `padding-block-end`, `inset-inline-end`,
+`border-inline-start`, `block-size`, `max-inline-size` …) yo'nalishga qarab jismoniy
+tomonlarga aylanadi.
 
 ![](docs/native-emoji.png)
 
