@@ -565,7 +565,8 @@ ishlatmasa — masalan, yorliqlar yoki tartiblash tutqichi).
 
 Masshtab brauzerdagidek: Ctrl+= / Ctrl+- / Ctrl+0 (raqamlar paneli ham) va Ctrl+g'ildirak,
 50%–300% bosqichlari; sahifa yangi kenglikka qayta joylashadi, tanlov saqlanib qoladi
-(`nur-zoom`).
+(`nur-zoom`). Oyna o'lchami ham yopilganda eslab qolinadi va keyingi safar shu
+o'lchamda ochiladi (`nur-window`).
 
 Sichqonchaning yon tugmalari (X11 8/9, Wayland `BTN_SIDE`/`BTN_EXTRA`) brauzerdagidek
 tarixda orqaga va oldinga o'tadi: `Navigator` oldinga o'tilgan nomli sahifani qayta quradi.

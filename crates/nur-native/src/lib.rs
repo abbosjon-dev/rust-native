@@ -3452,10 +3452,15 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
     backend.set_smooth_scroll(std::env::var_os("NUR_NO_SMOOTH").is_none());
     mount(&backend, app);
     let k = backend.scale();
-    let (w, h) = (
-        (opts.width as f32 * k).round() as u16,
-        (opts.height as f32 * k).round() as u16,
-    );
+    // Oldingi safar yopilgandagi o'lcham (bo'lmasa — `Options` dagisi).
+    let (ow, oh) = Backend::storage_get(&*backend, window::WINDOW_KEY)
+        .and_then(|s| {
+            let (w, h) = s.split_once(' ')?;
+            Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+        })
+        .filter(|(w, h)| (240.0..8192.0).contains(w) && (240.0..8192.0).contains(h))
+        .unwrap_or((opts.width as f32, opts.height as f32));
+    let (w, h) = ((ow * k).round() as u16, (oh * k).round() as u16);
     // Wayland (WAYLAND_DISPLAY bo'lsa), aks holda X11. NUR_BACKEND=x11|wayland bilan
     // majburlash mumkin.
     let choice = std::env::var("NUR_BACKEND").unwrap_or_default();

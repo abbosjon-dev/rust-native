@@ -134,6 +134,7 @@ fn zoom_key(keysym: u32) -> Option<i32> {
 }
 
 const ZOOM_KEY: &str = "nur-zoom";
+pub(crate) const WINDOW_KEY: &str = "nur-window";
 
 /// Masshtabni `to` ga o'zgartiradi: ko'rinish sohasi CSS px da qayta hisoblanadi,
 /// tanlov saqlanadi. Yangi `k` (o'zgarmasa — `None`).
@@ -221,7 +222,13 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                 eprintln!("[{} ms] {e:?}", start.elapsed().as_millis());
             }
             match e {
-                WinEvent::Close => return Ok(()),
+                WinEvent::Close => {
+                    // Oyna o'lchami (masshtabsiz CSS px) keyingi ishga tushirish uchun.
+                    let (vw, vh) = backend.viewport();
+                    let saved = format!("{} {}", (vw * zoom).round(), (vh * zoom).round());
+                    Backend::storage_set(backend, WINDOW_KEY, &saved);
+                    return Ok(());
+                }
                 WinEvent::Expose => expose = true,
                 // X11 oyna surilganda ham ConfigureNotify yuboradi.
                 WinEvent::Resize(w, h) if size != Some((w, h)) => {
