@@ -723,3 +723,60 @@ fn keyboard_and_smooth_scrolling() {
     h.settle();
     assert!((b.scroll_of(html) - (page + 120.0)).abs() < 0.01);
 }
+
+#[test]
+fn select_and_copy_page_text() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    h.settle();
+    let title = b.find_text("Hozircha vazifa yo'q").expect("bo'sh holat");
+    let r = b.rect_of(title).expect("ko'rinadi");
+    let y = r.y + r.h / 2.0;
+    // Matn ustida — I shaklidagi kursor.
+    b.pointer_move(r.x + r.w / 2.0, y);
+    assert_eq!(b.cursor(), nur_native::style::Cursor::Text);
+    // Butun sarlavhani sudrab belgilash.
+    b.pointer_down(r.x + 1.0, y);
+    b.pointer_move(r.x + r.w / 2.0, y);
+    assert_eq!(b.primary_text(), None, "sudrash davomida");
+    b.pointer_move(r.x + r.w + 30.0, y);
+    b.pointer_up(r.x + r.w + 30.0, y);
+    assert_eq!(b.doc_selection().as_deref(), Some("Hozircha vazifa yo'q"));
+    assert_eq!(b.primary_text().as_deref(), Some("Hozircha vazifa yo'q"));
+    h.render();
+    shot(&h, "19-page-selection");
+    // Ctrl+C — buferga.
+    b.key("c", None, false, true);
+    assert_eq!(b.take_copied().as_deref(), Some("Hozircha vazifa yo'q"));
+    // Ikki marta bosish — so'z, uch marta — paragraf.
+    h.advance(1000);
+    h.click_at(r.x + r.w / 2.0, y);
+    h.click_at(r.x + r.w / 2.0, y);
+    assert_eq!(b.doc_selection().as_deref(), Some("vazifa"));
+    h.click_at(r.x + r.w / 2.0, y);
+    assert_eq!(b.doc_selection().as_deref(), Some("Hozircha vazifa yo'q"));
+    // Bo'sh joyni bosish — belgilash yo'qoladi.
+    h.advance(1000);
+    h.click_at(3.0, 700.0);
+    assert_eq!(b.doc_selection(), None);
+    // Ctrl+A (fokus matn maydonida emas) — butun sahifa, tugma matnlarisiz.
+    b.key("a", None, false, true);
+    let all = b.doc_selection().expect("hammasi");
+    assert!(
+        all.contains("Hozircha vazifa yo'q\nYuqoridagi maydonga"),
+        "{all}"
+    );
+    assert!(
+        !all.contains("Qo'shish"),
+        "tugma matni belgilanmaydi: {all}"
+    );
+    // O'ng tugma: sahifa matni menyusi.
+    assert!(b.context_menu(r.x + 10.0, y));
+    assert_eq!(
+        b.popup_items().expect("menyu"),
+        ["Nusxalash", "Hammasini belgilash"]
+    );
+    let (cx, cy) = b.popup_item_center(0).expect("band");
+    h.click_at(cx, cy);
+    assert_eq!(b.take_copied(), Some(all));
+}

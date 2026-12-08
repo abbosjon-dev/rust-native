@@ -157,6 +157,12 @@ struct St {
     tooltip: Option<(NodeId, u64, bool)>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
     tip_suppressed: Option<NodeId>,
+    /// Sahifa matni: chizilgan bo'laklar, belgilash (boshlanish, oxir) va sudrash.
+    frags: Vec<render::TextFrag>,
+    doc_sel: Option<((usize, usize), (usize, usize))>,
+    doc_drag: bool,
+    /// Ketma-ket bosishlar (ikki marta — so'z, uch marta — paragraf).
+    doc_click: Option<(u64, usize, u8)>,
     /// Silliq aylantirish: har bir element uchun maqsad siljish va oxirgi qadam vaqti.
     smooth_scroll: bool,
     scroll_goal: HashMap<NodeId, f32>,
@@ -200,6 +206,8 @@ struct PopupState {
     menu: bool,
     disabled: Vec<bool>,
     hints: Vec<String>,
+    /// Kontekst menyusi bandlari bosadigan tugmalar (Ctrl bilan).
+    keys: Vec<&'static str>,
     items: Vec<String>,
     current: usize,
     hover: Option<usize>,
@@ -303,6 +311,10 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 tooltip: None,
                 tip_suppressed: None,
+                frags: Vec::new(),
+                doc_sel: None,
+                doc_drag: false,
+                doc_click: None,
                 smooth_scroll: false,
                 scroll_goal: HashMap::new(),
                 scroll_step_at: 0,
@@ -492,6 +504,11 @@ impl NativeBackend {
             (f, st.caret, len)
         });
         let follow = key.filter(|k| st.follow_key != Some(*k)).map(|k| k.0);
+        let doc_sel = st.doc_sel.map(|(a, b)| {
+            let style = style_chain(&builder, st.body);
+            let (a, b) = if a <= b { (a, b) } else { (b, a) };
+            (a, b, builder.selection_bg(st.body, &style))
+        });
         st.follow_key = key;
         st.blink_drawn = blink_on(st.now, st.blink_at);
         let painted = render::paint(
@@ -503,12 +520,27 @@ impl NativeBackend {
             st.focus,
             &st.scroll,
             follow,
+            doc_sel,
         );
         for (node, off, content, view) in painted.text_scroll {
             st.scroll.insert(node, off);
             st.extents.insert(node, (content, view));
         }
         let hits = painted.hits;
+        // Sahifa o'zgarsa (boshqa bo'laklar) — belgilash tashlanadi.
+        if st.doc_sel.is_some()
+            && (painted.frags.len() != st.frags.len()
+                || painted
+                    .frags
+                    .iter()
+                    .zip(&st.frags)
+                    .any(|(a, b)| a.text != b.text))
+        {
+            st.doc_sel = None;
+            st.doc_drag = false;
+            st.dirty = true;
+        }
+        st.frags = painted.frags;
         st.text_stops = painted.text_stops;
         st.ranges = painted.ranges;
         // Popup egasi ko'rinmay qolsa (sahifa almashdi) — yopiladi.
@@ -668,6 +700,18 @@ impl NativeBackend {
                 return;
             }
         }
+        if self.st.borrow().doc_drag {
+            let at = self.frag_at(x, y, false);
+            let mut st = self.st.borrow_mut();
+            if let (Some(at), Some((a, head))) = (at, st.doc_sel)
+                && head != at
+            {
+                st.doc_sel = Some((a, at));
+                st.dirty = true;
+            }
+            st.cursor = style::Cursor::Text;
+            return;
+        }
         let selecting = {
             let st = self.st.borrow();
             st.focus.filter(|_| st.text_drag)
@@ -688,6 +732,9 @@ impl NativeBackend {
         let capture = {
             let mut st = self.st.borrow_mut();
             st.cursor = found.map_or(style::Cursor::Default, |h| h.1);
+            if st.cursor == style::Cursor::Default && over_frag(&st.frags, x, y).is_some() {
+                st.cursor = style::Cursor::Text;
+            }
             let chain = target.map(|t| ancestors(&st.dom, t)).unwrap_or_default();
             if chain != st.hover {
                 st.hover = chain;
@@ -755,6 +802,7 @@ impl NativeBackend {
             st.pressed = target;
             st.dirty = true;
         }
+        self.begin_doc_select(x, y);
         let Some(target) = target else {
             self.set_focus(None, false);
             return;
@@ -858,7 +906,16 @@ impl NativeBackend {
             self.st.borrow_mut().dirty = true;
             return;
         }
-        self.st.borrow_mut().text_drag = false;
+        {
+            let mut st = self.st.borrow_mut();
+            st.text_drag = false;
+            if std::mem::take(&mut st.doc_drag)
+                && let Some((a, b)) = st.doc_sel
+                && a == b
+            {
+                st.doc_sel = None;
+            }
+        }
         let dragged = self.st.borrow_mut().range_drag.take();
         if let Some(r) = dragged {
             {
@@ -1158,6 +1215,7 @@ impl NativeBackend {
             menu: false,
             disabled: Vec::new(),
             hints: Vec::new(),
+            keys: Vec::new(),
             items,
             current,
             hover: Some(current),
@@ -1177,9 +1235,15 @@ impl NativeBackend {
                 self.st.borrow_mut().popup = Some(pop);
                 return;
             }
-            self.st.borrow_mut().dirty = true;
-            self.set_focus(Some(pop.select), false);
-            self.key(MENU_KEYS[index], None, false, true);
+            let body = {
+                let mut st = self.st.borrow_mut();
+                st.dirty = true;
+                st.body
+            };
+            if pop.select != body {
+                self.set_focus(Some(pop.select), false);
+            }
+            self.key(pop.keys[index], None, false, true);
             return;
         }
         self.st.borrow_mut().dirty = true;
@@ -1277,6 +1341,9 @@ impl NativeBackend {
         if editable && ctrl && matches!(key, "z" | "Z" | "y" | "Y") {
             let redo = matches!(key, "y" | "Y") || shift;
             self.undo(target, &value, redo);
+            return;
+        }
+        if !editable && ctrl && self.doc_key(key) {
             return;
         }
         if editable && ctrl && self.clipboard_key(target, &value, &kind, key) {
@@ -1646,14 +1713,19 @@ impl NativeBackend {
     /// Belgilangan matn (sinovlar uchun).
     /// PRIMARY uchun matn: belgilash tugagan (sudrash emas), bo'sh emas, parol emas.
     pub fn primary_text(&self) -> Option<String> {
-        {
+        let field = {
             let st = self.st.borrow();
-            let focus = st.focus?;
-            if st.text_drag || st.dom.attr(focus, "type") == Some("password") {
+            if st.text_drag || st.doc_drag {
                 return None;
             }
-        }
-        self.selected_text().filter(|t| !t.is_empty())
+            st.focus
+                .is_some_and(|f| st.dom.attr(f, "type") != Some("password"))
+        };
+        field
+            .then(|| self.selected_text())
+            .flatten()
+            .filter(|t| !t.is_empty())
+            .or_else(|| self.doc_selection())
     }
 
     /// O'rta tugma: matn maydoni ustida bo'lsa — fokus va kursor shu joyga, `true`
@@ -1684,6 +1756,205 @@ impl NativeBackend {
         true
     }
 
+    /// Sahifa matnini belgilashni boshlaydi (oldingisi tozalanadi). Ikki marta
+    /// bosish — so'z, uch marta — paragraf.
+    fn begin_doc_select(&self, x: f32, y: f32) {
+        let at = self.frag_at(x, y, true);
+        let mut st = self.st.borrow_mut();
+        if st.doc_sel.take().is_some() {
+            st.dirty = true;
+        }
+        st.doc_drag = false;
+        let Some((i, o)) = at else {
+            st.doc_click = None;
+            return;
+        };
+        let now = st.now;
+        let count = match st.doc_click {
+            Some((t, f, c)) if f == i && now - t < 450 => c % 3 + 1,
+            _ => 1,
+        };
+        st.doc_click = Some((now, i, count));
+        let f = &st.frags[i];
+        let n = f.stops.len() - 1;
+        st.doc_sel = Some(match count {
+            2 => {
+                let chars: Vec<char> = f.text.chars().collect();
+                let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+                let (mut a, mut b) = (o.min(n), o.min(n));
+                if a < n && !word(chars[a]) && a > 0 && word(chars[a - 1]) {
+                    a -= 1;
+                    b -= 1;
+                }
+                if a < n && word(chars[a]) {
+                    while a > 0 && word(chars[a - 1]) {
+                        a -= 1;
+                    }
+                    while b < n && word(chars[b]) {
+                        b += 1;
+                    }
+                }
+                ((i, a), (i, b))
+            }
+            3 => {
+                let para = f.para;
+                let first = (0..=i)
+                    .rev()
+                    .take_while(|j| st.frags[*j].para == para)
+                    .last();
+                let last = (i..st.frags.len())
+                    .take_while(|j| st.frags[*j].para == para)
+                    .last();
+                let (a, z) = (first.unwrap_or(i), last.unwrap_or(i));
+                ((a, 0), (z, st.frags[z].stops.len() - 1))
+            }
+            _ => ((i, o), (i, o)),
+        });
+        st.doc_drag = count == 1;
+        st.dirty = true;
+    }
+
+    /// Nuqtaga eng yaqin sahifa matni joyi: (bo'lak, belgi). `strict` — nuqta
+    /// bo'lak ustida bo'lishi shart.
+    fn frag_at(&self, x: f32, y: f32, strict: bool) -> Option<(usize, usize)> {
+        let st = self.st.borrow();
+        let i = if strict {
+            over_frag(&st.frags, x, y)?
+        } else {
+            let dist = |f: &render::TextFrag| {
+                let dy = (f.y - y).max(y - f.y - f.h).max(0.0);
+                let dx = (f.x - x).max(x - f.x - f.w).max(0.0);
+                (dy, dx)
+            };
+            st.frags
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.visible && f.selectable)
+                .min_by(|a, b| {
+                    dist(a.1)
+                        .partial_cmp(&dist(b.1))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })?
+                .0
+        };
+        let f = &st.frags[i];
+        let o = f
+            .stops
+            .iter()
+            .enumerate()
+            .min_by(|a, b| (f.x + a.1 - x).abs().total_cmp(&(f.x + b.1 - x).abs()))?
+            .0;
+        Some((i, o))
+    }
+
+    /// Sahifa matni ustida o'ng tugma: Nusxalash va Hammasini belgilash.
+    fn doc_menu(&self, x: f32, y: f32) -> bool {
+        let over = self.frag_at(x, y, true);
+        let mut st = self.st.borrow_mut();
+        // Belgilashdan tashqaridagi matnda — belgilash tashlanadi.
+        let inside = match (st.doc_sel, over) {
+            (Some((a, b)), Some(p)) => {
+                let (a, b) = if a <= b { (a, b) } else { (b, a) };
+                a <= p && p <= b
+            }
+            _ => false,
+        };
+        if over.is_some() && !inside && st.doc_sel.take().is_some() {
+            st.dirty = true;
+        }
+        if over.is_none() && st.doc_sel.is_none() {
+            return false;
+        }
+        let (vw, vh) = st.viewport;
+        let item_h = 36.0;
+        let w = 230.0_f32.min(vw - 16.0);
+        let h = 2.0 * item_h + 2.0 * render::POPUP_PAD;
+        let px = if x + w <= vw - 8.0 { x } else { x - w };
+        let py = if y + h <= vh - 8.0 { y } else { y - h };
+        st.popup = Some(PopupState {
+            select: st.body,
+            menu: true,
+            disabled: vec![st.doc_sel.is_none(), false],
+            hints: ["Ctrl+C", "Ctrl+A"].map(String::from).to_vec(),
+            keys: vec!["c", "a"],
+            items: ["Nusxalash", "Hammasini belgilash"]
+                .map(String::from)
+                .to_vec(),
+            current: usize::MAX,
+            hover: None,
+            panel: Rect {
+                x: px.clamp(8.0, (vw - 8.0 - w).max(8.0)),
+                y: py.clamp(8.0, (vh - 8.0 - h).max(8.0)),
+                w,
+                h,
+            },
+            item_h,
+        });
+        st.dirty = true;
+        true
+    }
+
+    /// Belgilangan sahifa matni (qatorlar — bo'shliq, paragraflar — yangi qator bilan).
+    pub fn doc_selection(&self) -> Option<String> {
+        let st = self.st.borrow();
+        let (a, b) = st.doc_sel?;
+        let ((a, ao), (z, zo)) = if a <= b { (a, b) } else { (b, a) };
+        let mut out = String::new();
+        let mut prev: Option<&render::TextFrag> = None;
+        for i in a..=z.min(st.frags.len().saturating_sub(1)) {
+            let f = &st.frags[i];
+            if !f.selectable {
+                continue;
+            }
+            let n = f.stops.len() - 1;
+            let from = if i == a { ao.min(n) } else { 0 };
+            let to = if i == z { zo.min(n) } else { n };
+            if let Some(p) = prev
+                && !out.is_empty()
+            {
+                if p.para != f.para {
+                    out.push('\n');
+                } else if p.line != f.line && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+            }
+            out.extend(f.text.chars().skip(from).take(to.saturating_sub(from)));
+            prev = Some(f);
+        }
+        let out = out.trim().to_owned();
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// Fokus matn maydonida emas: Ctrl+C — sahifa belgilashini nusxalash,
+    /// Ctrl+A — butun sahifa matnini belgilash.
+    fn doc_key(&self, key: &str) -> bool {
+        match key {
+            "c" | "C" => {
+                if let Some(text) = self.doc_selection() {
+                    let mut st = self.st.borrow_mut();
+                    st.clipboard = text.clone();
+                    st.copied = Some(text);
+                }
+                true
+            }
+            "a" | "A" => {
+                let mut st = self.st.borrow_mut();
+                let sel = st.frags.iter().position(|f| f.selectable).zip(
+                    st.frags
+                        .iter()
+                        .rposition(|f| f.selectable)
+                        .map(|z| (z, st.frags[z].stops.len() - 1)),
+                );
+                if let Some((a, z)) = sel {
+                    st.doc_sel = Some(((a, 0), z));
+                    st.dirty = true;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// O'ng tugma: matn maydonida kontekst menyusi (kesish, nusxalash, qo'yish,
     /// hammasini belgilash). `true` — menyu ochildi.
     pub fn context_menu(&self, x: f32, y: f32) -> bool {
@@ -1701,7 +1972,9 @@ impl NativeBackend {
                 .filter(|f| matches!(st.dom.tag(*f), "input" | "textarea"))
                 .filter(|f| !st.dom.flag(*f, "disabled"))
         };
-        let Some(field) = field else { return false };
+        let Some(field) = field else {
+            return self.doc_menu(x, y);
+        };
         let Some(caret) = self.stop_at(field, x, y) else {
             return false;
         };
@@ -1748,6 +2021,7 @@ impl NativeBackend {
             hints: ["Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A"]
                 .map(String::from)
                 .to_vec(),
+            keys: MENU_KEYS.to_vec(),
             items: ["Kesish", "Nusxalash", "Qo'yish", "Hammasini belgilash"]
                 .map(String::from)
                 .to_vec(),
@@ -2789,6 +3063,13 @@ fn mount<V: Widget>(backend: &Rc<NativeBackend>, app: impl FnOnce() -> V) {
 }
 
 /// Oynasiz ishlatish: testlar, skrinshotlar, server tomonda rasm chizish.
+/// Nuqta ustidagi belgilanadigan ko'rinadigan matn bo'lagi.
+fn over_frag(frags: &[render::TextFrag], x: f32, y: f32) -> Option<usize> {
+    frags.iter().position(|f| {
+        f.visible && f.selectable && x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h
+    })
+}
+
 /// Kontekst menyusi bandlari — Ctrl bilan bosiladigan tugmalar.
 const MENU_KEYS: [&str; 4] = ["x", "c", "v", "a"];
 

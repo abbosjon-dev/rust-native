@@ -61,6 +61,7 @@ fn anonymous(parent: &Style) -> Style {
         visible: parent.visible,
         pointer_events: parent.pointer_events,
         vars: parent.vars.clone(),
+        cursor: parent.cursor,
         ..Style::initial()
     }
 }
@@ -194,6 +195,22 @@ impl Builder<'_> {
         Control::Range { fill, track, thumb }
     }
 
+    /// `::selection` foni (bo'lmasa — brauzerdagidek ko'k).
+    pub fn selection_bg(&self, id: NodeId, style: &Style) -> Color {
+        self.sheet
+            .matching(self.state, id, Some("selection"))
+            .iter()
+            .rev()
+            .find(|d| d.name == "background-color" || d.name == "background")
+            .and_then(|d| {
+                crate::style::parse_color(
+                    &crate::style::substitute(&d.value, &style.vars),
+                    style.color,
+                )
+            })
+            .unwrap_or(Color::rgba(51, 144, 255, 0.35))
+    }
+
     fn text_control(&self, id: NodeId, style: &Style) -> Control {
         let dom = self.dom;
         let value = dom
@@ -220,20 +237,7 @@ impl Builder<'_> {
             if a == c {
                 return None;
             }
-            let bg = self
-                .sheet
-                .matching(self.state, id, Some("selection"))
-                .iter()
-                .rev()
-                .find(|d| d.name == "background-color" || d.name == "background")
-                .and_then(|d| {
-                    crate::style::parse_color(
-                        &crate::style::substitute(&d.value, &style.vars),
-                        style.color,
-                    )
-                })
-                .unwrap_or(crate::raster::Color::rgba(51, 144, 255, 0.35));
-            Some((a.min(c), a.max(c), bg))
+            Some((a.min(c), a.max(c), self.selection_bg(id, style)))
         });
         Control::Text {
             value,
@@ -409,6 +413,30 @@ pub struct Hit {
     pub scroll: bool,
 }
 
+/// Chizilgan matn bo'lagi (sahifa matnini belgilash uchun). O'lchamlar — ekran CSS px.
+#[derive(Clone, Debug)]
+pub struct TextFrag {
+    /// Paragraf qutisining elementi (bo'lmasligi mumkin).
+    pub node: Option<NodeId>,
+    /// Paragraf va undagi qator tartib raqami — nusxalashda ajratgich uchun.
+    pub para: usize,
+    pub line: usize,
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Belgilar chegaralari (`x` dan), `text.chars().count() + 1` ta.
+    pub stops: Vec<f32>,
+    /// Kesish ichida ko'rinadimi.
+    pub visible: bool,
+    /// Belgilash mumkinmi (tugma va havolalar matni — yo'q: `cursor: pointer`).
+    pub selectable: bool,
+}
+
+/// Sahifadagi belgilash: (bo'lak, belgi) dan (bo'lak, belgi) gacha va fon rangi.
+pub type DocSel = ((usize, usize), (usize, usize), Color);
+
 pub struct Painter<'a> {
     pub canvas: &'a mut Canvas,
     pub fonts: &'a Fonts,
@@ -429,6 +457,9 @@ pub struct Painter<'a> {
     pub follow: Option<NodeId>,
     /// Ko'p qatorli maydonlar: tugun, siljish, kontent va ko'rinish balandligi.
     pub text_scroll: Vec<(NodeId, f32, f32, f32)>,
+    pub frags: Vec<TextFrag>,
+    pub paras: usize,
+    pub doc_sel: Option<DocSel>,
 }
 
 /// Matn maydoni: tugun, har bir belgi chegarasining (x, qator yuqorisi) o'rni
@@ -441,6 +472,7 @@ pub struct Painted {
     pub text_stops: Vec<TextStops>,
     pub ranges: Vec<(NodeId, f32, f32)>,
     pub text_scroll: Vec<(NodeId, f32, f32, f32)>,
+    pub frags: Vec<TextFrag>,
 }
 
 /// `<input type=range>`: (min, max, qadam, qiymat).
@@ -603,12 +635,17 @@ impl Painter<'_> {
                 no_rotate: true,
                 follow: self.follow,
                 text_scroll: Vec::new(),
+                frags: Vec::new(),
+                paras: self.paras,
+                doc_sel: None,
             };
             sub.paint_stack(b, lx, ly, px, py, full, opacity);
             if i == 0 {
                 hits = sub.hits;
                 stops = sub.text_stops;
                 self.text_scroll.extend(sub.text_scroll);
+                self.frags.extend(sub.frags);
+                self.paras = sub.paras;
                 self.ranges.extend(sub.ranges);
             }
         }
@@ -919,9 +956,12 @@ impl Painter<'_> {
         }
         match &b.kind {
             Kind::Para { runs, lines } => {
-                for line in lines {
+                let para = self.paras;
+                self.paras += 1;
+                for (li, line) in lines.iter().enumerate() {
                     for f in &line.frags {
                         let rs = &runs[f.run].style;
+                        self.record_frag(b.node, (para, li), f, line, (x, y), rs, clip, opacity);
                         self.text(
                             &f.text,
                             x + f.x,
@@ -943,6 +983,66 @@ impl Painter<'_> {
             Kind::Control(c) => self.paint_control(b, c, x, y, clip, opacity),
             _ => {}
         }
+    }
+
+    /// Matn bo'lagini yozib qo'yadi va (belgilangan bo'lsa) fonini chizadi.
+    #[allow(clippy::too_many_arguments)]
+    fn record_frag(
+        &mut self,
+        node: Option<NodeId>,
+        (para, line_no): (usize, usize),
+        f: &crate::layout::Frag,
+        line: &crate::layout::Line,
+        (x, y): (f32, f32),
+        rs: &Style,
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let i = self.frags.len();
+        let stops = self
+            .fonts
+            .stops(&f.text, rs.font_size, rs.bold(), rs.letter_spacing);
+        let n = stops.len() - 1;
+        if let Some(((a, ao), (z, zo), bg)) = self.doc_sel
+            && (a..=z).contains(&i)
+        {
+            let from = if i == a { ao.min(n) } else { 0 };
+            let to = if i == z { zo.min(n) } else { n };
+            if to > from {
+                let (p, q) = (stops[from], stops[to]);
+                let mut path = Path::new();
+                self.rrect(
+                    &mut path,
+                    x + f.x + p.min(q),
+                    y + line.y,
+                    (q - p).abs(),
+                    line.h,
+                    [0.0; 4],
+                    false,
+                );
+                self.canvas.fill_path(&path, bg.with_alpha(opacity), clip);
+            }
+        }
+        let (sx, sy) = (self.xf.sx, self.xf.sy);
+        let (px, py) = (self.dx(x + f.x), self.dy(y + line.y));
+        let (pw, ph) = (f.w * self.k * sx, line.h * self.k * sy);
+        let visible = px < clip.x1 as f32
+            && px + pw > clip.x0 as f32
+            && py < clip.y1 as f32
+            && py + ph > clip.y0 as f32;
+        self.frags.push(TextFrag {
+            node,
+            para,
+            line: line_no,
+            text: f.text.clone(),
+            x: px / self.k,
+            y: py / self.k,
+            w: f.w * sx,
+            h: line.h * sy,
+            stops: stops.into_iter().map(|v| v * sx).collect(),
+            visible,
+            selectable: !matches!(rs.cursor, Cursor::Pointer),
+        });
     }
 
     /// Rasm: `object-fit` bo'yicha joylab, qutiga (va yumaloq burchaklarga) kesib.
@@ -1497,6 +1597,7 @@ pub fn paint(
     focus: Option<NodeId>,
     scroll: &HashMap<NodeId, f32>,
     follow: Option<NodeId>,
+    doc_sel: Option<DocSel>,
 ) -> Painted {
     let mut p = Painter {
         canvas,
@@ -1511,6 +1612,9 @@ pub fn paint(
         no_rotate: false,
         follow,
         text_scroll: Vec::new(),
+        frags: Vec::new(),
+        paras: 0,
+        doc_sel,
     };
     p.paint_root(root, viewport);
     Painted {
@@ -1518,6 +1622,7 @@ pub fn paint(
         text_stops: p.text_stops,
         ranges: p.ranges,
         text_scroll: p.text_scroll,
+        frags: p.frags,
     }
 }
 
@@ -1556,6 +1661,9 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         no_rotate: false,
         follow: None,
         text_scroll: Vec::new(),
+        frags: Vec::new(),
+        paras: 0,
+        doc_sel: None,
     };
     let clip = p.canvas.full();
     let Rect { x, y, w, h } = pop.panel;
@@ -1804,6 +1912,9 @@ pub fn paint_tooltip(
         no_rotate: false,
         follow: None,
         text_scroll: Vec::new(),
+        frags: Vec::new(),
+        paras: 0,
+        doc_sel: None,
     };
     let clip = p.canvas.full();
     let (vw, vh) = (p.canvas.w as f32 / k, p.canvas.h as f32 / k);

@@ -546,6 +546,11 @@ o'zi o'zgartirsa, eski tarix tashlanadi. Ctrl+C/X/V tizim buferi
 (X11 `CLIPBOARD`, Wayland `wl_data_device`) bilan ishlaydi: boshqa dasturlarga nusxalash va ulardan qo'yish.
 Belgilangan matn avtomatik `PRIMARY` bo'ladi (X11 va Wayland
 `zwp_primary_selection`), o'rta tugma uni bosilgan joyga qo'yadi — Linux odaticha.
+Sahifadagi oddiy matnni ham sichqoncha bilan belgilash mumkin (brauzerdagidek): sudrash,
+ikki marta bosish — so'z, uch marta — paragraf, Ctrl+A — butun sahifa; Ctrl+C, PRIMARY
+va o'ng tugma menyusi (Nusxalash) uni nusxalaydi. Qatorlar bo'shliq, paragraflar yangi
+qator bilan qo'shiladi. Tugma, havola va bosiladigan qatorlar (`cursor: pointer`) matni
+belgilanmaydi; matn ustida kursor I shaklida bo'ladi.
 O'ng tugma matn maydonida kontekst menyusini ochadi: Kesish, Nusxalash, Qo'yish,
 Hammasini belgilash (o'ngda qisqa tugmalari). Belgilash bo'lmasa yoki parol maydonida
 kesish/nusxalash o'chirilgan; belgilangan joydan tashqarida bosilsa kursor o'sha yerga
