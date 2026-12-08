@@ -1082,6 +1082,28 @@ impl Painter<'_> {
         {
             self.inline_hits(runs, lines, px, py, clip);
         }
+        // `clip-path`: o'zi va avlodlari shu shakl niqobi ichida.
+        let outer_mask = self.canvas.clip_mask.clone();
+        let mut clip = clip;
+        if let Some(shape) = &s.clip_path {
+            let p = self.clip_path(shape, px, py, b.w, b.h);
+            match crate::raster::rasterize(&p, clip.intersect(self.canvas.full())) {
+                Some(m) => {
+                    clip = clip.intersect(Clip {
+                        x0: m.x,
+                        y0: m.y,
+                        x1: m.x + m.w as i32,
+                        y1: m.y + m.h as i32,
+                    });
+                    let m = match &outer_mask {
+                        Some(o) => m.intersect(o),
+                        None => m,
+                    };
+                    self.canvas.clip_mask = Some(Rc::new(m));
+                }
+                None => return,
+            }
+        }
         if s.visible && painted {
             self.paint_box(b, px, py, clip, opacity);
             if let Some(m) = &b.marker {
@@ -1113,6 +1135,7 @@ impl Painter<'_> {
             .copied()
             .unwrap_or(0.0);
         if child_clip.is_empty() && s.overflow_clip {
+            self.canvas.clip_mask = outer_mask;
             return;
         }
         // Yumaloq burchakli kesish: bolalar ham burchakdan chiqmaydi.
@@ -1212,6 +1235,76 @@ impl Painter<'_> {
             );
             self.canvas.fill_path(&p, color.with_alpha(opacity), clip);
         }
+        self.canvas.clip_mask = outer_mask;
+    }
+
+    /// `clip-path` shakli → piksel yo'li (quti: CSS px).
+    fn clip_path(&self, shape: &crate::style::ClipShape, x: f32, y: f32, w: f32, h: f32) -> Path {
+        use crate::style::ClipShape;
+        let mut p = Path::new();
+        let ellipse = |p: &mut Path, cx: f32, cy: f32, rx: f32, ry: f32| {
+            let n = 96;
+            for i in 0..n {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let q = pt(
+                    self.dx(x + cx + rx * a.cos()),
+                    self.dy(y + cy + ry * a.sin()),
+                );
+                if i == 0 {
+                    p.move_to(q);
+                } else {
+                    p.line_to(q);
+                }
+            }
+            p.close();
+        };
+        match shape {
+            ClipShape::Circle { r, pos } => {
+                let (cx, cy) = (pos.0.or0(w), pos.1.or0(h));
+                let r = match r {
+                    Some(l) => l.or0(w.hypot(h) / std::f32::consts::SQRT_2),
+                    None => cx.min(w - cx).min(cy).min(h - cy),
+                };
+                ellipse(&mut p, cx, cy, r, r);
+            }
+            ClipShape::Ellipse { r, pos } => {
+                let (cx, cy) = (pos.0.or0(w), pos.1.or0(h));
+                let (rx, ry) = match r {
+                    Some((a, b)) => (a.or0(w), b.or0(h)),
+                    None => (cx.min(w - cx), cy.min(h - cy)),
+                };
+                ellipse(&mut p, cx, cy, rx, ry);
+            }
+            ClipShape::Inset { edges, round } => {
+                let (t, r, b, l) = (
+                    edges[0].or0(h),
+                    edges[1].or0(w),
+                    edges[2].or0(h),
+                    edges[3].or0(w),
+                );
+                self.rrect(
+                    &mut p,
+                    x + l,
+                    y + t,
+                    (w - l - r).max(0.0),
+                    (h - t - b).max(0.0),
+                    *round,
+                    false,
+                );
+            }
+            ClipShape::Polygon(pts) => {
+                for (i, (px, py)) in pts.iter().enumerate() {
+                    let q = pt(self.dx(x + px.or0(w)), self.dy(y + py.or0(h)));
+                    if i == 0 {
+                        p.move_to(q);
+                    } else {
+                        p.line_to(q);
+                    }
+                }
+                p.close();
+            }
+        }
+        p
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -587,6 +587,8 @@ barcha 148 nomli rang (katta-kichik harf farqsiz), `currentColor`, `transparent`
 Gradientlar: `linear-gradient` (burchak — deg/turn/rad/grad, `to right`, `to top left` burchakka), `radial-gradient`
 (`circle`/`ellipse`, `closest-side`…`farthest-corner`, aniq radius, `at x y`), `conic-gradient` (`from`, `at`), `repeating-*`;
 istalgan sondagi to'xtash, ikki o'rinli to'xtash (`red 0 25%`), o'rinsizlari teng taqsimlanadi.
+`clip-path`: `circle(r at x y)`, `ellipse(rx ry at x y)`, `inset(t r b l round R)`, `polygon(x y, …)` — element
+(foni, ramkasi, bolalari, outline) shakl niqobi ichida chiziladi; ichma-ich kesishlar bilan birlashadi.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
 — tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
 Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.

@@ -397,6 +397,120 @@ fn grid_line(v: &str) -> (i16, i16, u16) {
     (a, b, sa.max(sb).max(1))
 }
 
+/// `clip-path` shakli (chegara-quti nisbatida).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClipShape {
+    /// Radius: `None` — closest-side; foiz — `sqrt(w² + h²) / √2` dan.
+    Circle {
+        r: Option<Len>,
+        pos: (Len, Len),
+    },
+    Ellipse {
+        r: Option<(Len, Len)>,
+        pos: (Len, Len),
+    },
+    /// Yuqori, o'ng, past, chap chekinishlar va `round` radiuslari.
+    Inset {
+        edges: [Len; 4],
+        round: [f32; 4],
+    },
+    Polygon(Vec<(Len, Len)>),
+}
+
+fn clip_shape(v: &str, fs: f32, env: Env) -> Option<ClipShape> {
+    let (name, rest) = v.trim().split_once('(')?;
+    let inner = rest.trim_end().strip_suffix(')')?;
+    let center = || {
+        (
+            Len::Val { px: 0.0, pct: 50.0 },
+            Len::Val { px: 0.0, pct: 50.0 },
+        )
+    };
+    let at_pos = |s: &str| -> (Len, Len) {
+        let t = tokens(s);
+        let w = |x: Option<&String>, d: Len| match x.map(String::as_str) {
+            Some("left" | "top") => Len::ZERO,
+            Some("right" | "bottom") => Len::Val {
+                px: 0.0,
+                pct: 100.0,
+            },
+            Some("center") | None => d,
+            Some(x) => parse_len(x, fs, env),
+        };
+        let c = center();
+        (w(t.first(), c.0), w(t.get(1), c.1))
+    };
+    let (shape, pos) = match inner.split_once("at ") {
+        Some((a, b)) => (a.trim(), at_pos(b)),
+        None => (inner.trim(), center()),
+    };
+    let radius = |x: &str| match x {
+        "closest-side" | "" => None,
+        x => Some(parse_len(x, fs, env)),
+    };
+    Some(match name.trim() {
+        "circle" => ClipShape::Circle {
+            r: radius(shape),
+            pos,
+        },
+        "ellipse" => {
+            let t = tokens(shape);
+            ClipShape::Ellipse {
+                r: match (t.first(), t.get(1)) {
+                    (Some(a), Some(b)) => Some((parse_len(a, fs, env), parse_len(b, fs, env))),
+                    _ => None,
+                },
+                pos,
+            }
+        }
+        "inset" => {
+            let (edges, round) = match inner.split_once("round") {
+                Some((a, b)) => (a, Some(b)),
+                None => (inner, None),
+            };
+            let t: Vec<Len> = tokens(edges)
+                .iter()
+                .map(|x| parse_len(x, fs, env))
+                .collect();
+            let e = |i: usize| t.get(i).copied();
+            let top = e(0)?;
+            let right = e(1).unwrap_or(top);
+            let bottom = e(2).unwrap_or(top);
+            let left = e(3).unwrap_or(right);
+            let r: Vec<f32> = round
+                .map(|r| {
+                    tokens(r)
+                        .iter()
+                        .filter_map(|x| parse_len(x, fs, env).resolve(0.0))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let g = |i: usize| r.get(i).or(r.first()).copied().unwrap_or(0.0);
+            ClipShape::Inset {
+                edges: [top, right, bottom, left],
+                round: [g(0), g(1), g(2), g(3)],
+            }
+        }
+        "polygon" => {
+            let pts: Vec<(Len, Len)> = split_top(inner, b',')
+                .into_iter()
+                .filter_map(|p| {
+                    let t = tokens(p);
+                    if t.first().is_some_and(|x| x == "nonzero" || x == "evenodd") {
+                        return None;
+                    }
+                    Some((
+                        parse_len(t.first()?, fs, env),
+                        parse_len(t.get(1)?, fs, env),
+                    ))
+                })
+                .collect();
+            (pts.len() >= 3).then_some(ClipShape::Polygon(pts))?
+        }
+        _ => return None,
+    })
+}
+
 /// Gradient shakli.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GradKind {
@@ -821,6 +935,8 @@ pub struct Style {
     pub in_list: bool,
     /// `filter`: rang matritsasi (3×4, sRGB 0..1) va shaffoflik ko'paytuvchisi.
     pub filter: Option<Filter>,
+    /// `clip-path`: element (bolalari bilan) shu shakl ichida chiziladi.
+    pub clip_path: Option<std::rc::Rc<ClipShape>>,
     /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
     pub no_select: bool,
     pub visible: bool,
@@ -976,6 +1092,7 @@ impl Style {
             radius_px: [0.0; 4],
             in_list: false,
             filter: None,
+            clip_path: None,
             no_select: false,
             visible: true,
             vars: Rc::new(HashMap::new()),
@@ -1594,6 +1711,9 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "box-shadow" => s.shadows = shadows(v, s.color, fs, env),
         "filter" => s.filter = filter(v, fs, env, s.color),
+        "clip-path" | "-webkit-clip-path" => {
+            s.clip_path = clip_shape(v, fs, env).map(std::rc::Rc::new);
+        }
         "list-style" | "list-style-type" => {
             for t in v.split_whitespace() {
                 let kind = match t {
