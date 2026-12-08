@@ -589,6 +589,7 @@ barcha 148 nomli rang (katta-kichik harf farqsiz), `currentColor`, `transparent`
 Gradientlar: `linear-gradient` (burchak — deg/turn/rad/grad, `to right`, `to top left` burchakka), `radial-gradient`
 (`circle`/`ellipse`, `closest-side`…`farthest-corner`, aniq radius, `at x y`), `conic-gradient` (`from`, `at`), `repeating-*`;
 istalgan sondagi to'xtash, ikki o'rinli to'xtash (`red 0 25%`), o'rinsizlari teng taqsimlanadi.
+`background-clip: text` va `-webkit-text-fill-color` — gradient (yoki fon rangi) faqat avlodlar matni harflari ichida.
 `clip-path`: `circle(r at x y)`, `ellipse(rx ry at x y)`, `inset(t r b l round R)`, `polygon(x y, …)` — element
 (foni, ramkasi, bolalari, outline) shakl niqobi ichida chiziladi; ichma-ich kesishlar bilan birlashadi.
 `transform-origin` (`top left`, `100% 100%`, px), alohida `translate: x y`, `scale: x [y]`, `rotate: 45deg` xossalari.

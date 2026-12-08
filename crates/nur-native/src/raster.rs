@@ -1364,6 +1364,13 @@ impl Canvas {
         self.gradient = None;
     }
 
+    /// Niqobni gradient bilan bo'yaydi (`background-clip: text`).
+    pub fn fill_mask_shader(&mut self, m: &Mask, g: Shader, opacity: f32, clip: Clip) {
+        self.gradient = Some(g);
+        self.fill_mask_at(m, 0, 0, Color::BLACK.with_alpha(opacity), clip);
+        self.gradient = None;
+    }
+
     /// Rangli rasmni (`Bitmap`) `dx, dy` ga chizadi; `opacity` — umumiy shaffoflik.
     pub fn draw_bitmap(&mut self, b: &Bitmap, dx: i32, dy: i32, opacity: f32, clip: Clip) {
         let clip = clip.intersect(self.full());

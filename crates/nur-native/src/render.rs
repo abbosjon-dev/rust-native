@@ -75,6 +75,7 @@ fn anonymous(parent: &Style) -> Style {
         pointer_events: parent.pointer_events,
         vars: parent.vars.clone(),
         cursor: parent.cursor,
+        text_fill: parent.text_fill,
         ..Style::initial()
     }
 }
@@ -993,6 +994,15 @@ pub struct Painter<'a> {
     pub frags: Vec<TextFrag>,
     pub paras: usize,
     pub doc_sel: Option<DocSel>,
+    /// `background-clip: text` ota-elementning foni: matn shu bilan bo'yaladi.
+    pub text_paint: Option<TextPaint>,
+}
+
+/// Matn foni (`background-clip: text`): gradient yoki tekis rang.
+#[derive(Clone)]
+pub enum TextPaint {
+    Shader(crate::raster::Shader),
+    Color(Color),
 }
 
 /// Matn maydoni: tugun, har bir belgi chegarasining (x, qator yuqorisi) o'rni
@@ -1180,6 +1190,7 @@ impl Painter<'_> {
                 frags: Vec::new(),
                 paras: self.paras,
                 doc_sel: None,
+                text_paint: None,
             };
             sub.paint_stack(b, lx, ly, px, py, full, opacity);
             if i == 0 {
@@ -1381,6 +1392,15 @@ impl Painter<'_> {
                 None => return,
             }
         }
+        // `background-clip: text`: fon to'rtburchak emas — avlodlar matni bo'yog'i.
+        let saved_paint = self.text_paint.clone();
+        if s.bg_clip_text {
+            if let Some(g) = &s.gradient {
+                self.text_paint = Some(TextPaint::Shader(self.shader(g, px, py, b.w, b.h)));
+            } else if s.bg.is_visible() {
+                self.text_paint = Some(TextPaint::Color(s.bg));
+            }
+        }
         if s.visible && painted {
             self.paint_box(b, px, py, clip, opacity);
             if let Some(m) = &b.marker {
@@ -1413,6 +1433,7 @@ impl Painter<'_> {
             .unwrap_or(0.0);
         if child_clip.is_empty() && s.overflow_clip {
             self.canvas.clip_mask = outer_mask;
+            self.text_paint = saved_paint;
             return;
         }
         // Yumaloq burchakli kesish: bolalar ham burchakdan chiqmaydi.
@@ -1487,6 +1508,7 @@ impl Painter<'_> {
             self.paint_tree(c, clx, cly, cpx, cpy, cclip, opacity, layers, false);
         }
         self.port = saved_port;
+        self.text_paint = saved_paint;
         self.canvas.clip_mask = saved_mask;
         if let Some((w, color, off)) = s.outline
             && w > 0.0
@@ -1781,6 +1803,8 @@ impl Painter<'_> {
             let size = w.min(h);
             let (ix, iy) = (x + (w - size) / 2.0, y + (h - size) / 2.0);
             self.paint_image(img, ix, iy, size, size, Some(s.bg), opacity, clip);
+        } else if s.bg_clip_text {
+            // Fon matn ichida chiziladi (`text`).
         } else if let Some(g) = &s.gradient {
             let mut p = Path::new();
             self.rrect(&mut p, x, y, w, h, s.radius, false);
@@ -3049,11 +3073,29 @@ impl Painter<'_> {
         let k = self.km();
         let size = s.font_size * k;
         let bold = s.face();
-        let color = s.color.with_alpha(opacity);
+        let color = s.text_fill.unwrap_or(s.color).with_alpha(opacity);
+        let by = self.dy(baseline).round() as i32;
+        if let Some(paint) = self.text_paint.clone()
+            && let Some(m) = self.fonts.text_mask(
+                text,
+                self.dx(x),
+                by,
+                size,
+                (bold, s.italic),
+                s.letter_spacing * k,
+            )
+        {
+            match paint {
+                TextPaint::Shader(g) => self.canvas.fill_mask_shader(&m, g, opacity, clip),
+                TextPaint::Color(c) => {
+                    self.canvas
+                        .fill_mask_at(&m, 0, 0, c.with_alpha(opacity), clip)
+                }
+            }
+        }
         if !color.is_visible() {
             return;
         }
-        let by = self.dy(baseline).round() as i32;
         if let Some(sh) = s.text_shadow.filter(|sh| sh.color.a > 0.0) {
             let shade = sh.color.with_alpha(opacity);
             let (sx, sy) = (self.dx(x) + sh.x * k, by + (sh.y * k).round() as i32);
@@ -3124,6 +3166,7 @@ pub fn paint(
         frags: Vec::new(),
         paras: 0,
         doc_sel,
+        text_paint: None,
     };
     p.paint_root(root, viewport);
     Painted {
@@ -3177,6 +3220,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         frags: Vec::new(),
         paras: 0,
         doc_sel: None,
+        text_paint: None,
     };
     let clip = p.canvas.full();
     let Rect { x, y, w, h } = pop.panel;
@@ -3431,6 +3475,7 @@ pub fn paint_tooltip(
         frags: Vec::new(),
         paras: 0,
         doc_sel: None,
+        text_paint: None,
     };
     let clip = p.canvas.full();
     let (vw, vh) = (p.canvas.w as f32 / k, p.canvas.h as f32 / k);
@@ -3505,6 +3550,7 @@ pub fn paint_calendar(
         frags: Vec::new(),
         paras: 0,
         doc_sel: None,
+        text_paint: None,
     };
     let clip = p.canvas.full();
     let Rect { x, y, w, h } = cal.panel;

@@ -905,6 +905,10 @@ pub struct Style {
     pub bg_fit: u8,
     /// `background-repeat` (rastr rasmlar uchun): 1-bit — x, 2-bit — y.
     pub bg_repeat: u8,
+    /// `background-clip: text`: fon faqat avlodlar matni ichida ko'rinadi.
+    pub bg_clip_text: bool,
+    /// `-webkit-text-fill-color` (meros): harflar shu rang bilan to'ldiriladi.
+    pub text_fill: Option<Color>,
     pub bg_pos: (Len, Len),
     pub mask: Option<Image>,
     pub shadows: Vec<Shadow>,
@@ -1111,6 +1115,8 @@ impl Style {
             bg_size: None,
             bg_fit: 0,
             bg_repeat: 3,
+            bg_clip_text: false,
+            text_fill: None,
             bg_pos: (
                 Len::Val { px: 0.0, pct: 50.0 },
                 Len::Val { px: 0.0, pct: 50.0 },
@@ -1346,6 +1352,7 @@ pub fn compute(
         vars: parent.vars.clone(),
         pointer_events: parent.pointer_events,
         cursor: parent.cursor,
+        text_fill: parent.text_fill,
         ..Style::initial()
     };
     // UA uslublari: brauzer beradigan standart ko'rinishlar.
@@ -1538,7 +1545,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 156] = [
+const PROPERTIES: [&str; 159] = [
     "-webkit-appearance",
     "-webkit-backdrop-filter",
     "-webkit-clip-path",
@@ -1553,7 +1560,10 @@ const PROPERTIES: [&str; 156] = [
     "appearance",
     "aspect-ratio",
     "backdrop-filter",
+    "-webkit-background-clip",
+    "-webkit-text-fill-color",
     "background",
+    "background-clip",
     "background-color",
     "background-image",
     "background-position",
@@ -2013,6 +2023,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "border-bottom-right-radius" => set_radius(s, 2, len(v)),
         "border-bottom-left-radius" => set_radius(s, 3, len(v)),
         "background" => background(s, v, env),
+        "background-clip" | "-webkit-background-clip" => s.bg_clip_text = v.trim() == "text",
+        "-webkit-text-fill-color" => {
+            s.text_fill = if v == "currentcolor" || v == "currentColor" {
+                None
+            } else {
+                parse_color(v, s.color)
+            };
+        }
         "background-color" => {
             if let Some(c) = parse_color(v, s.color) {
                 s.bg = c;
