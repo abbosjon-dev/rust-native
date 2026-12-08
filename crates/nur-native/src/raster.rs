@@ -816,8 +816,79 @@ pub struct Canvas {
     /// Yumaloq kesish niqobi (`overflow: hidden` + `border-radius`): har bir
     /// chizilgan piksel qoplamasi shu niqob qiymatiga ko'paytiriladi.
     pub clip_mask: Option<std::rc::Rc<Mask>>,
-    /// Gradient: (boshi, oxiri, rang boshi, rang oxiri) — `fill_*` shu bilan bo'yaydi.
-    gradient: Option<(Point, Point, Color, Color)>,
+    /// Gradient bo'yog'i: `fill_*` shu bilan bo'yaydi.
+    gradient: Option<Shader>,
+}
+
+/// Gradient geometriyasi (piksel koordinatalarida).
+#[derive(Clone, Debug)]
+pub enum ShaderKind {
+    /// `p0` → `p1` o'qi bo'ylab.
+    Linear { p0: Point, p1: Point },
+    /// Markaz va ellips radiuslari (t = 1 — radiusda).
+    Radial { c: Point, rx: f32, ry: f32 },
+    /// Markaz atrofida, `from` (radian, 0 — yuqoriga, soat yo'nalishida).
+    Conic { c: Point, from: f32 },
+}
+
+/// Ko'p to'xtashli gradient: `stops` — (o'rin 0..1 gradient chizig'ida, rang), o'sib boradi.
+#[derive(Clone, Debug)]
+pub struct Shader {
+    pub kind: ShaderKind,
+    pub stops: Vec<(f32, Color)>,
+    /// `repeating-*-gradient`: oxirgi to'xtashdan keyin qaytadan.
+    pub repeat: bool,
+}
+
+impl Shader {
+    pub fn linear(p0: Point, p1: Point, a: Color, b: Color) -> Self {
+        Self {
+            kind: ShaderKind::Linear { p0, p1 },
+            stops: vec![(0.0, a), (1.0, b)],
+            repeat: false,
+        }
+    }
+
+    /// Piksel markazidagi rang.
+    pub fn at(&self, x: f32, y: f32) -> Color {
+        let mut t = match self.kind {
+            ShaderKind::Linear { p0, p1 } => {
+                let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
+                let len2 = (dx * dx + dy * dy).max(1e-6);
+                ((x - p0.x) * dx + (y - p0.y) * dy) / len2
+            }
+            ShaderKind::Radial { c, rx, ry } => {
+                let (u, v) = ((x - c.x) / rx.max(1e-3), (y - c.y) / ry.max(1e-3));
+                (u * u + v * v).sqrt()
+            }
+            ShaderKind::Conic { c, from } => {
+                let a = (x - c.x).atan2(-(y - c.y)) - from;
+                a.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU
+            }
+        };
+        let (Some(first), Some(last)) = (self.stops.first(), self.stops.last()) else {
+            return Color::TRANSPARENT;
+        };
+        if self.repeat {
+            let span = last.0 - first.0;
+            if span > 1e-4 {
+                t = first.0 + (t - first.0).rem_euclid(span);
+            }
+        }
+        if t <= first.0 {
+            return first.1;
+        }
+        for w in self.stops.windows(2) {
+            let ((a, ca), (b, cb)) = (w[0], w[1]);
+            if t <= b {
+                if b - a < 1e-6 {
+                    return cb;
+                }
+                return ca.mix(cb, (t - a) / (b - a));
+            }
+        }
+        last.1
+    }
 }
 
 impl Mask {
@@ -1281,9 +1352,14 @@ impl Canvas {
 
     /// Yo'lni chiziqli gradient bilan bo'yaydi (`p0` → `p1` o'qi bo'ylab).
     pub fn fill_path_gradient(&mut self, path: &Path, g: (Point, Point, Color, Color), clip: Clip) {
+        self.fill_path_shader(path, Shader::linear(g.0, g.1, g.2, g.3), 1.0, clip);
+    }
+
+    /// Yo'lni gradient bilan bo'yaydi; `opacity` — umumiy shaffoflik.
+    pub fn fill_path_shader(&mut self, path: &Path, g: Shader, opacity: f32, clip: Clip) {
         self.gradient = Some(g);
         if let Some(mask) = rasterize(path, clip.intersect(self.full())) {
-            self.fill_mask(&mask, g.2);
+            self.fill_mask(&mask, Color::BLACK.with_alpha(opacity));
         }
         self.gradient = None;
     }
@@ -1331,13 +1407,10 @@ impl Canvas {
         if cov <= 0.002 {
             return;
         }
-        let c = match self.gradient {
-            Some((p0, p1, a, b)) => {
-                let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
-                let len2 = (dx * dx + dy * dy).max(1e-6);
-                let t = (((x as f32 + 0.5 - p0.x) * dx + (y as f32 + 0.5 - p0.y) * dy) / len2)
-                    .clamp(0.0, 1.0);
-                a.mix(b, t).with_alpha(c.a)
+        let c = match &self.gradient {
+            Some(g) => {
+                let gc = g.at(x as f32 + 0.5, y as f32 + 0.5);
+                gc.with_alpha(c.a)
             }
             None => c,
         };

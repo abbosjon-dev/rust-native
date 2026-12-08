@@ -285,7 +285,17 @@ impl Builder<'_> {
         let track = part("-webkit-slider-runnable-track", &|s| {
             s.height = crate::style::Len::px(4.0);
             s.radius = [2.0; 4];
-            s.gradient = Some((90.0, style.accent_color(), Color::rgb(200, 200, 200)));
+            s.gradient = Some(Rc::new(crate::style::Gradient {
+                kind: crate::style::GradKind::Linear {
+                    angle: 90.0,
+                    corner: None,
+                },
+                stops: vec![
+                    (style.accent_color(), None),
+                    (Color::rgb(200, 200, 200), None),
+                ],
+                repeat: false,
+            }));
         });
         let thumb = part("-webkit-slider-thumb", &|s| {
             s.width = crate::style::Len::px(16.0);
@@ -1280,22 +1290,11 @@ impl Painter<'_> {
             let size = w.min(h);
             let (ix, iy) = (x + (w - size) / 2.0, y + (h - size) / 2.0);
             self.paint_image(img, ix, iy, size, size, Some(s.bg), opacity, clip);
-        } else if let Some((angle, a, c)) = s.gradient {
+        } else if let Some(g) = &s.gradient {
             let mut p = Path::new();
             self.rrect(&mut p, x, y, w, h, s.radius, false);
-            // CSS burchagi: 0deg — yuqoriga, 90deg — o'ngga.
-            let rad = angle.to_radians();
-            let (dx, dy) = (rad.sin(), -rad.cos());
-            let half = (w * dx.abs() + h * dy.abs()) / 2.0;
-            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-            let p0 = pt(self.dx(cx - dx * half), self.dy(cy - dy * half));
-            let p1 = pt(self.dx(cx + dx * half), self.dy(cy + dy * half));
-            let alpha = opacity;
-            self.canvas.fill_path_gradient(
-                &p,
-                (p0, p1, a.with_alpha(a.a * alpha), c.with_alpha(c.a * alpha)),
-                clip,
-            );
+            let shader = self.shader(g, x, y, w, h);
+            self.canvas.fill_path_shader(&p, shader, opacity, clip);
         } else if s.bg.is_visible() {
             let mut p = Path::new();
             self.rrect(&mut p, x, y, w, h, s.radius, false);
@@ -1574,6 +1573,97 @@ impl Painter<'_> {
     }
 
     /// Brauzerdagidek checkbox (yumaloq burchakli kvadrat, belgi) yoki radio (doira, nuqta).
+    /// CSS gradienti → piksel koordinatalaridagi bo'yoq (quti: `x, y, w, h` CSS px).
+    fn shader(
+        &self,
+        g: &crate::style::Gradient,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    ) -> crate::raster::Shader {
+        use crate::raster::{Shader, ShaderKind};
+        use crate::style::GradKind;
+        let (kx, ky) = (self.k * self.xf.sx, self.k * self.xf.sy);
+        let (kind, len) = match &g.kind {
+            &GradKind::Linear { angle, corner } => {
+                // CSS burchagi: 0deg — yuqoriga, 90deg — o'ngga; burchakka — diagonalga tik.
+                let angle = match corner {
+                    Some((sx, sy)) => (sx * h).atan2(sy * w).to_degrees(),
+                    None => angle,
+                };
+                let rad = angle.to_radians();
+                let (dx, dy) = (rad.sin(), -rad.cos());
+                let half = (w * dx.abs() + h * dy.abs()) / 2.0;
+                let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+                let p0 = pt(self.dx(cx - dx * half), self.dy(cy - dy * half));
+                let p1 = pt(self.dx(cx + dx * half), self.dy(cy + dy * half));
+                (ShaderKind::Linear { p0, p1 }, 2.0 * half)
+            }
+            GradKind::Radial {
+                circle,
+                extent,
+                size,
+                pos,
+            } => {
+                let (cx, cy) = (pos.0.or0(w), pos.1.or0(h));
+                let (sx, sy) = ((cx).max(w - cx), (cy).max(h - cy));
+                let (nx, ny) = ((cx).min(w - cx), (cy).min(h - cy));
+                let (rx, ry) = match size {
+                    Some((a, b)) => {
+                        let rx = a.or0(w);
+                        (rx, if *circle { rx } else { b.or0(h) })
+                    }
+                    None => {
+                        let (fx, fy) = match extent {
+                            1 | 2 => (nx, ny),
+                            _ => (sx, sy),
+                        };
+                        let corner = *extent == 0 || *extent == 2;
+                        if *circle {
+                            let r = if corner {
+                                fx.hypot(fy)
+                            } else if *extent == 1 {
+                                fx.min(fy)
+                            } else {
+                                fx.max(fy)
+                            };
+                            (r, r)
+                        } else if corner {
+                            (fx * std::f32::consts::SQRT_2, fy * std::f32::consts::SQRT_2)
+                        } else {
+                            (fx, fy)
+                        }
+                    }
+                };
+                let c = pt(self.dx(x + cx), self.dy(y + cy));
+                (
+                    ShaderKind::Radial {
+                        c,
+                        rx: rx * kx,
+                        ry: ry * ky,
+                    },
+                    rx,
+                )
+            }
+            GradKind::Conic { from, pos } => {
+                let c = pt(self.dx(x + pos.0.or0(w)), self.dy(y + pos.1.or0(h)));
+                (
+                    ShaderKind::Conic {
+                        c,
+                        from: from.to_radians(),
+                    },
+                    1.0,
+                )
+            }
+        };
+        Shader {
+            kind,
+            stops: g.positions(len),
+            repeat: g.repeat,
+        }
+    }
+
     /// `<progress>`/`<meter>`: yumaloq trek va uning ichida to'lgan qism.
     #[allow(clippy::too_many_arguments)]
     fn paint_meter(
@@ -1975,8 +2065,8 @@ impl Painter<'_> {
         let tw = thumb.width.resolve(cw).unwrap_or(16.0);
         let th = thumb.height.resolve(b.h).unwrap_or(tw);
         let track_h = track.height.resolve(b.h).unwrap_or(4.0);
-        let (done, rest) = match track.gradient {
-            Some((_, a, c)) => (a, c),
+        let (done, rest) = match &track.gradient {
+            Some(g) => g.ends(),
             None => (track.bg, track.bg),
         };
         // Tutqich markazi trek bo'ylab: chetlarda tutqichning yarmi qoladi.

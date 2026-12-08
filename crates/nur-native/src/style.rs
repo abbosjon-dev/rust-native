@@ -397,6 +397,292 @@ fn grid_line(v: &str) -> (i16, i16, u16) {
     (a, b, sa.max(sb).max(1))
 }
 
+/// Gradient shakli.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GradKind {
+    /// Burchak (gradus; 0 — yuqoriga) yoki burchakka (`to top right`: x, y belgilari).
+    Linear {
+        angle: f32,
+        corner: Option<(f32, f32)>,
+    },
+    /// `extent`: 0 farthest-corner, 1 closest-side, 2 closest-corner, 3 farthest-side;
+    /// `size` — aniq radius(lar).
+    Radial {
+        circle: bool,
+        extent: u8,
+        size: Option<(Len, Len)>,
+        pos: (Len, Len),
+    },
+    /// `from` — gradus.
+    Conic { from: f32, pos: (Len, Len) },
+}
+
+/// CSS gradienti: to'xtashlar (rang, o'rin — gradient chizig'ida; konusda foiz = burilish).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    pub kind: GradKind,
+    pub stops: Vec<(Color, Option<Len>)>,
+    pub repeat: bool,
+}
+
+impl Gradient {
+    /// Birinchi va oxirgi rang.
+    pub fn ends(&self) -> (Color, Color) {
+        let first = self.stops.first().map_or(Color::TRANSPARENT, |s| s.0);
+        let last = self.stops.last().map_or(first, |s| s.0);
+        (first, last)
+    }
+
+    /// To'xtash o'rinlari (0..1, kamaymaydigan): `len` — gradient chizig'i uzunligi (px).
+    pub fn positions(&self, len: f32) -> Vec<(f32, Color)> {
+        let n = self.stops.len();
+        let mut pos: Vec<Option<f32>> = self
+            .stops
+            .iter()
+            .map(|(_, p)| p.and_then(|l| l.resolve(len)).map(|v| v / len.max(1e-6)))
+            .collect();
+        if n == 0 {
+            return Vec::new();
+        }
+        if pos[0].is_none() {
+            pos[0] = Some(0.0);
+        }
+        if pos[n - 1].is_none() {
+            pos[n - 1] = Some(pos[..n - 1].iter().flatten().fold(1.0f32, |a, b| a.max(*b)));
+        }
+        // Kamaymaslik: har biri oldingisidan kichik bo'lmaydi.
+        let mut max = f32::MIN;
+        for p in pos.iter_mut().flatten() {
+            max = max.max(*p);
+            *p = max;
+        }
+        // Belgilanmaganlar — qo'shnilar orasida teng taqsimlanadi.
+        let mut i = 0;
+        while i < n {
+            if pos[i].is_some() {
+                i += 1;
+                continue;
+            }
+            let a = i - 1;
+            let mut z = i;
+            while pos[z].is_none() {
+                z += 1;
+            }
+            let (pa, pz) = (pos[a].unwrap_or(0.0), pos[z].unwrap_or(1.0));
+            for (k, p) in pos.iter_mut().enumerate().take(z).skip(i) {
+                *p = Some(pa + (pz - pa) * (k - a) as f32 / (z - a) as f32);
+            }
+            i = z;
+        }
+        pos.into_iter()
+            .zip(&self.stops)
+            .map(|(p, s)| (p.unwrap_or(0.0), s.0))
+            .collect()
+    }
+}
+
+/// `linear-gradient(...)` va boshqalar → `Gradient` (doiracha naqsh uchun `None`).
+pub fn parse_any_gradient(v: &str, current: Color, fs: f32, env: Env) -> Option<Gradient> {
+    let v = v.trim();
+    let (name, rest) = v.split_once('(')?;
+    let inner = rest.strip_suffix(')')?;
+    let repeat = name.starts_with("repeating-");
+    let kind = name.trim_start_matches("repeating-");
+    let parts = split_top(inner, b',');
+    let mut stops = Vec::new();
+    let pos_of = |t: &[String]| -> (Len, Len) {
+        let word = |x: &str| match x {
+            "left" | "top" => Some(Len::ZERO),
+            "center" => Some(Len::Val { px: 0.0, pct: 50.0 }),
+            "right" | "bottom" => Some(Len::Val {
+                px: 0.0,
+                pct: 100.0,
+            }),
+            _ => None,
+        };
+        let mut x = Len::Val { px: 0.0, pct: 50.0 };
+        let mut y = x;
+        for (i, w) in t.iter().enumerate() {
+            match w.as_str() {
+                "top" | "bottom" => y = word(w).unwrap_or(y),
+                "left" | "right" => x = word(w).unwrap_or(x),
+                "center" => {}
+                _ => {
+                    let l = parse_len(w, fs, env);
+                    if i == 0 {
+                        x = l;
+                    } else {
+                        y = l;
+                    }
+                }
+            }
+        }
+        (x, y)
+    };
+    let mut first_is_config = false;
+    let gkind = match kind {
+        "linear-gradient" => {
+            let head = parts.first()?.trim();
+            let mut angle = 180.0;
+            let mut corner = None;
+            if let Some(dir) = head.strip_prefix("to ") {
+                first_is_config = true;
+                let words: Vec<&str> = dir.split_whitespace().collect();
+                let sx = if words.contains(&"right") {
+                    1.0
+                } else if words.contains(&"left") {
+                    -1.0
+                } else {
+                    0.0
+                };
+                let sy = if words.contains(&"top") {
+                    1.0
+                } else if words.contains(&"bottom") {
+                    -1.0
+                } else {
+                    0.0
+                };
+                if sx != 0.0 && sy != 0.0 {
+                    corner = Some((sx, sy));
+                } else {
+                    angle = match (sx as i32, sy as i32) {
+                        (1, _) => 90.0,
+                        (-1, _) => 270.0,
+                        (_, 1) => 0.0,
+                        _ => 180.0,
+                    };
+                }
+            } else if let Some(a) = angle_deg(head) {
+                first_is_config = true;
+                angle = a;
+            }
+            GradKind::Linear { angle, corner }
+        }
+        "radial-gradient" => {
+            let head = parts.first()?.trim();
+            let looks_config = parse_color(tokens(head).first()?, current).is_none();
+            let (shape, at) = match head.split_once("at ") {
+                Some((a, b)) => (a.trim(), Some(b.trim())),
+                None => (head, None),
+            };
+            let mut circle = false;
+            let mut extent = 0;
+            let mut size: Vec<Len> = Vec::new();
+            if looks_config {
+                first_is_config = true;
+                for w in tokens(shape) {
+                    match w.as_str() {
+                        "circle" => circle = true,
+                        "ellipse" => {}
+                        "closest-side" => extent = 1,
+                        "closest-corner" => extent = 2,
+                        "farthest-side" => extent = 3,
+                        "farthest-corner" => extent = 0,
+                        _ => size.push(parse_len(&w, fs, env)),
+                    }
+                }
+            }
+            if size.len() == 1 {
+                circle = true;
+            }
+            GradKind::Radial {
+                circle,
+                extent,
+                size: size.first().map(|a| (*a, *size.get(1).unwrap_or(a))),
+                pos: at.map_or(
+                    (
+                        Len::Val { px: 0.0, pct: 50.0 },
+                        Len::Val { px: 0.0, pct: 50.0 },
+                    ),
+                    |a| pos_of(&tokens(a)),
+                ),
+            }
+        }
+        "conic-gradient" => {
+            let head = parts.first()?.trim();
+            let mut from = 0.0;
+            let mut pos = (
+                Len::Val { px: 0.0, pct: 50.0 },
+                Len::Val { px: 0.0, pct: 50.0 },
+            );
+            if head.starts_with("from ") || head.starts_with("at ") {
+                first_is_config = true;
+                let (f, at) = match head.split_once("at ") {
+                    Some((a, b)) => (a.trim(), Some(b.trim())),
+                    None => (head, None),
+                };
+                if let Some(a) = f.strip_prefix("from ").and_then(|a| angle_deg(a.trim())) {
+                    from = a;
+                }
+                if let Some(at) = at {
+                    pos = pos_of(&tokens(at));
+                }
+            }
+            GradKind::Conic { from, pos }
+        }
+        _ => return None,
+    };
+    let conic = matches!(gkind, GradKind::Conic { .. });
+    for p in parts.iter().skip(usize::from(first_is_config)) {
+        let t = tokens(p.trim());
+        let Some(c) = t.first().and_then(|x| parse_color(x, current)) else {
+            continue;
+        };
+        let at = |x: &String| -> Len {
+            match angle_deg(x).filter(|_| conic) {
+                Some(d) => Len::Val {
+                    px: 0.0,
+                    pct: d / 360.0 * 100.0,
+                },
+                None => parse_len(x, fs, env),
+            }
+        };
+        match (t.get(1), t.get(2)) {
+            (Some(a), Some(b)) => {
+                stops.push((c, Some(at(a))));
+                stops.push((c, Some(at(b))));
+            }
+            (Some(a), None) => stops.push((c, Some(at(a)))),
+            _ => stops.push((c, None)),
+        }
+    }
+    if stops.is_empty() {
+        return None;
+    }
+    Some(Gradient {
+        kind: gkind,
+        stops,
+        repeat,
+    })
+}
+
+/// `45deg`, `0.25turn`, `1rad`, `100grad` → gradus.
+fn angle_deg(v: &str) -> Option<f32> {
+    let v = v.trim();
+    let (n, k) = if let Some(x) = v.strip_suffix("deg") {
+        (x, 1.0)
+    } else if let Some(x) = v.strip_suffix("grad") {
+        (x, 0.9)
+    } else if let Some(x) = v.strip_suffix("rad") {
+        (x, 180.0 / std::f32::consts::PI)
+    } else {
+        (v.strip_suffix("turn")?, 360.0)
+    };
+    n.trim().parse::<f32>().ok().map(|x| x * k)
+}
+
+/// Eski oddiy naqsh: `radial-gradient(circle, #fff 9px, transparent 9.5px)` — doiracha.
+fn is_dot(v: &str) -> bool {
+    let Some(inner) = v.trim().strip_prefix("radial-gradient(") else {
+        return false;
+    };
+    let parts = split_top(inner.trim_end_matches(')'), b',');
+    parts.len() == 3
+        && parts[0].trim() == "circle"
+        && tokens(parts[1]).get(1).is_some_and(|x| x.ends_with("px"))
+        && tokens(parts[2]).first().is_some_and(|x| x == "transparent")
+}
+
 /// Fon tasviri: SVG belgi (data-URL) yoki doiracha (`radial-gradient`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Image {
@@ -571,8 +857,8 @@ pub struct Style {
     /// `vertical-align` (matn ichidagi atomlar uchun): 0 — baseline, 1 — middle.
     pub valign: u8,
     pub place_items: Option<Align>,
-    /// `linear-gradient(<burchak>, a, b)`: burchak (gradus) va chetki ranglar.
-    pub gradient: Option<(f32, Color, Color)>,
+    /// Fon gradienti (`linear-`, `radial-`, `conic-`, `repeating-…`).
+    pub gradient: Option<std::rc::Rc<Gradient>>,
     /// `transform: translate(...)` — foizlar elementning o'z o'lchamidan.
     pub translate: (Len, Len),
     /// `transform: scale(...)` — element markaziga nisbatan (x, y).
@@ -1293,11 +1579,8 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "background-image" => {
-            if let Some(g) = v
-                .strip_prefix("linear-gradient(")
-                .and_then(|x| x.strip_suffix(')'))
-            {
-                s.gradient = parse_gradient(g, s.color);
+            if v.contains("gradient(") && !is_dot(v) {
+                s.gradient = parse_any_gradient(v, s.color, fs, env).map(std::rc::Rc::new);
             } else {
                 s.bg_image = parse_image(v);
             }
@@ -1844,14 +2127,13 @@ fn background(s: &mut Style, v: &str, env: Env) {
     let mut after_slash: Vec<String> = Vec::new();
     let mut slash = false;
     for t in &toks {
-        if let Some(g) = t
-            .strip_prefix("linear-gradient(")
-            .and_then(|x| x.strip_suffix(')'))
+        if t.contains("gradient(")
+            && !is_dot(t)
+            && let Some(g) = parse_any_gradient(t, s.color, fs, env)
         {
-            s.gradient = parse_gradient(g, s.color);
-            if let Some((_, a, b)) = s.gradient {
-                s.bg = a.mix(b, 0.5);
-            }
+            let (a, b) = g.ends();
+            s.bg = a.mix(b, 0.5);
+            s.gradient = Some(std::rc::Rc::new(g));
             continue;
         }
         if let Some(img) = parse_image(t) {
@@ -1881,35 +2163,6 @@ fn background(s: &mut Style, v: &str, env: Env) {
     if !after_slash.is_empty() {
         s.bg_size = bg_size(&after_slash.join(" "), fs, env);
     }
-}
-
-/// `90deg, #a, #b 60%` → (90, a, b). Oraliq to'xtashlar e'tiborsiz.
-fn parse_gradient(v: &str, current: Color) -> Option<(f32, Color, Color)> {
-    let parts = split_top(v, b',');
-    let mut angle = 180.0;
-    let mut colors = Vec::new();
-    for (i, p) in parts.iter().enumerate() {
-        let p = p.trim();
-        if i == 0
-            && let Some(d) = p.strip_suffix("deg")
-        {
-            angle = d.trim().parse().unwrap_or(180.0);
-            continue;
-        }
-        if i == 0 && p.starts_with("to ") {
-            angle = match p {
-                "to right" => 90.0,
-                "to left" => 270.0,
-                "to top" => 0.0,
-                _ => 180.0,
-            };
-            continue;
-        }
-        if let Some(c) = tokens(p).first().and_then(|t| parse_color(t, current)) {
-            colors.push(c);
-        }
-    }
-    Some((angle, *colors.first()?, *colors.last()?))
 }
 
 fn bg_pos(v: &str, fs: f32, env: Env) -> (Len, Len) {

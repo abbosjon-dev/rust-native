@@ -584,6 +584,9 @@ Selektorlar: `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:first/last
 `(400px < width <= 800px)`, `not`/`only`, `print` (mos kelmaydi), vergul — "yoki"; oyna balandligi o'zgarsa qayta hisoblanadi.
 Ranglar: `#rgb[a]`, `rgb()`, `hsl()`, `hwb()`, `lab()`/`lch()` (D50), `oklab()`/`oklch()`, `color-mix()`,
 barcha 148 nomli rang (katta-kichik harf farqsiz), `currentColor`, `transparent`.
+Gradientlar: `linear-gradient` (burchak — deg/turn/rad/grad, `to right`, `to top left` burchakka), `radial-gradient`
+(`circle`/`ellipse`, `closest-side`…`farthest-corner`, aniq radius, `at x y`), `conic-gradient` (`from`, `at`), `repeating-*`;
+istalgan sondagi to'xtash, ikki o'rinli to'xtash (`red 0 25%`), o'rinsizlari teng taqsimlanadi.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
 — tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
 Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.
