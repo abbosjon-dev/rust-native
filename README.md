@@ -538,6 +538,10 @@ O'ngdan chapga yozuvlar (arab, ibroniy, fors) — Unicode bidi algoritmi bo'yich
 o'ngdan chapga, ular ichidagi raqamlar va lotin so'zlar chapdan o'ngga, qavslar ko'zgu
 aksida va juft bo'lib. Arab harflari qo'shnilariga qarab bosh/o'rta/oxirgi shaklda
 ulanadi, lam-alif — bitta belgi. Kursor va belgilash RTL matnda ham ishlaydi.
+`direction: rtl` (yoki `dir="rtl"` atributi) butun blokni o'ngdan chapga qiladi: matn
+o'ngdan boshlanadi (`text-align: start/end` yo'nalishga bog'liq, `left/right` — yo'q),
+qatordagi bo'laklar o'ngdan tiziladi, flex qatori ko'zgu aksida, bloklar va matn
+maydonlari o'ngga tekislanadi.
 
 ![](docs/native-emoji.png)
 
@@ -547,7 +551,7 @@ yoki to'q, sichqoncha ustiga kelganda kengayadi. Tutqichni sudrash mumkin, trekn
 bo'sh joyini bosish bir sahifa (ko'rinishning 90%) aylantiradi.
 
 **Hozircha yo'q** (prototip):
-murakkab matn (lotin ligaturalari, hind yozuvlari, arab harakatlarining joylashuvi, `direction: rtl`);
+murakkab matn (lotin ligaturalari, hind yozuvlari, arab harakatlarining joylashuvi);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat

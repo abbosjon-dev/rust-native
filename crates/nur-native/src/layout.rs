@@ -193,7 +193,7 @@ fn line_metrics(ctx: &Ctx, s: &Style) -> (f32, f32) {
     (lh, (lh - (asc + desc)) / 2.0 + asc)
 }
 
-fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align) -> (Vec<Line>, f32) {
+fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> (Vec<Line>, f32) {
     let atoms = atoms(runs);
     let nowrap = runs.iter().all(|r| r.style.nowrap);
     let ellipsis = runs.iter().any(|r| r.style.ellipsis);
@@ -276,6 +276,12 @@ fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align) -> (Vec<Line>,
     for line in &mut lines {
         line.y = y;
         y += line.h;
+        // O'ngdan chapga paragraf: qatordagi bo'laklar o'ngdan chapga tiziladi.
+        if rtl {
+            for f in &mut line.frags {
+                f.x = line.w - f.x - f.w;
+            }
+        }
         let shift = match align {
             Align::Center => (max_w - line.w) / 2.0,
             Align::End => max_w - line.w,
@@ -466,7 +472,7 @@ pub fn layout(
 
     let natural = match &mut b.kind {
         Kind::Para { runs, lines } => {
-            let (l, h) = layout_para(ctx, runs, content_w, s.text_align);
+            let (l, h) = layout_para(ctx, runs, content_w, s.text_align_x(), s.rtl);
             *lines = l;
             for line in lines.iter_mut() {
                 line.y += oy;
@@ -512,6 +518,7 @@ fn layout_block(
         let shift = match (auto_l, auto_r) {
             (true, true) => free / 2.0,
             (true, false) => free,
+            (false, false) if b.style.rtl => free,
             _ => 0.0,
         };
         y += m[0];
@@ -754,7 +761,7 @@ fn flex_row(
             c.y = oy + y + m[0] + dy;
             x += ml + c.w + mr + s.col_gap + between;
         }
-        if s.reverse {
+        if s.reverse != s.rtl {
             for &k in line {
                 let c = &mut b.children[idx[k]];
                 c.x = ox + content_w - (c.x - ox) - c.w;
@@ -882,7 +889,9 @@ fn flex_column(
             (true, false, _) => free_cross,
             (false, true, _) => 0.0,
             (_, _, Align::Center) => free_cross / 2.0,
-            (_, _, Align::End) => free_cross,
+            (_, _, Align::End) if !s.rtl => free_cross,
+            (_, _, Align::End) => 0.0,
+            _ if s.rtl => free_cross,
             _ => 0.0,
         };
         y += m[0];

@@ -88,6 +88,9 @@ pub enum Align {
     Between,
     Around,
     Evenly,
+    /// `text-align: left/right` — yo'nalishga bog'liq emas.
+    Left,
+    Right,
 }
 
 /// Uzunlik: `px + pct% (ota o'lchamidan)` yoki `auto`.
@@ -205,6 +208,8 @@ pub struct Style {
     pub line_height: f32,
     pub letter_spacing: f32,
     pub text_align: Align,
+    /// `direction: rtl` (yoki `dir="rtl"`): matn o'ngdan, flex qatori teskari.
+    pub rtl: bool,
     pub nowrap: bool,
     pub ellipsis: bool,
     pub strike: bool,
@@ -301,6 +306,7 @@ impl Style {
             line_height: 1.2 * 16.0,
             letter_spacing: 0.0,
             text_align: Align::Start,
+            rtl: false,
             nowrap: false,
             ellipsis: false,
             strike: false,
@@ -316,6 +322,15 @@ impl Style {
             skew: (0.0, 0.0),
             animation: None,
             transitions: Vec::new(),
+        }
+    }
+
+    /// Matnning jismoniy tekislanishi: `Start` (chap), `Center` yoki `End` (o'ng).
+    pub fn text_align_x(&self) -> Align {
+        match (self.text_align, self.rtl) {
+            (Align::Center, _) => Align::Center,
+            (Align::Left, _) | (Align::Start, false) | (Align::End, true) => Align::Start,
+            _ => Align::End,
         }
     }
 
@@ -367,6 +382,7 @@ pub fn compute(
         line_height: parent.line_height,
         letter_spacing: parent.letter_spacing,
         text_align: parent.text_align,
+        rtl: parent.rtl,
         nowrap: parent.nowrap,
         strike: parent.strike,
         upper: parent.upper,
@@ -691,12 +707,16 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "line-height" => s.line_height = line_height(v, fs, env),
         "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
         "text-align" => {
+            // Mantiqiy `start`/`end` yo'nalishga bog'liq, `left`/`right` — yo'q.
             s.text_align = match v {
                 "center" => Align::Center,
-                "right" | "end" => Align::End,
+                "end" => Align::End,
+                "left" => Align::Left,
+                "right" => Align::Right,
                 _ => Align::Start,
             }
         }
+        "direction" => s.rtl = v == "rtl",
         "white-space" => s.nowrap = v == "nowrap" || v == "pre",
         "text-overflow" => s.ellipsis = v == "ellipsis",
         "text-decoration" | "text-decoration-line" => s.strike = v.contains("line-through"),

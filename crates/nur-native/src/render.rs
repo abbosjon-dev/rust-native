@@ -50,6 +50,7 @@ fn anonymous(parent: &Style) -> Style {
         line_height: parent.line_height,
         letter_spacing: parent.letter_spacing,
         text_align: parent.text_align,
+        rtl: parent.rtl,
         nowrap: parent.nowrap,
         ellipsis: parent.ellipsis,
         strike: parent.strike,
@@ -73,6 +74,13 @@ impl Builder<'_> {
         // UA qoidasi: `[hidden] { display: none }` (agar CSS boshqacha demasa).
         if dom.flag(id, "hidden") && !decls.iter().any(|d| d.name == "display") {
             s.display = Display::None;
+        }
+        // `dir` atributi: `[dir=rtl] { direction: rtl }`.
+        if let Some(dir @ ("rtl" | "ltr")) = dom.attr(id, "dir")
+            && !decls.iter().any(|d| d.name == "direction")
+            && !inline.iter().any(|(k, _)| k == "direction")
+        {
+            s.rtl = dir == "rtl";
         }
         s
     }
@@ -1151,7 +1159,23 @@ impl Painter<'_> {
         // Kursor ko'rinib tursin: kerak bo'lsa matn chapga suriladi.
         let shift = match caret_px {
             Some(px) if px > cw - 2.0 => px - cw + 2.0,
-            _ => 0.0,
+            _ => {
+                // Sig'adigan matn `text-align` / `direction` bo'yicha joylanadi
+                // (bo'sh maydonda — o'rinbosar matn kengligi bo'yicha).
+                let width = match (value.is_empty(), &b.kind) {
+                    (true, Kind::Control(Control::Text { placeholder, .. })) => {
+                        self.fonts
+                            .measure(placeholder, s.font_size, s.bold(), s.letter_spacing)
+                    }
+                    _ => stops.iter().copied().fold(0.0, f32::max),
+                };
+                let free = (cw - width - 2.0).max(0.0);
+                match s.text_align_x() {
+                    crate::style::Align::Center => -free / 2.0,
+                    crate::style::Align::End => -free,
+                    _ => 0.0,
+                }
+            }
         };
         if let Some(node) = b.node {
             self.text_stops.push((node, cx - shift, stops));
