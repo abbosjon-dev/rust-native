@@ -559,6 +559,9 @@ hisoblanib, bilinear kattalashtiriladi. `position: sticky` ishlaydi: element eng
 yaqin aylanuvchi konteyner (yoki oyna) yuqorisiga yopishadi, ota-element
 kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi. `position: relative`
 bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi.
+`display: grid` — `grid-template-columns` (px/%/`fr`/`auto`, `minmax()`, `repeat(N | auto-fill | auto-fit, …)`),
+`gap`, avtomatik joylash, `grid-column` (`span N`, `1 / -1`), `place-items`/`justify-self`/`align-self`
+(standart — katakka cho'ziladi); qatorlar balandligi kontentdan.
 `display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),
 blok ichidagi qo'shni inline-block'lar bir qatorga teriladi, sig'masa keyingisiga
 o'tadi (`text-align` va RTL hisobga olinadi).

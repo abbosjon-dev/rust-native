@@ -15,7 +15,7 @@ use std::rc::Rc;
 use nur::backend::NodeId;
 
 use crate::font::Fonts;
-use crate::style::{Align, Display, Len, Position, Style};
+use crate::style::{Align, Display, Len, Position, Style, Track, TrackMax};
 
 pub struct Run {
     pub text: String,
@@ -406,6 +406,26 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
             let gaps = s.col_gap * items.len().saturating_sub(1) as f32;
             items.iter().sum::<f32>() + gaps
         }
+        Kind::Flex if s.grid && !s.grid_cols.is_empty() => {
+            // Har trek: qat'iy eni yoki eng keng element.
+            let widest = flow(b)
+                .map(|c| intrinsic(ctx, c, min) + outer_x(c))
+                .fold(0.0, f32::max);
+            let tracks: &[Track] = if s.grid_fill != 0 {
+                &s.grid_cols[..1]
+            } else {
+                &s.grid_cols
+            };
+            let sum: f32 = tracks
+                .iter()
+                .map(|t| match (t.min, t.max) {
+                    (_, TrackMax::Len(l)) => l.or0(0.0),
+                    (Some(l), _) if min => l.or0(0.0),
+                    _ => widest,
+                })
+                .sum();
+            sum + s.col_gap * tracks.len().saturating_sub(1) as f32
+        }
         Kind::Flex => flow(b)
             .map(|c| intrinsic(ctx, c, min) + outer_x(c))
             .fold(0.0, f32::max),
@@ -627,6 +647,9 @@ fn layout_flex(
     oy: f32,
 ) -> f32 {
     let s = b.style.clone();
+    if s.grid && !s.grid_cols.is_empty() {
+        return layout_grid(ctx, b, &s, content_w, ox, oy);
+    }
     if s.row {
         flex_row(
             ctx,
@@ -641,6 +664,228 @@ fn layout_flex(
     } else {
         flex_column(ctx, b, &s, content_w, content_h, main_min, main_max, ox, oy)
     }
+}
+
+// ───────────────────────────── Grid ─────────────────────────────
+
+/// Ustunlar soni (`auto-fill`/`auto-fit` — sig'ganicha) va treklar ro'yxati.
+fn grid_tracks(s: &Style, w: f32, items: usize) -> Vec<Track> {
+    if s.grid_fill == 0 {
+        return s.grid_cols.to_vec();
+    }
+    let pat = &s.grid_cols;
+    let size = |t: &Track| match (t.min, t.max) {
+        (Some(l), _) => l.or0(w),
+        (None, TrackMax::Len(l)) => l.or0(w),
+        _ => 0.0,
+    };
+    let unit: f32 = pat.iter().map(size).sum::<f32>() + s.col_gap * pat.len() as f32;
+    let mut reps = if unit > 0.0 {
+        ((w + s.col_gap) / unit).floor() as usize
+    } else {
+        1
+    };
+    reps = reps.clamp(1, 1000);
+    // auto-fit: bo'sh treklar yo'qoladi — elementlar kengayadi.
+    if s.grid_fill == 2 {
+        reps = reps.min(items.div_ceil(pat.len()).max(1));
+    }
+    pat.iter().copied().cycle().take(reps * pat.len()).collect()
+}
+
+/// Elementlarni kataklarga joylaydi: (bola indeksi, qator, ustun, span).
+fn grid_place(b: &LBox, n: usize) -> Vec<(usize, usize, usize, usize)> {
+    let mut out = Vec::new();
+    let (mut row, mut col) = (0, 0);
+    for (i, c) in b.children.iter().enumerate() {
+        if c.style.out_of_flow() {
+            continue;
+        }
+        let (start, end, span) = c.style.grid_col;
+        let line = |l: i16| -> usize {
+            if l > 0 {
+                (l as usize - 1).min(n)
+            } else {
+                (n as i32 + 1 + i32::from(l)).clamp(0, n as i32) as usize
+            }
+        };
+        let s0 = (start != 0).then(|| line(start));
+        let span = match (s0, end) {
+            (Some(a), e) if e != 0 => line(e).saturating_sub(a).max(1),
+            (None, e) if e < 0 && start == 0 => n.saturating_sub(col).max(1),
+            _ => span as usize,
+        }
+        .min(n);
+        match s0 {
+            Some(a) => {
+                if a < col {
+                    row += 1;
+                }
+                col = a.min(n - span);
+            }
+            None if col + span > n => {
+                row += 1;
+                col = 0;
+            }
+            None => {}
+        }
+        out.push((i, row, col, span));
+        col += span;
+        if col >= n {
+            row += 1;
+            col = 0;
+        }
+    }
+    out
+}
+
+/// Ustunlar eni: qat'iy, kontentdan (`auto`) va `fr` — qolgan joy bo'linadi.
+fn grid_widths(
+    ctx: &Ctx,
+    b: &LBox,
+    tracks: &[Track],
+    w: f32,
+    gap: f32,
+    cells: &[(usize, usize, usize, usize)],
+) -> Vec<f32> {
+    let n = tracks.len();
+    let content = |col: usize| {
+        cells
+            .iter()
+            .filter(|c| c.2 == col && c.3 == 1)
+            .map(|c| intrinsic(ctx, &b.children[c.0], false) + outer_x(&b.children[c.0]))
+            .fold(0.0, f32::max)
+    };
+    let mut ws: Vec<f32> = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| match (t.min, t.max) {
+            (_, TrackMax::Len(l)) => l.or0(w).max(t.min.map_or(0.0, |m| m.or0(w))),
+            (min, TrackMax::Auto) => min.map_or_else(|| content(i), |m| m.or0(w)),
+            (min, TrackMax::Fr(_)) => min.map_or(0.0, |m| m.or0(w)),
+        })
+        .collect();
+    let used: f32 = ws.iter().sum::<f32>() + gap * n.saturating_sub(1) as f32;
+    let frs: f32 = tracks
+        .iter()
+        .map(|t| if let TrackMax::Fr(f) = t.max { f } else { 0.0 })
+        .sum();
+    if frs > 0.0 {
+        // `fr` bazasi: eng kichigidan katta bo'lsa — o'sha, qolgani bo'linadi.
+        let flex_base: f32 = tracks
+            .iter()
+            .zip(&ws)
+            .filter(|(t, _)| matches!(t.max, TrackMax::Fr(_)))
+            .map(|(_, w)| w)
+            .sum();
+        let free = (w - used + flex_base).max(0.0);
+        let unit = free / frs.max(1.0);
+        for (t, x) in tracks.iter().zip(ws.iter_mut()) {
+            if let TrackMax::Fr(f) = t.max {
+                *x = x.max(unit * f);
+            }
+        }
+    } else if used < w {
+        // Fr yo'q — `auto` treklar qolgan joyni teng oladi (brauzerdagi kabi).
+        let autos = tracks.iter().filter(|t| t.max == TrackMax::Auto).count();
+        if autos > 0 {
+            let add = (w - used) / autos as f32;
+            for (t, x) in tracks.iter().zip(ws.iter_mut()) {
+                if t.max == TrackMax::Auto {
+                    *x += add;
+                }
+            }
+        }
+    }
+    ws
+}
+
+fn layout_grid(ctx: &Ctx, b: &mut LBox, s: &Style, content_w: f32, ox: f32, oy: f32) -> f32 {
+    let items = flow(b).count();
+    let tracks = grid_tracks(s, content_w, items);
+    let n = tracks.len().max(1);
+    let cells = grid_place(b, n);
+    let ws = grid_widths(ctx, b, &tracks, content_w, s.col_gap, &cells);
+    let mut xs = Vec::with_capacity(n + 1);
+    let mut x = 0.0;
+    for w in &ws {
+        xs.push(x);
+        x += w + s.col_gap;
+    }
+    let rows = cells.iter().map(|c| c.1 + 1).max().unwrap_or(0);
+    let mut heights = vec![0.0_f32; rows];
+    // 1-o'tish: tabiiy balandliklar.
+    for &(i, row, col, span) in &cells {
+        let cell_w = ws[col..col + span].iter().sum::<f32>() + s.col_gap * (span - 1) as f32;
+        let c = &mut b.children[i];
+        let m = c.margins(content_w);
+        let avail = (cell_w - m[1] - m[3]).max(0.0);
+        let stretch_x = matches!(
+            match c.style.justify_self {
+                Align::Auto => s.place_items.unwrap_or(Align::Stretch),
+                a => a,
+            },
+            Align::Stretch | Align::Auto
+        ) && c.style.width.is_auto();
+        if stretch_x {
+            layout(ctx, c, avail, Some(avail), None, None);
+        } else {
+            let w = c
+                .style
+                .width
+                .resolve_opt(Some(avail))
+                .map_or_else(|| intrinsic(ctx, c, false).min(avail), |_| avail);
+            let fixed = c.style.width.is_auto().then_some(w);
+            layout(ctx, c, avail, fixed, None, None);
+        }
+        heights[row] = heights[row].max(c.h + m[0] + m[2]);
+    }
+    let mut ys = Vec::with_capacity(rows);
+    let mut y = 0.0;
+    for h in &heights {
+        ys.push(y);
+        y += h + s.row_gap;
+    }
+    let total = if rows > 0 { y - s.row_gap } else { 0.0 };
+    // 2-o'tish: cho'zish va tekislash.
+    for &(i, row, col, span) in &cells {
+        let cell_w = ws[col..col + span].iter().sum::<f32>() + s.col_gap * (span - 1) as f32;
+        let row_h = heights[row];
+        let c = &mut b.children[i];
+        let m = c.margins(content_w);
+        let ay = self_align(s, &c.style);
+        if matches!(ay, Align::Stretch | Align::Auto) && c.style.height.is_auto() {
+            let target = (row_h - m[0] - m[2]).max(0.0);
+            if (target - c.h).abs() > 0.01 {
+                let w = c.w;
+                layout(ctx, c, w, Some(w), Some(target), Some(target));
+            }
+        }
+        let jx = match c.style.justify_self {
+            Align::Auto => s.place_items.unwrap_or(Align::Stretch),
+            a => a,
+        };
+        let free_x = (cell_w - c.w - m[1] - m[3]).max(0.0);
+        let dx = match jx {
+            Align::Center => free_x / 2.0,
+            Align::End => free_x,
+            _ => 0.0,
+        };
+        let free_y = (row_h - c.h - m[0] - m[2]).max(0.0);
+        let dy = match ay {
+            Align::Center => free_y / 2.0,
+            Align::End => free_y,
+            _ => 0.0,
+        };
+        let cx = if s.rtl {
+            content_w - xs[col] - cell_w
+        } else {
+            xs[col]
+        };
+        c.x = ox + cx + m[3] + dx;
+        c.y = oy + ys[row] + m[0] + dy;
+    }
+    total
 }
 
 fn self_align(container: &Style, item: &Style) -> Align {

@@ -132,6 +132,104 @@ impl Len {
     }
 }
 
+/// Grid ustuni (trek): eng kichik va eng katta o'lcham.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Track {
+    /// `None` — kontentdan (`auto`).
+    pub min: Option<Len>,
+    pub max: TrackMax,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrackMax {
+    Len(Len),
+    Fr(f32),
+    Auto,
+}
+
+fn track(v: &str, fs: f32, env: Env) -> Option<Track> {
+    let one = |v: &str| -> Option<(Option<Len>, TrackMax)> {
+        let v = v.trim();
+        if let Some(fr) = v.strip_suffix("fr") {
+            return Some((None, TrackMax::Fr(fr.trim().parse().ok()?)));
+        }
+        match v {
+            "auto" | "min-content" | "max-content" => Some((None, TrackMax::Auto)),
+            _ => match parse_len(v, fs, env) {
+                Len::Auto => None,
+                l => Some((Some(l), TrackMax::Len(l))),
+            },
+        }
+    };
+    if let Some(inner) = v.strip_prefix("minmax(").and_then(|r| r.strip_suffix(')')) {
+        let parts = split_top(inner, b',');
+        let (min, _) = one(parts.first()?)?;
+        let (_, max) = one(parts.get(1)?)?;
+        return Some(Track { min, max });
+    }
+    if let Some(inner) = v
+        .strip_prefix("fit-content(")
+        .and_then(|r| r.strip_suffix(')'))
+    {
+        let (_, max) = one(inner)?;
+        return Some(Track { min: None, max });
+    }
+    let (min, max) = one(v)?;
+    Some(Track { min, max })
+}
+
+/// `grid-template-columns`: treklar va `repeat(auto-fill|auto-fit, …)` turi (0 — yo'q).
+fn grid_template(v: &str, fs: f32, env: Env) -> (Vec<Track>, u8) {
+    let mut out = Vec::new();
+    let mut fill = 0;
+    for t in tokens(v) {
+        if let Some(inner) = t.strip_prefix("repeat(").and_then(|r| r.strip_suffix(')')) {
+            let parts = split_top(inner, b',');
+            let (Some(n), Some(list)) = (parts.first(), parts.get(1)) else {
+                continue;
+            };
+            let list: Vec<Track> = tokens(list)
+                .iter()
+                .filter_map(|x| track(x, fs, env))
+                .collect();
+            match n.trim() {
+                "auto-fill" => {
+                    fill = 1;
+                    return (list, fill);
+                }
+                "auto-fit" => {
+                    fill = 2;
+                    return (list, fill);
+                }
+                n => {
+                    for _ in 0..n.parse::<usize>().unwrap_or(1).min(1000) {
+                        out.extend_from_slice(&list);
+                    }
+                }
+            }
+        } else if let Some(tr) = track(&t, fs, env) {
+            out.push(tr);
+        }
+    }
+    (out, fill)
+}
+
+/// `grid-column` qiymati: (boshlanish chizig'i, tugash chizig'i, span); 0 — avtomatik.
+fn grid_line(v: &str) -> (i16, i16, u16) {
+    let side = |v: &str| -> (i16, u16) {
+        let v = v.trim();
+        if let Some(n) = v.strip_prefix("span") {
+            (0, n.trim().parse().unwrap_or(1).max(1))
+        } else {
+            (v.parse().unwrap_or(0), 0)
+        }
+    };
+    let mut it = v.splitn(2, '/');
+    let (a, sa) = side(it.next().unwrap_or(""));
+    let (b, sb) = it.next().map_or((0, 0), side);
+    (a, b, sa.max(sb).max(1))
+}
+
 /// Fon tasviri: SVG belgi (data-URL) yoki doiracha (`radial-gradient`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Image {
@@ -240,6 +338,13 @@ pub struct Style {
     pub vars: Rc<HashMap<String, String>>,
     /// `display: grid` — hozircha bitta ustunli flex sifatida.
     pub grid: bool,
+    /// `grid-template-columns` (bo'sh — bitta ustun).
+    pub grid_cols: Rc<Vec<Track>>,
+    /// `repeat(auto-fill, …)` = 1, `repeat(auto-fit, …)` = 2.
+    pub grid_fill: u8,
+    /// `grid-column`: boshlanish, tugash chizig'i (manfiy — oxiridan), span.
+    pub grid_col: (i16, i16, u16),
+    pub justify_self: Align,
     /// `inline-block` / `inline-flex` / `inline-grid`: kenglik kontentdan,
     /// blok ichida qo'shnilari bilan bir qatorga teriladi.
     pub inline_block: bool,
@@ -349,6 +454,10 @@ impl Style {
             visible: true,
             vars: Rc::new(HashMap::new()),
             grid: false,
+            grid_cols: Rc::new(Vec::new()),
+            grid_fill: 0,
+            grid_col: (0, 0, 1),
+            justify_self: Align::Auto,
             inline_block: false,
             place_items: None,
             gradient: None,
@@ -530,6 +639,7 @@ pub fn compute(
     }
     // Bitta katakli grid: `place-items: center` ikkala o'qda ham markazlaydi.
     if s.grid
+        && s.grid_cols.is_empty()
         && let Some(a) = s.place_items
     {
         s.justify = a;
@@ -606,10 +716,32 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "align-items" => s.align_items = align(v),
         "align-self" => s.align_self = align(v),
         "justify-content" => s.justify = align(v),
+        "grid-template-columns" => {
+            let (cols, fill) = grid_template(v, fs, env);
+            s.grid_cols = Rc::new(cols);
+            s.grid_fill = fill;
+        }
+        "grid-column" => s.grid_col = grid_line(v),
+        "grid-column-start" => s.grid_col.0 = grid_line(v).0,
+        "grid-column-end" => {
+            let (b, _, span) = grid_line(v);
+            s.grid_col.1 = b;
+            if b == 0 {
+                s.grid_col.2 = span;
+            }
+        }
+        "justify-self" => s.justify_self = align(v),
+        "justify-items" => s.place_items = Some(align(v)),
+        "place-self" => {
+            let mut it = v.split_whitespace();
+            s.align_self = align(it.next().unwrap_or(v));
+            s.justify_self = align(it.next().unwrap_or(v));
+        }
         "place-items" => {
-            let a = align(v.split_whitespace().next().unwrap_or(v));
+            let mut it = v.split_whitespace();
+            let a = align(it.next().unwrap_or(v));
             s.align_items = a;
-            s.place_items = Some(a);
+            s.place_items = Some(it.next().map_or(a, align));
         }
         "flex" => flex(s, v, fs, env),
         "flex-grow" => s.grow = v.parse().unwrap_or(0.0),
