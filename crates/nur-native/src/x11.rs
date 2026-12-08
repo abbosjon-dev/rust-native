@@ -167,7 +167,8 @@ impl Conn {
         self.sock.flush()
     }
 
-    pub fn connect(title: &str, w: u16, h: u16) -> io::Result<Conn> {
+    /// `min` — oynaning eng kichik tomoni (fizik px, WM_NORMAL_HINTS).
+    pub fn connect(title: &str, w: u16, h: u16, min: u16) -> io::Result<Conn> {
         let display =
             std::env::var("DISPLAY").map_err(|_| io::Error::other("DISPLAY o'rnatilmagan"))?;
         let num = display
@@ -272,6 +273,13 @@ impl Conn {
         c.set_property(c.wm_protocols, 4, 32, &c.wm_delete.to_le_bytes())?;
         c.set_property(39, 31, 8, title.as_bytes())?; // WM_NAME, STRING
         c.set_property(net_name, utf8, 8, title.as_bytes())?;
+        // WM_NORMAL_HINTS (WM_SIZE_HINTS, 18 × CARD32): flags = PMinSize (16), min_w, min_h.
+        let mut hints = [0u32; 18];
+        hints[0] = 16;
+        hints[5] = u32::from(min);
+        hints[6] = u32::from(min);
+        let bytes: Vec<u8> = hints.iter().flat_map(|v| v.to_le_bytes()).collect();
+        c.set_property(40, 41, 32, &bytes)?;
         c.utf8 = utf8;
         c.net_name = net_name;
         c.clipboard = c.intern("CLIPBOARD")?;

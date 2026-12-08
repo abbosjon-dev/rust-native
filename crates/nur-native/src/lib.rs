@@ -3816,7 +3816,9 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
         }
     }
     let _ = choice;
-    let mut conn = x11::Conn::connect(&opts.title, w, h)?;
+    // Eng kichik oyna: 240 CSS px (Wayland'dagi set_min_size bilan bir xil).
+    let min = (240.0 * k).round() as u16;
+    let mut conn = x11::Conn::connect(&opts.title, w, h, min)?;
     window::event_loop(&mut conn, &backend, &fonts)
 }
 

@@ -543,7 +543,8 @@ yashiriladi; X11: EWMH `_NET_WM_STATE_FULLSCREEN`). Raqamli klaviatura (NumLock)
 F1–F12 va Insert nomlari ham `KeyboardEvent.key` kabi keladi. Oyna kattalashtirilgan
 holda yopilsa, bu eslab qolinadi: keyingi safar kattalashgan holda ochiladi, oddiy
 holatga qaytganda esa avvalgi o'lchamini oladi (X11: EWMH `_NET_WM_STATE`, openbox
-ostida tekshirilgan; Wayland: `xdg_toplevel.set_maximized`).
+ostida tekshirilgan; Wayland: `xdg_toplevel.set_maximized`). Eng kichik oyna — 240×240 CSS px
+(X11: `WM_NORMAL_HINTS`, Wayland: `set_min_size`).
 
 `backdrop-filter: blur()` (dialog orqa fonining xiraligi) native'da ham chiziladi:
 katta xiralik yarim o'lchamda hisoblanib, bilinear kattalashtiriladi.
