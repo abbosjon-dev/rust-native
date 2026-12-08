@@ -57,3 +57,31 @@ fn gradient_text() {
         "chapda qizil, o'ngda ko'k: {reds} {blues}"
     );
 }
+
+#[test]
+fn text_stroke() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 120), || {
+        el("p")
+            .style("font-size", "60px")
+            .style("font-weight", "bold")
+            .style("-webkit-text-fill-color", "transparent")
+            .style("-webkit-text-stroke", "3px rgb(255, 0, 0)")
+            .child("HO")
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    let (mut red, mut other) = (0, 0);
+    for p in &c.px {
+        let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255);
+        if r > 200 && g < 80 && b < 80 {
+            red += 1;
+        } else if r < 150 && g < 150 && b < 150 {
+            other += 1;
+        }
+    }
+    // Faqat qizil chiziq (ichi bo'sh, qora to'ldirish yo'q).
+    assert!(red > 300, "{red}");
+    assert!(other < red / 10, "{other} {red}");
+}

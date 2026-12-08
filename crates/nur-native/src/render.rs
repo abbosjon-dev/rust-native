@@ -72,6 +72,7 @@ fn anonymous(parent: &Style) -> Style {
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
         small_caps: parent.small_caps,
+        text_stroke: parent.text_stroke,
         list_inside: parent.list_inside,
         bar_colors: parent.bar_colors,
         thin_scrollbar: parent.thin_scrollbar,
@@ -3323,7 +3324,7 @@ impl Painter<'_> {
                 }
             }
         }
-        if !color.is_visible() {
+        if !color.is_visible() && s.text_stroke.0 <= 0.0 {
             return;
         }
         if let Some(sh) = s.text_shadow.filter(|sh| sh.color.a > 0.0) {
@@ -3361,6 +3362,21 @@ impl Painter<'_> {
             color,
             clip,
         );
+        // `-webkit-text-stroke`: harf chegaralari bo'ylab chiziq.
+        if s.text_stroke.0 > 0.0
+            && let Some(m) = self.fonts.text_mask(
+                text,
+                self.dx(x),
+                by,
+                size,
+                (bold, s.italic),
+                s.letter_spacing * k,
+            )
+        {
+            let ink = s.text_stroke.1.unwrap_or(s.color).with_alpha(opacity);
+            let ring = crate::raster::outline(&m, s.text_stroke.0 * k);
+            self.canvas.fill_mask_at(&ring, 0, 0, ink, clip);
+        }
     }
 }
 

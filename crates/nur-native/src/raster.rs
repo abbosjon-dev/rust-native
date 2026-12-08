@@ -692,6 +692,51 @@ fn line(acc: &mut [f32], stride: usize, h: usize, p0: Point, p1: Point) {
 
 /// Niqobni xiralashtiradi: uch marta "box blur" — Gauss taqsimotiga yaqin.
 /// `sigma` — piksellarda. Niqob chetlari xiralik uchun kengaytiriladi.
+/// Shakl chegarasi bo'ylab `width` qalinlikdagi chiziq (morfologik gradient:
+/// kengaytirilgan minus toraytirilgan niqob) — `-webkit-text-stroke` uchun.
+pub fn outline(m: &Mask, width: f32) -> Mask {
+    let r = (width / 2.0).max(0.25);
+    let ri = r.ceil() as i32;
+    let pad = ri as usize + 1;
+    let (w, h) = (m.w + 2 * pad, m.h + 2 * pad);
+    let get = |x: i32, y: i32| -> f32 {
+        let (x, y) = (x - pad as i32, y - pad as i32);
+        if x < 0 || y < 0 || x >= m.w as i32 || y >= m.h as i32 {
+            0.0
+        } else {
+            m.data[y as usize * m.w + x as usize]
+        }
+    };
+    let mut disc = Vec::new();
+    for dy in -ri..=ri {
+        for dx in -ri..=ri {
+            let cov = (r + 1.0 - ((dx * dx + dy * dy) as f32).sqrt()).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                disc.push((dx, dy, cov));
+            }
+        }
+    }
+    let mut data = vec![0.0f32; w * h];
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let (mut hi, mut lo) = (0.0f32, 1.0f32);
+            for &(dx, dy, cov) in &disc {
+                let v = get(x + dx, y + dy);
+                hi = hi.max(v * cov);
+                lo = lo.min(1.0 - (1.0 - v) * cov);
+            }
+            data[y as usize * w + x as usize] = (hi - lo).max(0.0);
+        }
+    }
+    Mask {
+        x: m.x - pad as i32,
+        y: m.y - pad as i32,
+        w,
+        h,
+        data,
+    }
+}
+
 pub fn blur(m: &Mask, sigma: f32) -> Mask {
     let r = ((sigma * 0.94).round() as usize).max(1);
     let pad = 3 * r + 1;

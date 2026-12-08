@@ -1022,6 +1022,8 @@ pub struct Style {
     pub deco: u8,
     /// `text-decoration-thickness` (0 — shrift o'lchamidan).
     pub deco_thick: f32,
+    /// `-webkit-text-stroke`: qalinlik va rang (`None` — `currentColor`).
+    pub text_stroke: (f32, Option<Color>),
     /// `font-variant-caps`: 1 — small-caps, 2 — all-small-caps.
     pub small_caps: u8,
     /// `text-underline-offset` (`None` — avtomatik).
@@ -1265,6 +1267,7 @@ impl Style {
             deco_thick: 0.0,
             deco_offset: None,
             small_caps: 0,
+            text_stroke: (0.0, None),
             list_inside: false,
             bar_colors: None,
             thin_scrollbar: false,
@@ -1449,6 +1452,7 @@ pub fn compute(
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
         small_caps: parent.small_caps,
+        text_stroke: parent.text_stroke,
         list_inside: parent.list_inside,
         bar_colors: parent.bar_colors,
         thin_scrollbar: parent.thin_scrollbar,
@@ -1713,7 +1717,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 199] = [
+const PROPERTIES: [&str; 202] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1724,6 +1728,9 @@ const PROPERTIES: [&str; 199] = [
     "-webkit-mask",
     "-webkit-mask-image",
     "-webkit-text-fill-color",
+    "-webkit-text-stroke",
+    "-webkit-text-stroke-color",
+    "-webkit-text-stroke-width",
     "-webkit-user-select",
     "accent-color",
     "align-content",
@@ -2328,6 +2335,23 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "border-bottom-left-radius" => set_radius(s, 3, len(v)),
         "background" => background(s, v, env),
         "background-clip" | "-webkit-background-clip" => s.bg_clip_text = v.trim() == "text",
+        "-webkit-text-stroke" | "text-stroke" => {
+            s.text_stroke = (0.0, None);
+            for t in tokens(v) {
+                if let Some(c) = parse_color(&t, s.color) {
+                    s.text_stroke.1 = Some(c);
+                } else {
+                    s.text_stroke.0 = match t.as_str() {
+                        "thin" => 1.0,
+                        "medium" => 3.0,
+                        "thick" => 5.0,
+                        _ => len(&t).or0(0.0),
+                    };
+                }
+            }
+        }
+        "-webkit-text-stroke-width" => s.text_stroke.0 = len(v).or0(0.0),
+        "-webkit-text-stroke-color" => s.text_stroke.1 = parse_color(v, s.color),
         "-webkit-text-fill-color" => {
             s.text_fill = if v == "currentcolor" || v == "currentColor" {
                 None

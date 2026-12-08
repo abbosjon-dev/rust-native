@@ -655,6 +655,7 @@ Konteyner birliklari: `cqw`/`cqi`, `cqh`/`cqb`, `cqmin`/`cqmax` (eng yaqin konte
 `list-style-position: inside` (marker birinchi qatorda matn bilan), `text-underline-offset`, `scrollbar-color: tutqich trek` va `scrollbar-width: thin`.
 `grid-auto-flow: column` (elementlar ustun bo'yicha, yangi ustunlar `grid-auto-columns` o'lchamida qo'shiladi).
 `font-variant: small-caps` / `font-variant-caps: all-small-caps` — kichik harflar kichraytirilgan bosh harflar bilan.
+`-webkit-text-stroke: 2px rang` (`-width`, `-color`) — harf chegaralari bo'ylab chiziq; `color: transparent` bilan ichi bo'sh matn.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi
