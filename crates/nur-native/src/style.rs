@@ -2115,15 +2115,320 @@ pub fn parse_color(v: &str, current: Color) -> Option<Color> {
         };
         return Some(a.mix(b, 1.0 - wa));
     }
-    match v {
-        "transparent" => Some(Color::TRANSPARENT),
-        "currentcolor" | "currentColor" => Some(current),
-        "white" => Some(Color::WHITE),
-        "black" => Some(Color::BLACK),
-        "red" => Some(Color::rgb(255, 0, 0)),
-        "gray" | "grey" => Some(Color::rgb(128, 128, 128)),
-        _ => None,
+    if let Some((name, rest)) = v.split_once('(')
+        && let Some(inner) = rest.strip_suffix(')')
+        && let Some(c) = color_function(&name.trim().to_ascii_lowercase(), inner)
+    {
+        return Some(c);
     }
+    let lower = v.to_ascii_lowercase();
+    match lower.as_str() {
+        "transparent" => Some(Color::TRANSPARENT),
+        "currentcolor" => Some(current),
+        name => NAMED.binary_search_by(|(n, _)| n.cmp(&name)).ok().map(|i| {
+            let x = NAMED[i].1;
+            Color::rgb((x >> 16) as u8, (x >> 8) as u8, x as u8)
+        }),
+    }
+}
+
+/// CSS nomli ranglari (alifbo tartibida — ikkilik qidiruv uchun).
+const NAMED: [(&str, u32); 148] = [
+    ("aliceblue", 0xf0f8ff),
+    ("antiquewhite", 0xfaebd7),
+    ("aqua", 0x00ffff),
+    ("aquamarine", 0x7fffd4),
+    ("azure", 0xf0ffff),
+    ("beige", 0xf5f5dc),
+    ("bisque", 0xffe4c4),
+    ("black", 0x000000),
+    ("blanchedalmond", 0xffebcd),
+    ("blue", 0x0000ff),
+    ("blueviolet", 0x8a2be2),
+    ("brown", 0xa52a2a),
+    ("burlywood", 0xdeb887),
+    ("cadetblue", 0x5f9ea0),
+    ("chartreuse", 0x7fff00),
+    ("chocolate", 0xd2691e),
+    ("coral", 0xff7f50),
+    ("cornflowerblue", 0x6495ed),
+    ("cornsilk", 0xfff8dc),
+    ("crimson", 0xdc143c),
+    ("cyan", 0x00ffff),
+    ("darkblue", 0x00008b),
+    ("darkcyan", 0x008b8b),
+    ("darkgoldenrod", 0xb8860b),
+    ("darkgray", 0xa9a9a9),
+    ("darkgreen", 0x006400),
+    ("darkgrey", 0xa9a9a9),
+    ("darkkhaki", 0xbdb76b),
+    ("darkmagenta", 0x8b008b),
+    ("darkolivegreen", 0x556b2f),
+    ("darkorange", 0xff8c00),
+    ("darkorchid", 0x9932cc),
+    ("darkred", 0x8b0000),
+    ("darksalmon", 0xe9967a),
+    ("darkseagreen", 0x8fbc8f),
+    ("darkslateblue", 0x483d8b),
+    ("darkslategray", 0x2f4f4f),
+    ("darkslategrey", 0x2f4f4f),
+    ("darkturquoise", 0x00ced1),
+    ("darkviolet", 0x9400d3),
+    ("deeppink", 0xff1493),
+    ("deepskyblue", 0x00bfff),
+    ("dimgray", 0x696969),
+    ("dimgrey", 0x696969),
+    ("dodgerblue", 0x1e90ff),
+    ("firebrick", 0xb22222),
+    ("floralwhite", 0xfffaf0),
+    ("forestgreen", 0x228b22),
+    ("fuchsia", 0xff00ff),
+    ("gainsboro", 0xdcdcdc),
+    ("ghostwhite", 0xf8f8ff),
+    ("gold", 0xffd700),
+    ("goldenrod", 0xdaa520),
+    ("gray", 0x808080),
+    ("green", 0x008000),
+    ("greenyellow", 0xadff2f),
+    ("grey", 0x808080),
+    ("honeydew", 0xf0fff0),
+    ("hotpink", 0xff69b4),
+    ("indianred", 0xcd5c5c),
+    ("indigo", 0x4b0082),
+    ("ivory", 0xfffff0),
+    ("khaki", 0xf0e68c),
+    ("lavender", 0xe6e6fa),
+    ("lavenderblush", 0xfff0f5),
+    ("lawngreen", 0x7cfc00),
+    ("lemonchiffon", 0xfffacd),
+    ("lightblue", 0xadd8e6),
+    ("lightcoral", 0xf08080),
+    ("lightcyan", 0xe0ffff),
+    ("lightgoldenrodyellow", 0xfafad2),
+    ("lightgray", 0xd3d3d3),
+    ("lightgreen", 0x90ee90),
+    ("lightgrey", 0xd3d3d3),
+    ("lightpink", 0xffb6c1),
+    ("lightsalmon", 0xffa07a),
+    ("lightseagreen", 0x20b2aa),
+    ("lightskyblue", 0x87cefa),
+    ("lightslategray", 0x778899),
+    ("lightslategrey", 0x778899),
+    ("lightsteelblue", 0xb0c4de),
+    ("lightyellow", 0xffffe0),
+    ("lime", 0x00ff00),
+    ("limegreen", 0x32cd32),
+    ("linen", 0xfaf0e6),
+    ("magenta", 0xff00ff),
+    ("maroon", 0x800000),
+    ("mediumaquamarine", 0x66cdaa),
+    ("mediumblue", 0x0000cd),
+    ("mediumorchid", 0xba55d3),
+    ("mediumpurple", 0x9370db),
+    ("mediumseagreen", 0x3cb371),
+    ("mediumslateblue", 0x7b68ee),
+    ("mediumspringgreen", 0x00fa9a),
+    ("mediumturquoise", 0x48d1cc),
+    ("mediumvioletred", 0xc71585),
+    ("midnightblue", 0x191970),
+    ("mintcream", 0xf5fffa),
+    ("mistyrose", 0xffe4e1),
+    ("moccasin", 0xffe4b5),
+    ("navajowhite", 0xffdead),
+    ("navy", 0x000080),
+    ("oldlace", 0xfdf5e6),
+    ("olive", 0x808000),
+    ("olivedrab", 0x6b8e23),
+    ("orange", 0xffa500),
+    ("orangered", 0xff4500),
+    ("orchid", 0xda70d6),
+    ("palegoldenrod", 0xeee8aa),
+    ("palegreen", 0x98fb98),
+    ("paleturquoise", 0xafeeee),
+    ("palevioletred", 0xdb7093),
+    ("papayawhip", 0xffefd5),
+    ("peachpuff", 0xffdab9),
+    ("peru", 0xcd853f),
+    ("pink", 0xffc0cb),
+    ("plum", 0xdda0dd),
+    ("powderblue", 0xb0e0e6),
+    ("purple", 0x800080),
+    ("rebeccapurple", 0x663399),
+    ("red", 0xff0000),
+    ("rosybrown", 0xbc8f8f),
+    ("royalblue", 0x4169e1),
+    ("saddlebrown", 0x8b4513),
+    ("salmon", 0xfa8072),
+    ("sandybrown", 0xf4a460),
+    ("seagreen", 0x2e8b57),
+    ("seashell", 0xfff5ee),
+    ("sienna", 0xa0522d),
+    ("silver", 0xc0c0c0),
+    ("skyblue", 0x87ceeb),
+    ("slateblue", 0x6a5acd),
+    ("slategray", 0x708090),
+    ("slategrey", 0x708090),
+    ("snow", 0xfffafa),
+    ("springgreen", 0x00ff7f),
+    ("steelblue", 0x4682b4),
+    ("tan", 0xd2b48c),
+    ("teal", 0x008080),
+    ("thistle", 0xd8bfd8),
+    ("tomato", 0xff6347),
+    ("turquoise", 0x40e0d0),
+    ("violet", 0xee82ee),
+    ("wheat", 0xf5deb3),
+    ("white", 0xffffff),
+    ("whitesmoke", 0xf5f5f5),
+    ("yellow", 0xffff00),
+    ("yellowgreen", 0x9acd32),
+];
+
+/// `hsl() hwb() lab() lch() oklab() oklch()` (vergul yoki bo'shliq bilan, `/ alfa`).
+fn color_function(name: &str, inner: &str) -> Option<Color> {
+    let cleaned = inner.replace([',', '/'], " ");
+    let p: Vec<&str> = cleaned.split_whitespace().collect();
+    if p.len() < 3 {
+        return None;
+    }
+    // Son yoki foiz (`full` — 100% qiymati); `none` — 0.
+    let num = |s: &str, full: f32| -> Option<f32> {
+        if s == "none" {
+            return Some(0.0);
+        }
+        match s.strip_suffix('%') {
+            Some(pc) => pc.parse::<f32>().ok().map(|x| x / 100.0 * full),
+            None => s.parse::<f32>().ok(),
+        }
+    };
+    let hue = |s: &str| -> Option<f32> {
+        let (n, k) = if let Some(x) = s.strip_suffix("deg") {
+            (x, 1.0)
+        } else if let Some(x) = s.strip_suffix("grad") {
+            (x, 0.9)
+        } else if let Some(x) = s.strip_suffix("rad") {
+            (x, 180.0 / std::f32::consts::PI)
+        } else if let Some(x) = s.strip_suffix("turn") {
+            (x, 360.0)
+        } else {
+            (s, 1.0)
+        };
+        if n == "none" {
+            return Some(0.0);
+        }
+        n.parse::<f32>().ok().map(|x| (x * k).rem_euclid(360.0))
+    };
+    let alpha = p.get(3).and_then(|a| number_or_pct(a)).unwrap_or(1.0);
+    let (r, g, b) = match name {
+        "hsl" | "hsla" => {
+            let (h, sat, l) = (
+                hue(p[0])?,
+                num(p[1], 100.0)? / 100.0,
+                num(p[2], 100.0)? / 100.0,
+            );
+            hsl_rgb(h, sat.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
+        }
+        "hwb" => {
+            let (h, w, bl) = (
+                hue(p[0])?,
+                num(p[1], 100.0)? / 100.0,
+                num(p[2], 100.0)? / 100.0,
+            );
+            if w + bl >= 1.0 {
+                let g = w / (w + bl);
+                (g, g, g)
+            } else {
+                let (r, g, b) = hsl_rgb(h, 1.0, 0.5);
+                let f = |c: f32| c * (1.0 - w - bl) + w;
+                (f(r), f(g), f(b))
+            }
+        }
+        "oklab" | "oklch" => {
+            let l = num(p[0], 1.0)?;
+            let (a, b) = if name == "oklab" {
+                (num(p[1], 0.4)?, num(p[2], 0.4)?)
+            } else {
+                let (c, h) = (num(p[1], 0.4)?, hue(p[2])?.to_radians());
+                (c * h.cos(), c * h.sin())
+            };
+            let l_ = (l + 0.396_337_8 * a + 0.215_803_76 * b).powi(3);
+            let m_ = (l - 0.105_561_35 * a - 0.063_854_17 * b).powi(3);
+            let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+            (
+                4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_,
+                -1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_38 * s_,
+                -0.004_196_086 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_,
+            )
+                .map_gamma()
+        }
+        "lab" | "lch" => {
+            let l = num(p[0], 100.0)?;
+            let (a, b) = if name == "lab" {
+                (num(p[1], 125.0)?, num(p[2], 125.0)?)
+            } else {
+                let (c, h) = (num(p[1], 150.0)?, hue(p[2])?.to_radians());
+                (c * h.cos(), c * h.sin())
+            };
+            // CIE Lab (D50) → XYZ → chiziqli sRGB.
+            let (eps, kappa) = (216.0 / 24389.0, 24389.0 / 27.0);
+            let fy = (l + 16.0) / 116.0;
+            let (fx, fz) = (fy + a / 500.0, fy - b / 200.0);
+            let inv = |t: f32| {
+                if t.powi(3) > eps {
+                    t.powi(3)
+                } else {
+                    (116.0 * t - 16.0) / kappa
+                }
+            };
+            let y = if l > kappa * eps {
+                fy.powi(3)
+            } else {
+                l / kappa
+            };
+            let (x, z) = (inv(fx) * 0.964_22, inv(fz) * 0.825_21);
+            (
+                3.133_856 * x - 1.616_866_7 * y - 0.490_614_6 * z,
+                -0.978_768_4 * x + 1.916_141_5 * y + 0.033_454 * z,
+                0.071_945_3 * x - 0.228_991_4 * y + 1.405_242_7 * z,
+            )
+                .map_gamma()
+        }
+        _ => return None,
+    };
+    let ch = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Some(Color {
+        r: ch(r),
+        g: ch(g),
+        b: ch(b),
+        a: alpha.clamp(0.0, 1.0),
+    })
+}
+
+/// Chiziqli sRGB → gamma kodlangan.
+trait Gamma {
+    fn map_gamma(self) -> (f32, f32, f32);
+}
+
+impl Gamma for (f32, f32, f32) {
+    fn map_gamma(self) -> (f32, f32, f32) {
+        let g = |x: f32| {
+            if x.abs() <= 0.003_130_8 {
+                12.92 * x
+            } else {
+                x.signum() * (1.055 * x.abs().powf(1.0 / 2.4) - 0.055)
+            }
+        };
+        (g(self.0), g(self.1), g(self.2))
+    }
+}
+
+fn hsl_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
+    let f = |n: f32| {
+        let k = (n + h / 30.0) % 12.0;
+        let a = s * l.min(1.0 - l);
+        l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+    };
+    (f(0.0), f(8.0), f(4.0))
 }
 
 #[cfg(test)]
@@ -2144,6 +2449,20 @@ mod tests {
         assert!((c.a - 0.4).abs() < 1e-4);
         let c = parse_color("color-mix(in srgb, #ffffff 50%, #000000)", Color::BLACK).unwrap();
         assert_eq!(c.r, 128);
+        let rgb = |v: &str| parse_color(v, Color::BLACK).map(|c| (c.r, c.g, c.b));
+        assert_eq!(rgb("RebeccaPurple"), Some((0x66, 0x33, 0x99)));
+        assert_eq!(rgb("tomato"), Some((255, 99, 71)));
+        assert_eq!(rgb("hsl(120, 100%, 25%)"), Some((0, 128, 0)));
+        assert_eq!(rgb("hsl(0.5turn 100% 50%)"), Some((0, 255, 255)));
+        assert_eq!(rgb("hwb(0 0% 0%)"), Some((255, 0, 0)));
+        assert_eq!(rgb("hwb(90 50% 50%)"), Some((128, 128, 128)));
+        assert_eq!(rgb("oklch(62.8% 0.2577 29.23)"), Some((255, 0, 0)));
+        assert_eq!(rgb("oklab(1 0 0)"), Some((255, 255, 255)));
+        let lab = rgb("lab(54.29 80.82 69.89)").unwrap();
+        assert!(lab.0 > 250 && lab.1 < 10 && lab.2 < 10, "{lab:?}");
+        let c = parse_color("hsl(240 100% 50% / 25%)", Color::BLACK).unwrap();
+        assert!((c.a - 0.25).abs() < 1e-4 && c.b == 255);
+        assert_eq!(parse_color("nocolor", Color::BLACK), None);
     }
 
     #[test]

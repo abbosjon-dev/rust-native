@@ -582,6 +582,8 @@ Selektorlar: `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:first/last
 `:read-only`/`:read-write` — mavzudagi `body:has(.nur-dialog-layer)` ham endi vebdagidek ishlaydi.
 `@media`: `min/max-width/height` (px, em), `orientation`, `aspect-ratio`, `hover`/`pointer`, oraliq yozuvi
 `(400px < width <= 800px)`, `not`/`only`, `print` (mos kelmaydi), vergul — "yoki"; oyna balandligi o'zgarsa qayta hisoblanadi.
+Ranglar: `#rgb[a]`, `rgb()`, `hsl()`, `hwb()`, `lab()`/`lch()` (D50), `oklab()`/`oklch()`, `color-mix()`,
+barcha 148 nomli rang (katta-kichik harf farqsiz), `currentColor`, `transparent`.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
 — tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
 Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.
