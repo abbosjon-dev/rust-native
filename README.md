@@ -595,6 +595,8 @@ istalgan sondagi to'xtash, ikki o'rinli to'xtash (`red 0 25%`), o'rinsizlari ten
 Ramka: har tomon rangi (`border-color: a b c d`, `border-left-color`, `border-top-width`…) — tomonlar burchak
 diagonali bo'yicha ajraladi, radius bilan ham.
 `outline-style: solid | dashed | dotted | double`, `outline-width`, `outline-color` alohida ham.
+`scroll-snap-type: x | y | both [mandatory]` + bolalarda `scroll-snap-align: start | center | end` — g'ildirak,
+klaviatura, inersiya va gorizontal aylantirish snap nuqtalariga tortiladi (`mandatory` — har harakat keyingi elementga).
 `::before`/`::after` `content`: bir nechta satr, `"\2022 "` kabi escape'lar, `attr(data-x)`, `open-quote`/`close-quote`.
 Ro'yxat markerlari: `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower/upper-alpha`, `lower/upper-roman`,
 `lower-greek`; `<ol type="a|A|i|I">`, `start`, `reversed`, `<li value>`.

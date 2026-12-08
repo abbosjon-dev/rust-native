@@ -924,6 +924,10 @@ pub struct Style {
     pub scroll_x: bool,
     /// `scrollbar-width: none`.
     pub no_scrollbar: bool,
+    /// `scroll-snap-type`: 1-bit — x, 2-bit — y; 4-bit — `mandatory`.
+    pub snap: u8,
+    /// `scroll-snap-align`: 0 yo'q, 1 start, 2 center, 3 end.
+    pub snap_align: u8,
     /// `position: sticky` (joylashuvi `relative` kabi, chizishda yopishadi).
     pub sticky: bool,
     pub hidden: bool,
@@ -1119,6 +1123,8 @@ impl Style {
             scroll: false,
             scroll_x: false,
             no_scrollbar: false,
+            snap: 0,
+            snap_align: 0,
             sticky: false,
             hidden: false,
             pointer_events: true,
@@ -1521,7 +1527,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 140] = [
+const PROPERTIES: [&str; 155] = [
     "-webkit-appearance",
     "-webkit-backdrop-filter",
     "-webkit-clip-path",
@@ -1544,18 +1550,26 @@ const PROPERTIES: [&str; 140] = [
     "background-size",
     "border",
     "border-bottom",
+    "border-bottom-color",
     "border-bottom-left-radius",
     "border-bottom-right-radius",
+    "border-bottom-width",
     "border-collapse",
     "border-color",
     "border-left",
+    "border-left-color",
+    "border-left-width",
     "border-radius",
     "border-right",
+    "border-right-color",
+    "border-right-width",
     "border-spacing",
     "border-style",
     "border-top",
+    "border-top-color",
     "border-top-left-radius",
     "border-top-right-radius",
+    "border-top-width",
     "border-width",
     "bottom",
     "box-shadow",
@@ -1621,7 +1635,10 @@ const PROPERTIES: [&str; 140] = [
     "opacity",
     "order",
     "outline",
+    "outline-color",
     "outline-offset",
+    "outline-style",
+    "outline-width",
     "overflow",
     "overflow-x",
     "overflow-y",
@@ -1641,11 +1658,14 @@ const PROPERTIES: [&str; 140] = [
     "rotate",
     "row-gap",
     "scale",
+    "scroll-snap-align",
+    "scroll-snap-type",
     "scrollbar-width",
     "text-align",
     "text-decoration",
     "text-decoration-color",
     "text-decoration-line",
+    "text-decoration-style",
     "text-decoration-thickness",
     "text-indent",
     "text-overflow",
@@ -1653,6 +1673,7 @@ const PROPERTIES: [&str; 140] = [
     "text-transform",
     "top",
     "transform",
+    "transform-origin",
     "transition",
     "translate",
     "user-select",
@@ -2065,6 +2086,26 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "opacity" => s.opacity = number_or_pct(v).unwrap_or(1.0),
         "scrollbar-width" => s.no_scrollbar = v == "none",
+        "scroll-snap-type" => {
+            s.snap = 0;
+            for t in v.split_whitespace() {
+                s.snap |= match t {
+                    "x" | "inline" => 1,
+                    "y" | "block" => 2,
+                    "both" => 3,
+                    "mandatory" => 4,
+                    _ => 0,
+                };
+            }
+        }
+        "scroll-snap-align" => {
+            s.snap_align = match v.split_whitespace().next() {
+                Some("start") => 1,
+                Some("center") => 2,
+                Some("end") => 3,
+                _ => 0,
+            }
+        }
         "resize" => s.resize_y = matches!(v, "vertical" | "both" | "block"),
         "backdrop-filter" | "-webkit-backdrop-filter" => {
             // Funksiyalar ro'yxati: `saturate(1.6) blur(16px)`.

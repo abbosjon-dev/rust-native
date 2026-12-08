@@ -194,6 +194,8 @@ struct St {
     /// Gorizontal: siljishlar va (kontent kengligi, ko'rinish kengligi).
     scroll_x: HashMap<NodeId, f32>,
     extents_x: HashMap<NodeId, (f32, f32)>,
+    /// `scroll-snap`: aylanuvchi element → (y nuqtalari, x nuqtalari, mandatory).
+    snaps: HashMap<NodeId, (Vec<f32>, Vec<f32>, bool)>,
     dirty: bool,
     logs: Vec<(LogLevel, String)>,
     saved: Vec<(String, String)>,
@@ -374,6 +376,7 @@ impl NativeBackend {
                 extents: HashMap::new(),
                 scroll_x: HashMap::new(),
                 extents_x: HashMap::new(),
+                snaps: HashMap::new(),
                 dirty: true,
                 logs: Vec::new(),
                 saved: Vec::new(),
@@ -610,6 +613,8 @@ impl NativeBackend {
             *off = off.clamp(0.0, max);
         }
         st.extents_x = extents_x;
+        st.snaps.clear();
+        collect_snaps(&root, &mut st.snaps);
         let bg = page_background(&root);
         let k = st.k;
         let mut canvas = Canvas::new((vw * k).round() as usize, (vh * k).round() as usize, bg);
@@ -1241,7 +1246,11 @@ impl NativeBackend {
         let mut st = self.st.borrow_mut();
         let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
         let off = st.scroll.get(&node).copied().unwrap_or(0.0);
-        let goal = (off + vy * TAU).clamp(0.0, max);
+        let mut goal = (off + vy * TAU).clamp(0.0, max);
+        if let Some((ys, _, m)) = st.snaps.get(&node) {
+            let view = st.extents.get(&node).map_or(0.0, |e| e.1);
+            goal = snap_point(ys, off, goal, 0.0, *m, view).clamp(0.0, max);
+        }
         if (goal - off).abs() < 0.5 {
             return;
         }
@@ -1280,7 +1289,11 @@ impl NativeBackend {
             .get(&node)
             .map_or(0.0, |(c, v)| (c - v).max(0.0));
         let off = st.scroll_x.get(&node).copied().unwrap_or(0.0);
-        let next = (off + dx).clamp(0.0, max);
+        let mut next = (off + dx).clamp(0.0, max);
+        if let Some((_, xs, m)) = st.snaps.get(&node) {
+            let view = st.extents_x.get(&node).map_or(0.0, |e| e.1);
+            next = snap_point(xs, off, next, dx.signum(), *m, view).clamp(0.0, max);
+        }
         if (next - off).abs() > 0.01 {
             st.scroll_x.insert(node, next);
             st.dirty = true;
@@ -1301,20 +1314,29 @@ impl NativeBackend {
         }
         let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
         let off = st.scroll.get(&node).copied().unwrap_or(0.0);
+        // `scroll-snap`: maqsad eng yaqin (yoki keyingi) snap nuqtasiga tortiladi.
+        let view = st.extents.get(&node).map_or(0.0, |e| e.1);
+        let snaps = st.snaps.get(&node).cloned();
+        let snapped = |from: f32, target: f32| match &snaps {
+            Some((ys, _, m)) if to.is_none() => snap_point(ys, from, target, dy.signum(), *m, view),
+            _ => target,
+        };
         if st.smooth_scroll {
             if st.scroll_goal.is_empty() {
                 st.scroll_step_at = st.now;
             }
             let from = st.scroll_goal.get(&node).copied().unwrap_or(off);
-            let goal = to.unwrap_or(from + dy).clamp(0.0, max);
+            let goal = to
+                .unwrap_or_else(|| snapped(from, from + dy))
+                .clamp(0.0, max);
             if (goal - off).abs() < 0.5 {
                 st.scroll_goal.remove(&node);
             } else {
                 st.scroll_goal.insert(node, goal);
             }
         } else {
-            st.scroll
-                .insert(node, to.unwrap_or(off + dy).clamp(0.0, max));
+            let next = to.unwrap_or_else(|| snapped(off, off + dy)).clamp(0.0, max);
+            st.scroll.insert(node, next);
         }
         st.dirty = true;
     }
@@ -3530,6 +3552,76 @@ fn collect_extents_x(b: &layout::LBox, out: &mut HashMap<NodeId, (f32, f32)>) {
     }
     for c in &b.children {
         collect_extents_x(c, out);
+    }
+}
+
+/// `scroll-snap-type` li elementlar: bolalarning `scroll-snap-align` bo'yicha siljishlari.
+fn collect_snaps(b: &layout::LBox, out: &mut HashMap<NodeId, (Vec<f32>, Vec<f32>, bool)>) {
+    if b.style.snap & 3 != 0
+        && let Some(n) = b.node
+    {
+        let s = &b.style;
+        let (mut ys, mut xs) = (Vec::new(), Vec::new());
+        for c in b.children.iter().filter(|c| c.style.snap_align != 0) {
+            let (top, left) = (s.border[0], s.border[3]);
+            let (vh, vw) = (
+                b.h - s.border[0] - s.border[2],
+                b.w - s.border[1] - s.border[3],
+            );
+            let at = |pos: f32, size: f32, start: f32, view: f32| match c.style.snap_align {
+                2 => pos + size / 2.0 - start - view / 2.0,
+                3 => pos + size - start - view,
+                _ => pos - start,
+            };
+            if s.snap & 2 != 0 {
+                ys.push(at(c.y, c.h, top, vh).max(0.0));
+            }
+            if s.snap & 1 != 0 {
+                xs.push(at(c.x, c.w, left, vw).max(0.0));
+            }
+        }
+        ys.sort_by(f32::total_cmp);
+        xs.sort_by(f32::total_cmp);
+        out.insert(n, (ys, xs, s.snap & 4 != 0));
+    }
+    for c in &b.children {
+        collect_snaps(c, out);
+    }
+}
+
+/// Snap: `mandatory` — harakat yo'nalishidagi keyingi nuqta; `proximity` — yaqin bo'lsa eng
+/// yaqini (ko'rinish balandligining 30% ichida). `dir = 0` — eng yaqini.
+fn snap_point(points: &[f32], from: f32, target: f32, dir: f32, mandatory: bool, view: f32) -> f32 {
+    if points.is_empty() {
+        return target;
+    }
+    let nearest = points
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - target).abs().total_cmp(&(b - target).abs()))
+        .unwrap_or(target);
+    if !mandatory {
+        return if (nearest - target).abs() < view * 0.3 {
+            nearest
+        } else {
+            target
+        };
+    }
+    if dir > 0.0 {
+        points
+            .iter()
+            .copied()
+            .find(|p| *p > from + 0.5)
+            .unwrap_or(target)
+    } else if dir < 0.0 {
+        points
+            .iter()
+            .rev()
+            .copied()
+            .find(|p| *p < from - 0.5)
+            .unwrap_or(target)
+    } else {
+        nearest
     }
 }
 
