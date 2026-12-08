@@ -1329,6 +1329,21 @@ impl NativeBackend {
             "Escape" | "Tab" => {
                 st.popup = None;
             }
+            // Harf: shu harf bilan boshlanadigan keyingi band (brauzerdagidek).
+            k if !pop.menu && k.chars().count() == 1 => {
+                let c = k.chars().next().unwrap_or(' ').to_lowercase().next();
+                let starts = |i: usize| {
+                    pop.items[i]
+                        .trim_start()
+                        .chars()
+                        .next()
+                        .and_then(|f| f.to_lowercase().next())
+                        == c
+                };
+                if let Some(i) = (1..=n).map(|d| (cur + d) % n).find(|i| starts(*i)) {
+                    pop.hover = Some(i);
+                }
+            }
             _ => return true,
         }
         st.dirty = true;
@@ -1590,6 +1605,25 @@ impl NativeBackend {
         let len = chars.len();
         let at = self.caret_in(len);
         let (from, to) = self.selection_in(len).unwrap_or((at, at));
+        // `maxlength`: sig'maydigan qism tashlanadi (brauzerdagidek).
+        let limit = {
+            let st = self.st.borrow();
+            st.dom
+                .attr(target, "maxlength")
+                .and_then(|n| n.trim().parse::<usize>().ok())
+        };
+        let clipped: String;
+        let insert = match limit {
+            Some(n) => {
+                let room = n.saturating_sub(len - (to - from));
+                clipped = insert.chars().take(room).collect();
+                if clipped.is_empty() && from == to {
+                    return;
+                }
+                clipped.as_str()
+            }
+            None => insert,
+        };
         chars.splice(from..to, insert.chars());
         let new: String = chars.into_iter().collect();
         {

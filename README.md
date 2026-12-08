@@ -526,7 +526,9 @@ Wayland'da — kompozitor kursorlari (`wp_cursor_shape_v1`), u bo'lmasa o'zimiz 
 rasmlar; o'z sarlavhamiz chetlarida o'lcham o'zgartirish kursorlari.
 
 `<select>` bosilganda o'zimiz chizgan ochiladigan ro'yxat chiqadi (sichqoncha, ↑/↓,
-Enter, Escape; tashqarida bosish yopadi).
+Enter, Escape; tashqarida bosish yopadi). Ochiq ro'yxatda harf bosilsa, shu harf
+bilan boshlanadigan keyingi bandga o'tadi. `maxlength` native'da ham ishlaydi:
+ortiqcha belgi yozilmaydi, qo'yilgan (paste) matn sig'ganicha qisqartiriladi.
 
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,

@@ -96,6 +96,11 @@ fn add_toggle_open_and_back() {
         "tashqi bosish sahifaga o'tmadi"
     );
     assert_eq!(h.backend.selected_option(select).as_deref(), Some("Oddiy"));
+    // Harf bilan sakrash: "p" — "Past", Enter tanlaydi.
+    assert!(h.click_text("Oddiy"));
+    h.backend.key("p", Some('p'), false, false);
+    h.backend.key("Enter", None, false, false);
+    assert_eq!(h.backend.selected_option(select).as_deref(), Some("Past"));
     shot(&h, "06-after-select");
     // Klaviatura: Escape → orqaga emas; "Orqaga" tugmasi.
     let logs = h.backend.logs();
@@ -938,4 +943,26 @@ fn drag_selection_autoscrolls_textarea() {
     h.render();
     assert_eq!(b.scroll_of(area), scrolled);
     assert!(!b.is_animating());
+}
+
+#[test]
+fn maxlength_limits_typing_and_paste() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    let input = b.focused().expect("autofocus");
+    let long = "a".repeat(195);
+    b.type_text(&long);
+    b.type_text("bcdefghij");
+    assert_eq!(b.value_of(input).chars().count(), 200, "MAX_TITLE");
+    assert!(b.value_of(input).ends_with("abcdef"));
+    // Qo'yish ham qirqiladi; belgilangan qism o'rniga sig'ganicha.
+    b.key("ArrowLeft", None, true, false);
+    b.key("ArrowLeft", None, true, false);
+    b.paste_text("XYZW");
+    assert_eq!(b.value_of(input).chars().count(), 200);
+    assert!(
+        b.value_of(input).ends_with("abcdXY"),
+        "{}",
+        b.value_of(input)
+    );
 }
