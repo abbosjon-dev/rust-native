@@ -561,6 +561,12 @@ o'chiradi). Klaviatura: ↑/↓ — 40 px, Bo'shliq / Shift+Bo'shliq va PageDown
 sahifa, Home/End — boshi/oxiri (fokus matn maydonida emas va element tugmalarni o'zi
 ishlatmasa — masalan, yorliqlar yoki tartiblash tutqichi).
 
+`<input type=date>` (`TextField::date`) bosilganda yoki ↓ bilan sana tanlagich ochiladi:
+oy jadvali (dushanbadan), ‹ › bilan oylar, bugungi kun halqada, tanlangani to'ldirilgan;
+"Bugun" va "Tozalash" tugmalari. Klaviatura: strelkalar — kun/hafta, PageUp/PageDown —
+oy (Shift bilan — yil), Home/End, Enter — tanlash, Escape — yopish. Bo'sh maydonda
+`yyyy-oo-kk` ko'rsatiladi; qiymatni qo'lda yozish ham mumkin.
+
 `title` atributli element (masalan, `IconButton::tooltip`) ustida sichqoncha ~600 ms
 tursa, ostida kichik maslahat yorlig'i chiqadi (joy bo'lmasa — ustida, oyna ichida
 qoladi; qorong'i mavzuda och rangli). Chiqib ketish, g'ildirak yoki bosish uni

@@ -241,7 +241,12 @@ impl Builder<'_> {
         });
         Control::Text {
             value,
-            placeholder: dom.attr(id, "placeholder").unwrap_or("").to_owned(),
+            placeholder: match dom.attr(id, "placeholder") {
+                Some(p) => p.to_owned(),
+                // Sana maydoni: qiymat ko'rinishi (yil-oy-kun).
+                None if dom.attr(id, "type") == Some("date") => "yyyy-oo-kk".to_owned(),
+                None => String::new(),
+            },
             placeholder_color,
             caret,
             selection,
@@ -1956,4 +1961,179 @@ pub fn paint_tooltip(
     p.rrect(&mut path, x, y, w, h, [6.0; 4], false);
     p.canvas.fill_path(&path, bg, clip);
     p.text(&text, x + pad_x, y + pad_y + asc, &style, 1.0, clip);
+}
+
+/// Sana tanlagich paneli (`<input type=date>`).
+pub fn paint_calendar(
+    canvas: &mut Canvas,
+    fonts: &Fonts,
+    k: f32,
+    cal: &crate::calendar::Calendar,
+    style: &Style,
+    accent: Color,
+    dark: bool,
+) {
+    use crate::calendar::{DAYS, HEAD, PAD, Part, WEEK};
+    let empty = HashMap::new();
+    let mut p = Painter {
+        canvas,
+        fonts,
+        k,
+        hits: Vec::new(),
+        focus: None,
+        scroll: &empty,
+        xf: Xf::IDENTITY,
+        text_stops: Vec::new(),
+        ranges: Vec::new(),
+        no_rotate: false,
+        follow: None,
+        text_scroll: Vec::new(),
+        frags: Vec::new(),
+        paras: 0,
+        doc_sel: None,
+    };
+    let clip = p.canvas.full();
+    let Rect { x, y, w, h } = cal.panel;
+    let radius = [16.0; 4];
+    let shadow = Color::rgba(0, 0, 0, if dark { 0.55 } else { 0.18 });
+    let mut sp = Path::new();
+    p.rrect(&mut sp, x, y + 6.0, w, h, radius, false);
+    let wide = Clip {
+        x0: -100_000,
+        y0: -100_000,
+        x1: 100_000,
+        y1: 100_000,
+    };
+    if let Some(mask) = crate::raster::rasterize(&sp, wide) {
+        let blurred = crate::raster::blur(&mask, 9.0 * k);
+        p.canvas.fill_mask_at(&blurred, 0, 0, shadow, clip);
+    }
+    let bg = if dark {
+        Color::rgb(0x1c, 0x1d, 0x24)
+    } else {
+        Color::WHITE
+    };
+    let ink = style.color;
+    let mut outer = Path::new();
+    p.rrect(&mut outer, x, y, w, h, radius, false);
+    p.canvas.fill_path(&outer, ink.with_alpha(0.12), clip);
+    let mut inner = Path::new();
+    p.rrect(
+        &mut inner,
+        x + 1.0,
+        y + 1.0,
+        w - 2.0,
+        h - 2.0,
+        radius.map(|r| r - 1.0),
+        false,
+    );
+    p.canvas.fill_path(&inner, bg, clip);
+
+    let face = fonts.face(false);
+    let text_style = |size: f32, weight: u16, color: Color| {
+        let mut s = style.clone();
+        s.font_size = size;
+        s.weight = weight;
+        s.color = color;
+        s.letter_spacing = 0.0;
+        s
+    };
+    // Matnni qutining o'rtasiga (gorizontal va vertikal) qo'yadi.
+    let centered = |p: &mut Painter, text: &str, r: Rect, s: &Style| {
+        let tw = fonts.measure(text, s.font_size, s.bold(), 0.0);
+        let asc = face.ascender * s.font_size;
+        let desc = -face.descender * s.font_size;
+        let base = r.y + (r.h - (asc + desc)) / 2.0 + asc;
+        p.text(text, r.x + (r.w - tw) / 2.0, base, s, 1.0, clip);
+    };
+    let blob = |p: &mut Painter, r: Rect, rad: f32, color: Color| {
+        let mut path = Path::new();
+        p.rrect(&mut path, r.x, r.y, r.w, r.h, [rad; 4], false);
+        p.canvas.fill_path(&path, color, clip);
+    };
+    let hover = |part: Part| cal.hover == Some(part);
+
+    // Sarlavha: oy va yil, o'qlar.
+    let title = text_style(16.0, 650, ink);
+    let asc = face.ascender * 16.0;
+    let desc = -face.descender * 16.0;
+    let base = y + PAD + 4.0 + (36.0 - (asc + desc)) / 2.0 + asc;
+    p.text(&cal.title(), x + PAD + 8.0, base, &title, 1.0, clip);
+    for (part, dir) in [(Part::Prev, -1.0f32), (Part::Next, 1.0)] {
+        let r = cal.part_rect(part);
+        if hover(part) {
+            blob(&mut p, r, 18.0, ink.with_alpha(0.08));
+        }
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let line = vec![
+            pt((cx - 2.5 * dir) * k, (cy - 5.0) * k),
+            pt((cx + 2.5 * dir) * k, cy * k),
+            pt((cx - 2.5 * dir) * k, (cy + 5.0) * k),
+        ];
+        let chevron = stroke(&[line], 2.0 * k);
+        p.canvas.fill_path(&chevron, ink.with_alpha(0.75), clip);
+    }
+    // Hafta kunlari.
+    let cw = (w - 2.0 * PAD) / 7.0;
+    let wd = text_style(12.0, 600, ink.with_alpha(0.55));
+    for (i, d) in DAYS.iter().enumerate() {
+        let r = Rect {
+            x: x + PAD + i as f32 * cw,
+            y: y + PAD + HEAD,
+            w: cw,
+            h: WEEK,
+        };
+        centered(&mut p, d, r, &wd);
+    }
+    // Kunlar.
+    for d in 1..=cal.days() {
+        let r = cal.part_rect(Part::Day(d));
+        let date = (cal.year, cal.month, d);
+        let dot = Rect {
+            x: r.x + (r.w - 34.0) / 2.0,
+            y: r.y + 1.0,
+            w: 34.0,
+            h: 34.0,
+        };
+        let selected = cal.selected == Some(date);
+        let today = cal.today == date;
+        let color = if selected {
+            blob(&mut p, dot, 17.0, accent);
+            Color::WHITE
+        } else {
+            if hover(Part::Day(d)) {
+                blob(&mut p, dot, 17.0, ink.with_alpha(0.08));
+            } else if cal.cursor == d {
+                blob(&mut p, dot, 17.0, accent.with_alpha(0.12));
+            }
+            if today {
+                // Bugungi kun — halqa.
+                let mut ring = Path::new();
+                p.rrect(&mut ring, dot.x, dot.y, dot.w, dot.h, [17.0; 4], false);
+                p.rrect(
+                    &mut ring,
+                    dot.x + 1.5,
+                    dot.y + 1.5,
+                    dot.w - 3.0,
+                    dot.h - 3.0,
+                    [15.5; 4],
+                    true,
+                );
+                p.canvas.fill_path(&ring, accent, clip);
+                accent
+            } else {
+                ink
+            }
+        };
+        let weight = if selected || today { 650 } else { 450 };
+        centered(&mut p, &d.to_string(), r, &text_style(14.0, weight, color));
+    }
+    // Pastki tugmalar.
+    for (part, label) in [(Part::Clear, "Tozalash"), (Part::Today, "Bugun")] {
+        let r = cal.part_rect(part);
+        if hover(part) {
+            blob(&mut p, r, 10.0, accent.with_alpha(0.1));
+        }
+        centered(&mut p, label, r, &text_style(14.0, 600, accent));
+    }
 }

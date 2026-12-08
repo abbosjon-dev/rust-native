@@ -780,3 +780,60 @@ fn select_and_copy_page_text() {
     h.click_at(cx, cy);
     assert_eq!(b.take_copied(), Some(all));
 }
+
+#[test]
+fn date_picker_calendar() {
+    use nur_native::calendar::Part;
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    add(&h, "Hisobot");
+    h.advance(0);
+    assert!(h.click_text("Hisobot"));
+    h.settle();
+    let date = b.find_by_attr("type", "date").expect("muddat maydoni");
+    let r = b.rect_of(date).expect("ko'rinadi");
+    h.click_at(r.x + 20.0, r.y + r.h / 2.0);
+    assert_eq!(b.calendar_title().as_deref(), Some("Dekabr 2026"));
+    h.render();
+    shot(&h, "20-calendar");
+    // Keyingi oy, keyin 15-kun.
+    let (x, y) = b.calendar_point(Part::Next).expect("o'q");
+    h.click_at(x, y);
+    assert_eq!(b.calendar_title().as_deref(), Some("Yanvar 2027"));
+    let (x, y) = b.calendar_point(Part::Day(15)).expect("kun");
+    h.click_at(x, y);
+    assert_eq!(b.calendar_title(), None, "tanlangach yopiladi");
+    assert_eq!(b.value_of(date), "2027-01-15");
+    // Klaviatura: ↓ ochadi, → bir kun, ↓ bir hafta, Enter tanlaydi.
+    assert_eq!(b.focused(), Some(date));
+    b.key("ArrowDown", None, false, false);
+    assert_eq!(b.calendar_title().as_deref(), Some("Yanvar 2027"));
+    b.key("ArrowRight", None, false, false);
+    b.key("ArrowDown", None, false, false);
+    b.key("Enter", None, false, false);
+    assert_eq!(b.value_of(date), "2027-01-23");
+    // Oy chegarasidan o'tish va Escape.
+    b.key("ArrowDown", None, false, false);
+    b.key("PageDown", None, false, false);
+    assert_eq!(b.calendar_title().as_deref(), Some("Fevral 2027"));
+    b.key("Escape", None, false, false);
+    assert_eq!(b.calendar_title(), None);
+    assert_eq!(b.value_of(date), "2027-01-23");
+    // "Bugun" va "Tozalash".
+    h.advance(1000);
+    h.click_at(r.x + 20.0, r.y + r.h / 2.0);
+    let (x, y) = b.calendar_point(Part::Today).expect("bugun");
+    h.click_at(x, y);
+    assert_eq!(b.value_of(date), "2026-12-08");
+    h.advance(1000);
+    h.click_at(r.x + 20.0, r.y + r.h / 2.0);
+    let (x, y) = b.calendar_point(Part::Clear).expect("tozalash");
+    h.click_at(x, y);
+    assert_eq!(b.value_of(date), "");
+    // Tashqarida bosish — yopadi, qiymat o'zgarmaydi.
+    h.advance(1000);
+    h.click_at(r.x + 20.0, r.y + r.h / 2.0);
+    assert!(b.calendar_title().is_some());
+    h.click_at(5.0, 5.0);
+    assert_eq!(b.calendar_title(), None);
+}

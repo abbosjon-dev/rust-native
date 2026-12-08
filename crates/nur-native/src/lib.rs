@@ -19,6 +19,7 @@
 
 pub mod anim;
 pub mod bidi;
+pub mod calendar;
 pub mod css;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub mod deco;
@@ -157,6 +158,8 @@ struct St {
     tooltip: Option<(NodeId, u64, bool)>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
     tip_suppressed: Option<NodeId>,
+    /// Ochiq sana tanlagich.
+    calendar: Option<calendar::Calendar>,
     /// Sahifa matni: chizilgan bo'laklar, belgilash (boshlanish, oxir) va sudrash.
     frags: Vec<render::TextFrag>,
     doc_sel: Option<((usize, usize), (usize, usize))>,
@@ -311,6 +314,7 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 tooltip: None,
                 tip_suppressed: None,
+                calendar: None,
                 frags: Vec::new(),
                 doc_sel: None,
                 doc_drag: false,
@@ -598,6 +602,22 @@ impl NativeBackend {
                 },
             );
         }
+        if st
+            .calendar
+            .as_ref()
+            .is_some_and(|c| st.focus != Some(c.field) || !hits.iter().any(|h| h.node == c.field))
+        {
+            st.calendar = None;
+        }
+        if let Some(cal) = &st.calendar {
+            let style = style_chain(&builder, cal.field);
+            let accent = style
+                .vars
+                .get("--nur-primary")
+                .and_then(|v| style::parse_color(&style::substitute(v, &style.vars), style.color))
+                .unwrap_or(Color::rgb(0x63, 0x66, 0xf1));
+            render::paint_calendar(&mut canvas, fonts, k, cal, &style, accent, st.dark);
+        }
         if let Some((node, _, true)) = st.tooltip {
             let text = st.dom.attr(node, "title").unwrap_or("").trim().to_string();
             let anchor = ancestors(&st.dom, node)
@@ -647,6 +667,25 @@ impl NativeBackend {
     }
 
     pub fn pointer_move(&self, x: f32, y: f32) {
+        {
+            let mut st = self.st.borrow_mut();
+            if let Some(cal) = &mut st.calendar {
+                let part = cal.hit(x, y);
+                let inside = cal.contains(x, y);
+                if part != cal.hover {
+                    cal.hover = part;
+                    st.dirty = true;
+                }
+                if inside {
+                    st.cursor = if part.is_some() {
+                        style::Cursor::Pointer
+                    } else {
+                        style::Cursor::Default
+                    };
+                    return;
+                }
+            }
+        }
         {
             let mut st = self.st.borrow_mut();
             if let Some(pop) = &mut st.popup {
@@ -761,6 +800,9 @@ impl NativeBackend {
 
     pub fn pointer_down(&self, x: f32, y: f32) {
         self.hide_tip(true);
+        if self.calendar_pointer(x, y) {
+            return;
+        }
         {
             // Ochiq ro'yxat: tashqarida bosish uni yopadi (bosish sahifaga o'tmaydi).
             let mut st = self.st.borrow_mut();
@@ -813,6 +855,11 @@ impl NativeBackend {
             st.dom.closest(target, |n| st.dom.is_focusable(n))
         };
         self.set_focus(focusable, false);
+        if let Some(f) = focusable
+            && self.is_date(f)
+        {
+            self.open_calendar(f);
+        }
         // Slayder: bosilgan joyga o'tadi va sudrash boshlanadi.
         let is_range = {
             let st = self.st.borrow();
@@ -980,6 +1027,10 @@ impl NativeBackend {
 
     pub fn wheel(&self, x: f32, y: f32, dy: f32) {
         self.hide_tip(false);
+        if self.st.borrow_mut().calendar.take().is_some() {
+            self.st.borrow_mut().dirty = true;
+            return;
+        }
         let target = self.hit(x, y);
         let mut st = self.st.borrow_mut();
         if st.popup.take().is_some() {
@@ -1311,7 +1362,7 @@ impl NativeBackend {
     /// Klaviatura: `key` — brauzerdagi nom (`"Enter"`, `"a"`, ...), `text` — kiritiladigan belgi.
     pub fn key(&self, key: &str, text: Option<char>, shift: bool, ctrl: bool) {
         self.hide_tip(true);
-        if self.popup_key(key) {
+        if self.popup_key(key) || self.calendar_key(key, shift) {
             return;
         }
         let (target, value, kind) = {
@@ -1344,6 +1395,10 @@ impl NativeBackend {
             return;
         }
         if !editable && ctrl && self.doc_key(key) {
+            return;
+        }
+        if kind == "date" && key == "ArrowDown" && !ctrl {
+            self.open_calendar(target);
             return;
         }
         if editable && ctrl && self.clipboard_key(target, &value, &kind, key) {
@@ -1754,6 +1809,141 @@ impl NativeBackend {
         st.caret = Some(caret);
         st.dirty = true;
         true
+    }
+
+    fn is_date(&self, n: NodeId) -> bool {
+        let st = self.st.borrow();
+        st.dom.tag(n) == "input"
+            && st.dom.attr(n, "type") == Some("date")
+            && !st.dom.flag(n, "disabled")
+            && !st.dom.flag(n, "readonly")
+    }
+
+    /// Sana tanlagichni ochadi (shu maydon uchun ochiq bo'lsa — yopadi).
+    fn open_calendar(&self, field: NodeId) {
+        let today = Backend::today(self);
+        let mut st = self.st.borrow_mut();
+        st.dirty = true;
+        if st.calendar.take().is_some_and(|c| c.field == field) {
+            return;
+        }
+        let Some(anchor) = st.hits.iter().find(|h| h.node == field).map(|h| h.rect) else {
+            return;
+        };
+        let value = st.dom.prop(field, "value").unwrap_or("").to_owned();
+        st.calendar = Some(calendar::Calendar::new(
+            field,
+            &value,
+            &today,
+            anchor,
+            st.viewport,
+        ));
+    }
+
+    /// Kalendar ochiq bo'lsa, bosish unga tegishli (tashqarida — yopadi). `true` —
+    /// bosish ishlatildi.
+    fn calendar_pointer(&self, x: f32, y: f32) -> bool {
+        let part = {
+            let mut st = self.st.borrow_mut();
+            let Some(cal) = &st.calendar else {
+                return false;
+            };
+            if !cal.contains(x, y) {
+                st.calendar = None;
+                st.dirty = true;
+                return true;
+            }
+            cal.hit(x, y)
+        };
+        if let Some(part) = part {
+            self.calendar_act(part);
+        }
+        true
+    }
+
+    fn calendar_act(&self, part: calendar::Part) {
+        use calendar::Part;
+        let chosen = {
+            let mut st = self.st.borrow_mut();
+            st.dirty = true;
+            let Some(cal) = &mut st.calendar else { return };
+            match part {
+                Part::Prev => {
+                    cal.shift_month(-1);
+                    return;
+                }
+                Part::Next => {
+                    cal.shift_month(1);
+                    return;
+                }
+                Part::Day(d) => Some((cal.year, cal.month, d)),
+                Part::Today => Some(cal.today),
+                Part::Clear => None,
+            }
+        };
+        let Some(cal) = self.st.borrow_mut().calendar.take() else {
+            return;
+        };
+        let value = chosen.map(calendar::format).unwrap_or_default();
+        {
+            let mut st = self.st.borrow_mut();
+            st.caret = Some(value.chars().count());
+            st.anchor = None;
+        }
+        self.input_value(cal.field, value.clone());
+        self.fire(
+            cal.field,
+            "change",
+            Event {
+                value,
+                ..Event::default()
+            },
+        );
+    }
+
+    /// Ochiq kalendar: strelkalar kunlar/haftalar, PageUp/PageDown oylar, Enter —
+    /// tanlash, Escape — yopish. Boshqa tugma kalendarni yopadi va odatdagidek ishlaydi.
+    fn calendar_key(&self, key: &str, shift: bool) -> bool {
+        let mut st = self.st.borrow_mut();
+        let Some(cal) = &mut st.calendar else {
+            return false;
+        };
+        match key {
+            "ArrowLeft" => cal.move_cursor(-1),
+            "ArrowRight" => cal.move_cursor(1),
+            "ArrowUp" => cal.move_cursor(-7),
+            "ArrowDown" => cal.move_cursor(7),
+            "PageUp" => cal.shift_month(if shift { -12 } else { -1 }),
+            "PageDown" => cal.shift_month(if shift { 12 } else { 1 }),
+            "Home" => cal.cursor = 1,
+            "End" => cal.cursor = cal.days(),
+            "Enter" | " " => {
+                let d = cal.cursor;
+                drop(st);
+                self.calendar_act(calendar::Part::Day(d));
+                return true;
+            }
+            "Escape" => st.calendar = None,
+            _ => {
+                st.calendar = None;
+                st.dirty = true;
+                return false;
+            }
+        }
+        st.dirty = true;
+        true
+    }
+
+    /// Ochiq kalendar sarlavhasi (`"Dekabr 2026"`; sinovlar uchun).
+    pub fn calendar_title(&self) -> Option<String> {
+        self.st.borrow().calendar.as_ref().map(|c| c.title())
+    }
+
+    /// Kalendardagi joy markazi (CSS px; sinovlar uchun).
+    pub fn calendar_point(&self, part: calendar::Part) -> Option<(f32, f32)> {
+        let st = self.st.borrow();
+        let r = st.calendar.as_ref()?.part_rect(part);
+        Some((r.x + r.w / 2.0, r.y + r.h / 2.0))
     }
 
     /// Sahifa matnini belgilashni boshlaydi (oldingisi tozalanadi). Ikki marta
@@ -2491,6 +2681,15 @@ impl NativeBackend {
         st.dom.walk(st.html, &mut all);
         all.into_iter()
             .find(|n| st.dom.tag(*n) == tag && st.hits.iter().any(|h| h.node == *n))
+    }
+
+    /// Atribut qiymati bo'yicha ko'rinadigan element (sinovlar uchun).
+    pub fn find_by_attr(&self, name: &str, value: &str) -> Option<NodeId> {
+        let st = self.st.borrow();
+        let mut all = Vec::new();
+        st.dom.walk(st.html, &mut all);
+        all.into_iter()
+            .find(|n| st.dom.attr(*n, name) == Some(value) && st.hits.iter().any(|h| h.node == *n))
     }
 
     /// `aria-label` bo'yicha element (sinovlar uchun).
