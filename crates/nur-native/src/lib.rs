@@ -1405,6 +1405,13 @@ impl NativeBackend {
         if !editable && ctrl && self.doc_key(key) {
             return;
         }
+        if key == "Escape" {
+            // Sahifadagi belgilash Escape bilan yo'qoladi (keydown baribir yuborildi).
+            let mut st = self.st.borrow_mut();
+            if st.doc_sel.take().is_some() {
+                st.dirty = true;
+            }
+        }
         if kind == "date" && key == "ArrowDown" && !ctrl {
             self.open_calendar(target);
             return;
@@ -1415,6 +1422,10 @@ impl NativeBackend {
         let multiline = self.st.borrow().dom.tag(target) == "textarea";
         if multiline && key == "Enter" && !ctrl {
             self.replace_selection(target, &value, "\n");
+            return;
+        }
+        if kind == "number" && matches!(key, "ArrowUp" | "ArrowDown") && !ctrl {
+            self.step_number(target, &value, if key == "ArrowUp" { 1.0 } else { -1.0 });
             return;
         }
         if editable && self.edit_key(target, &value, key, shift, ctrl) {
@@ -1485,6 +1496,9 @@ impl NativeBackend {
                     && !ctrl
                     && let Some(c) = text
                 {
+                    if kind == "number" && !(c.is_ascii_digit() || "+-.eE".contains(c)) {
+                        return;
+                    }
                     self.replace_selection(target, &value, &c.to_string());
                 }
             }
@@ -1597,6 +1611,60 @@ impl NativeBackend {
         let c = st.caret.unwrap_or(len).min(len);
         let a = st.anchor?.min(len);
         (a != c).then(|| (a.min(c), a.max(c)))
+    }
+
+    /// `<input type=number>`: ↑/↓ — `step` qadami, `min`/`max` chegarasida.
+    fn step_number(&self, target: NodeId, value: &str, dir: f64) {
+        let (step, min, max) = {
+            let st = self.st.borrow();
+            let num = |name: &str| {
+                st.dom
+                    .attr(target, name)
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+            };
+            (
+                num("step").filter(|s| *s > 0.0).unwrap_or(1.0),
+                num("min"),
+                num("max"),
+            )
+        };
+        let base = min.unwrap_or(0.0);
+        // Bo'sh maydon 0 (chegaraga qisilgan) deb olinadi, keyin qadam qo'yiladi.
+        let v = value.trim().parse::<f64>().ok().unwrap_or_else(|| {
+            let v = min.map_or(0.0, |m| m.max(0.0));
+            max.map_or(v, |m| v.min(m))
+        });
+        // Qadam to'riga tushiriladi: 1.5 + ↑ (qadam 1, min yo'q) → 2.
+        let k = (v - base) / step;
+        // 1.2 / 0.1 = 11.999… — butunga juda yaqin bo'lsa, butun deb olinadi.
+        let k = if (k - k.round()).abs() < 1e-9 {
+            k.round()
+        } else {
+            k
+        };
+        let k = if dir > 0.0 {
+            k.floor() + 1.0
+        } else {
+            k.ceil() - 1.0
+        };
+        let mut next = base + k * step;
+        if let Some(m) = min {
+            next = next.max(m);
+        }
+        if let Some(m) = max {
+            next = next.min(m);
+        }
+        let decimals = step_decimals(step).max(min.map_or(0, step_decimals));
+        let text = format!("{next:.decimals$}");
+        if text == value {
+            return;
+        }
+        {
+            let mut st = self.st.borrow_mut();
+            st.anchor = Some(0);
+            st.caret = Some(value.chars().count());
+        }
+        self.replace_selection(target, value, &text);
     }
 
     /// Belgilangan qismni (yoki kursor o'rnida hech narsani) `insert` bilan almashtiradi.
@@ -3511,4 +3579,10 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
     let _ = choice;
     let mut conn = x11::Conn::connect(&opts.title, w, h)?;
     window::event_loop(&mut conn, &backend, &fonts)
+}
+
+/// Sonning kasr qismidagi raqamlar soni (qadamni formatlash uchun).
+fn step_decimals(v: f64) -> usize {
+    let s = format!("{v}");
+    s.split_once('.').map_or(0, |(_, f)| f.len().min(10))
 }

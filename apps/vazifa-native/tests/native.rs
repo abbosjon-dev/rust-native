@@ -784,6 +784,11 @@ fn select_and_copy_page_text() {
     let (cx, cy) = b.popup_item_center(0).expect("band");
     h.click_at(cx, cy);
     assert_eq!(b.take_copied(), Some(all));
+    // Escape belgilashni olib tashlaydi.
+    b.key("a", None, false, true);
+    assert!(b.doc_selection().is_some());
+    b.key("Escape", None, false, false);
+    assert_eq!(b.doc_selection(), None);
 }
 
 #[test]

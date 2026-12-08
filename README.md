@@ -529,6 +529,9 @@ rasmlar; o'z sarlavhamiz chetlarida o'lcham o'zgartirish kursorlari.
 Enter, Escape; tashqarida bosish yopadi). Ochiq ro'yxatda harf bosilsa, shu harf
 bilan boshlanadigan keyingi bandga o'tadi. `maxlength` native'da ham ishlaydi:
 ortiqcha belgi yozilmaydi, qo'yilgan (paste) matn sig'ganicha qisqartiriladi.
+`<input type=number>`: ↑/↓ `step` qadami bilan (`min`/`max` ichida, qadam to'riga
+tushiriladi, Ctrl+Z qaytaradi), son bo'lmagan harflar yozilmaydi. Escape sahifadagi
+matn belgilashni olib tashlaydi.
 
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,
