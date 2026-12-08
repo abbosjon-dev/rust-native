@@ -199,7 +199,7 @@ impl Dom {
             Some(t) => !t.starts_with('-'),
             None => matches!(
                 self.tag(id),
-                "button" | "input" | "select" | "textarea" | "a"
+                "button" | "input" | "select" | "textarea" | "a" | "summary"
             ),
         }
     }

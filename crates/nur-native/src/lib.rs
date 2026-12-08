@@ -1691,9 +1691,10 @@ impl NativeBackend {
         match key {
             "Tab" => self.move_focus(!shift),
             "Enter" | " "
-                if matches!(kind.as_str(), "button" | "a") || self.role_button(target) =>
+                if matches!(kind.as_str(), "button" | "a" | "summary")
+                    || self.role_button(target) =>
             {
-                if key == "Enter" || kind == "button" {
+                if key == "Enter" || matches!(kind.as_str(), "button" | "summary") {
                     self.activate(target);
                 }
             }

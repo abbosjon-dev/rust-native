@@ -151,3 +151,23 @@ fn progress_and_meter() {
     );
     assert!(red > 65, "optimumdan uzoq — qizil: {red}");
 }
+
+#[test]
+fn summary_keyboard() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 200), || {
+        el("details")
+            .child(el("summary").child("Ochish"))
+            .child("ichki")
+    }) else {
+        return;
+    };
+    h.settle();
+    let b = &h.backend;
+    b.key("Tab", None, false, false);
+    b.key("Enter", None, false, false);
+    h.settle();
+    assert!(b.painted_text().contains("ichki"));
+    b.key(" ", Some(' '), false, false);
+    h.settle();
+    assert!(!b.painted_text().contains("ichki"));
+}
