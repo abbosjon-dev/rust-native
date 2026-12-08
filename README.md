@@ -550,7 +550,8 @@ ostida tekshirilgan; Wayland: `xdg_toplevel.set_maximized`). Eng kichik oyna —
 native'da ham chiziladi: katta xiralik 2× yoki 4× kichraytirilgan holda
 hisoblanib, bilinear kattalashtiriladi. `position: sticky` ishlaydi: element eng
 yaqin aylanuvchi konteyner (yoki oyna) yuqorisiga yopishadi, ota-element
-kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi.
+kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi. `position: relative`
+bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi.
 `NUR_REDUCED_MOTION=1` — `@media (prefers-reduced-motion: reduce)` qoidalari
 ishlaydi (animatsiya va o'tishlar o'chadi, silliq aylantirish ham). `user-select: none`
 matni sahifa belgilashiga (Ctrl+A, sudrash) kirmaydi. `resize: vertical` textarea'ning

@@ -840,6 +840,22 @@ impl Painter<'_> {
             } else {
                 (px + c.x - scroll_x, py + c.y - scroll)
             };
+            // `position: relative`: top/left (yoki bottom/right) bo'yicha surish —
+            // joyi oqimda saqlanadi, faqat chizish va bosish joyi siljiydi.
+            let mut cpx = cpx;
+            if c.style.position == Position::Relative && !c.style.sticky {
+                let ins = c.style.inset;
+                let dx = ins[3]
+                    .resolve(b.w)
+                    .or_else(|| ins[1].resolve(b.w).map(|r| -r))
+                    .unwrap_or(0.0);
+                let dy = ins[0]
+                    .resolve(b.h)
+                    .or_else(|| ins[2].resolve(b.h).map(|v| -v))
+                    .unwrap_or(0.0);
+                cpx += dx;
+                cpy += dy;
+            }
             // `position: sticky`: ko'rinish oynasining yuqorisiga yopishadi, lekin
             // ota-element kontentidan chiqmaydi.
             if c.style.sticky
