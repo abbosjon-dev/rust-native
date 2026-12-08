@@ -1415,7 +1415,9 @@ impl Painter<'_> {
             self.rrect(&mut p, x, y, w, h, s.radius, false);
             self.canvas.fill_path(&p, s.bg.with_alpha(opacity), clip);
         }
-        if let Some(img) = &s.bg_image {
+        if let Some(Image::Raster(r)) = &s.bg_image {
+            self.paint_bg_raster(&r.0, s, x, y, w, h, clip, opacity);
+        } else if let Some(img) = &s.bg_image {
             let (iw, ih) = s.bg_size.unwrap_or((w, h));
             let ix = x + s.bg_pos.0.or0(w - iw);
             let iy = y + s.bg_pos.1.or0(h - ih);
@@ -1968,6 +1970,85 @@ impl Painter<'_> {
     }
 
     /// Rasm: `object-fit` bo'yicha joylab, qutiga (va yumaloq burchaklarga) kesib.
+    /// Fon rasmi: o'lcham (`cover`/`contain`/aniq/tabiiy), joy va takrorlash; quti ichida kesiladi.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_bg_raster(
+        &mut self,
+        img: &Rc<crate::png::Image>,
+        s: &Style,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let (nw, nh) = (img.w as f32, img.h as f32);
+        if nw <= 0.0 || nh <= 0.0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let (iw, ih) = match (s.bg_fit, s.bg_size) {
+            (1, _) => {
+                let k = (w / nw).max(h / nh);
+                (nw * k, nh * k)
+            }
+            (2, _) => {
+                let k = (w / nw).min(h / nh);
+                (nw * k, nh * k)
+            }
+            (_, Some((sw, sh))) => (sw, sh),
+            _ => (nw, nh),
+        };
+        if iw < 0.5 || ih < 0.5 {
+            return;
+        }
+        let x0 = x + s.bg_pos.0.or0(w - iw);
+        let y0 = y + s.bg_pos.1.or0(h - ih);
+        // Takrorlanganda — quti chap/yuqori chetigacha orqaga.
+        let xs: Vec<f32> = if s.bg_repeat & 1 != 0 {
+            let start = x0 - ((x0 - x) / iw).ceil() * iw;
+            (0..)
+                .map(|i| start + i as f32 * iw)
+                .take_while(|v| *v < x + w)
+                .collect()
+        } else {
+            vec![x0]
+        };
+        let ys: Vec<f32> = if s.bg_repeat & 2 != 0 {
+            let start = y0 - ((y0 - y) / ih).ceil() * ih;
+            (0..)
+                .map(|i| start + i as f32 * ih)
+                .take_while(|v| *v < y + h)
+                .collect()
+        } else {
+            vec![y0]
+        };
+        let inner = clip.intersect(self.clip_of(x, y, w, h));
+        let saved = self.canvas.clip_mask.clone();
+        if s.radius.iter().any(|r| *r > 0.0) {
+            let mut p = Path::new();
+            self.rrect(&mut p, x, y, w, h, s.radius, false);
+            if let Some(m) = crate::raster::rasterize(&p, inner) {
+                let m = match &saved {
+                    Some(o) => m.intersect(o),
+                    None => m,
+                };
+                self.canvas.clip_mask = Some(Rc::new(m));
+            }
+        }
+        for &ty in &ys {
+            for &tx in &xs {
+                let (px0, py0) = (self.dx(tx).round(), self.dy(ty).round());
+                let (px1, py1) = (self.dx(tx + iw).round(), self.dy(ty + ih).round());
+                let (bw, bh) = ((px1 - px0).max(1.0) as usize, (py1 - py0).max(1.0) as usize);
+                let bitmap = crate::img::scaled(img, bw, bh);
+                self.canvas
+                    .draw_bitmap(&bitmap, px0 as i32, py0 as i32, opacity, inner);
+            }
+        }
+        self.canvas.clip_mask = saved;
+    }
+
     fn paint_img(
         &mut self,
         b: &LBox,
@@ -2480,6 +2561,14 @@ impl Painter<'_> {
     ) {
         let k = self.km();
         match img {
+            Image::Raster(r) => {
+                let (px0, py0) = (self.dx(x).round(), self.dy(y).round());
+                let (px1, py1) = (self.dx(x + w).round(), self.dy(y + h).round());
+                let (bw, bh) = ((px1 - px0).max(1.0) as usize, (py1 - py0).max(1.0) as usize);
+                let bitmap = crate::img::scaled(&r.0, bw, bh);
+                self.canvas
+                    .draw_bitmap(&bitmap, px0 as i32, py0 as i32, opacity, clip);
+            }
             Image::Dot { color: dot, r } => {
                 let mut p = Path::new();
                 p.circle(self.dx(x + w / 2.0), self.dy(y + h / 2.0), r * k);

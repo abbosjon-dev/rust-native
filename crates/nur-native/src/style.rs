@@ -810,6 +810,24 @@ pub enum Image {
         color: Color,
         r: f32,
     },
+    /// `url(rasm.png | .jpg | data:image/png;base64,…)`.
+    Raster(RasterRef),
+}
+
+/// Ochilgan rasm (taqqoslash — ko'rsatkich bo'yicha).
+#[derive(Clone)]
+pub struct RasterRef(pub std::rc::Rc<crate::png::Image>);
+
+impl PartialEq for RasterRef {
+    fn eq(&self, o: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &o.0)
+    }
+}
+
+impl std::fmt::Debug for RasterRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Raster({}x{})", self.0.w, self.0.h)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -853,6 +871,10 @@ pub struct Style {
     pub bg: Color,
     pub bg_image: Option<Image>,
     pub bg_size: Option<(f32, f32)>,
+    /// `background-size: cover` (1) / `contain` (2); 0 — o'lcham yoki tabiiy.
+    pub bg_fit: u8,
+    /// `background-repeat` (rastr rasmlar uchun): 1-bit — x, 2-bit — y.
+    pub bg_repeat: u8,
     pub bg_pos: (Len, Len),
     pub mask: Option<Image>,
     pub shadows: Vec<Shadow>,
@@ -1042,6 +1064,8 @@ impl Style {
             bg: Color::TRANSPARENT,
             bg_image: None,
             bg_size: None,
+            bg_fit: 0,
+            bg_repeat: 3,
             bg_pos: (
                 Len::Val { px: 0.0, pct: 50.0 },
                 Len::Val { px: 0.0, pct: 50.0 },
@@ -1707,7 +1731,15 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.bg_image = parse_image(v);
             }
         }
-        "background-size" => s.bg_size = bg_size(v, fs, env),
+        "background-size" => {
+            s.bg_fit = match v {
+                "cover" => 1,
+                "contain" => 2,
+                _ => 0,
+            };
+            s.bg_size = bg_size(v, fs, env);
+        }
+        "background-repeat" => s.bg_repeat = bg_repeat(v),
         "background-position" => s.bg_pos = bg_pos(v, fs, env),
         "mask" | "-webkit-mask" | "mask-image" | "-webkit-mask-image" => {
             if let Some(img) = tokens(v).iter().find_map(|t| parse_image(t)) {
@@ -2253,6 +2285,8 @@ fn background(s: &mut Style, v: &str, env: Env) {
     s.bg = Color::TRANSPARENT;
     s.bg_image = None;
     s.gradient = None;
+    s.bg_fit = 0;
+    s.bg_repeat = 3;
     let fs = s.font_size;
     // `rang tasvir no-repeat pozitsiya/o'lcham`
     let toks = tokens(v);
@@ -2274,6 +2308,9 @@ fn background(s: &mut Style, v: &str, env: Env) {
         } else if let Some(c) = parse_color(t, s.color) {
             s.bg = c;
         } else if t.contains("repeat") {
+            s.bg_repeat = bg_repeat(t);
+        } else if slash && (t == "cover" || t == "contain") {
+            s.bg_fit = if t == "cover" { 1 } else { 2 };
         } else if t == "/" {
             slash = true;
         } else if let Some((a, b)) = t.split_once('/') {
@@ -2295,6 +2332,16 @@ fn background(s: &mut Style, v: &str, env: Env) {
     }
     if !after_slash.is_empty() {
         s.bg_size = bg_size(&after_slash.join(" "), fs, env);
+    }
+}
+
+fn bg_repeat(v: &str) -> u8 {
+    match v.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["no-repeat"] | ["no-repeat", "no-repeat"] => 0,
+        ["repeat-x"] => 1,
+        ["repeat-y"] => 2,
+        [x, y] => u8::from(*x != "no-repeat") | (u8::from(*y != "no-repeat") << 1),
+        _ => 3,
     }
 }
 
@@ -2375,7 +2422,10 @@ fn parse_image(v: &str) -> Option<Image> {
     }
     let inner = v.strip_prefix("url(")?.strip_suffix(')')?;
     let inner = inner.trim().trim_matches(|c| c == '"' || c == '\'');
-    let svg = percent_decode(inner.strip_prefix("data:image/svg+xml,")?);
+    let Some(svg) = inner.strip_prefix("data:image/svg+xml,") else {
+        return crate::img::load(inner).map(|i| Image::Raster(RasterRef(i)));
+    };
+    let svg = percent_decode(svg);
     let attr = |name: &str| -> Option<String> {
         let at = svg.find(&format!("{name}="))? + name.len() + 1;
         let q = svg[at..].chars().next()?;
@@ -2907,7 +2957,7 @@ mod tests {
                 assert_eq!(stroke.map(|s| s.1), Some(2.4));
                 assert!(fill.is_none());
             }
-            Image::Dot { .. } => panic!(),
+            Image::Dot { .. } | Image::Raster(_) => panic!(),
         }
     }
 }

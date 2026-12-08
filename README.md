@@ -589,6 +589,8 @@ Gradientlar: `linear-gradient` (burchak — deg/turn/rad/grad, `to right`, `to t
 istalgan sondagi to'xtash, ikki o'rinli to'xtash (`red 0 25%`), o'rinsizlari teng taqsimlanadi.
 `clip-path`: `circle(r at x y)`, `ellipse(rx ry at x y)`, `inset(t r b l round R)`, `polygon(x y, …)` — element
 (foni, ramkasi, bolalari, outline) shakl niqobi ichida chiziladi; ichma-ich kesishlar bilan birlashadi.
+Fon rasmi: `background-image: url(rasm.png | .jpg | data:…;base64,…)`, `background-size: cover | contain | <px>`,
+`background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x/y`) — plitkalar quti ichida, radius bilan kesiladi.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
 — tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
 Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.
