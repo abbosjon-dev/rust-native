@@ -444,10 +444,70 @@ impl Font {
     }
 }
 
+/// Shrift oilasi va qalinligi (`font-family` + `font-weight`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct FaceId {
+    pub bold: bool,
+    /// [`SANS`], [`MONO`] yoki [`SERIF`].
+    pub family: u8,
+}
+
+pub const SANS: u8 = 0;
+pub const MONO: u8 = 1;
+pub const SERIF: u8 = 2;
+
+impl From<bool> for FaceId {
+    fn from(bold: bool) -> Self {
+        Self { bold, family: SANS }
+    }
+}
+
+/// Qo'shimcha oilalar shriftlari indekslari: 250 — mono, 251 — mono qalin, 252 — serif, 253 — serif qalin.
+const FAMILY_BASE: u8 = 250;
+
+const MONO_REGULAR: &[&str] = &[
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/TTF/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+];
+const MONO_BOLD: &[&str] = &[
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+    "/usr/share/fonts/liberation-mono/LiberationMono-Bold.ttf",
+    "/usr/share/fonts/TTF/LiberationMono-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf",
+];
+const SERIF_REGULAR: &[&str] = &[
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/liberation-serif/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/TTF/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
+];
+const SERIF_BOLD: &[&str] = &[
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+    "/usr/share/fonts/liberation-serif/LiberationSerif-Bold.ttf",
+    "/usr/share/fonts/TTF/LiberationSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
+];
+
 /// Oddiy va qalin shrift (ikkinchisi bo'lmasa — birinchisi) va zaxira shriftlar.
 pub struct Fonts {
     regular: Font,
     bold: Option<Font>,
+    /// Mono va serif oilalari (mono, mono qalin, serif, serif qalin) — kerak bo'lganda o'qiladi.
+    families: [OnceCell<Option<Font>>; 4],
     /// Mavjud zaxira shriftlar ro'yxati; har biri birinchi kerak bo'lganda o'qiladi
     /// (emoji shrifti ~10 MB, xitoycha ~17 MB).
     fallback: OnceCell<Vec<(String, OnceCell<Option<Font>>)>>,
@@ -473,7 +533,7 @@ pub struct Placed {
 }
 
 /// (qalin, belgi, keyingi ko'rinish tanlagichi).
-type ResolveKey = (bool, char, Option<char>);
+type ResolveKey = (FaceId, char, Option<char>);
 
 enum Glyph {
     Mask(Option<Mask>),
@@ -559,17 +619,45 @@ impl Fonts {
         Some(Fonts {
             regular: load("NUR_FONT", REGULAR)?,
             bold: load("NUR_FONT_BOLD", BOLD),
+            families: Default::default(),
             fallback: OnceCell::new(),
             resolved: RefCell::new(HashMap::new()),
             cache: RefCell::new(HashMap::new()),
         })
     }
 
-    pub fn face(&self, bold: bool) -> &Font {
-        match (&self.bold, bold) {
-            (Some(b), true) => b,
-            _ => &self.regular,
+    pub fn face(&self, face: impl Into<FaceId>) -> &Font {
+        let face = face.into();
+        self.font(self.primary(face))
+    }
+
+    /// Oila shrifti (yo'q bo'lsa — `None`): `i` — 0 mono, 1 mono qalin, 2 serif, 3 serif qalin.
+    fn family_font(&self, i: usize) -> Option<&Font> {
+        let cell = self.families.get(i)?;
+        cell.get_or_init(|| {
+            let (env, paths) = match i {
+                0 => ("NUR_FONT_MONO", MONO_REGULAR),
+                1 => ("NUR_FONT_MONO_BOLD", MONO_BOLD),
+                2 => ("NUR_FONT_SERIF", SERIF_REGULAR),
+                _ => ("NUR_FONT_SERIF_BOLD", SERIF_BOLD),
+            };
+            load(env, paths)
+        })
+        .as_ref()
+    }
+
+    /// Asosiy shrift indeksi: oila (bo'lsa) va qalinlik.
+    fn primary(&self, face: FaceId) -> u8 {
+        if face.family != SANS {
+            let base = if face.family == MONO { 0 } else { 2 };
+            if face.bold && self.family_font(base + 1).is_some() {
+                return FAMILY_BASE + base as u8 + 1;
+            }
+            if self.family_font(base).is_some() {
+                return FAMILY_BASE + base as u8;
+            }
         }
+        u8::from(face.bold && self.bold.is_some())
     }
 
     /// Zaxira shriftlar: yo'li bor fayllar (o'qilmagan).
@@ -601,7 +689,10 @@ impl Fonts {
     fn font(&self, idx: u8) -> &Font {
         match idx {
             0 => &self.regular,
-            1 => self.face(true),
+            1 => self.bold.as_ref().unwrap_or(&self.regular),
+            FAMILY_BASE.. => self
+                .family_font(usize::from(idx - FAMILY_BASE))
+                .unwrap_or(&self.regular),
             i => self
                 .fallback_font(usize::from(i - 2))
                 .unwrap_or(&self.regular),
@@ -611,7 +702,7 @@ impl Fonts {
     /// Belgi qaysi shriftda: asosiysida, bo'lmasa zaxiralarning birinchisida.
     /// `next` — keyingi belgi: U+FE0F (emoji ko'rinishi) bo'lsa yoki belgi odatda
     /// rangli bo'lsa (U+FE0E so'ralmagan holda), rangli shrift afzal.
-    fn resolve(&self, bold: bool, c: char, next: Option<char>) -> (u8, u16) {
+    fn resolve(&self, bold: FaceId, c: char, next: Option<char>) -> (u8, u16) {
         // Faqat ko'rinish tanlagichlari natijaga ta'sir qiladi.
         let next = next.filter(|n| matches!(n, '\u{FE0E}' | '\u{FE0F}'));
         let key = (bold, c, next);
@@ -623,10 +714,15 @@ impl Fonts {
         r
     }
 
-    fn resolve_uncached(&self, bold: bool, c: char, next: Option<char>) -> (u8, u16) {
+    fn resolve_uncached(&self, face: FaceId, c: char, next: Option<char>) -> (u8, u16) {
         let emoji = next == Some('\u{FE0F}') || (emoji_presentation(c) && next != Some('\u{FE0E}'));
-        let primary = u8::from(bold && self.bold.is_some());
-        let gid = self.font(primary).glyph_id(c);
+        let mut primary = self.primary(face);
+        let mut gid = self.font(primary).glyph_id(c);
+        // Oila shriftida harf yo'q — asosiy sans shriftidan.
+        if gid == 0 && primary >= FAMILY_BASE {
+            primary = u8::from(face.bold && self.bold.is_some());
+            gid = self.font(primary).glyph_id(c);
+        }
         let find = |color_only: bool| {
             (0..self.fallback_list().len()).find_map(|i| {
                 let f = self.fallback_font(i)?;
@@ -650,13 +746,13 @@ impl Fonts {
     ///
     /// Rangli emoji ketma-ketligi (ZWJ, teri rangi, tugma halqasi, teglar)
     /// bitta shriftda qoladi va GSUB orqali bitta rasmga birlashtiriladi.
-    fn shape(&self, text: &str, bold: bool) -> Vec<Placed> {
+    fn shape(&self, text: &str, bold: FaceId) -> Vec<Placed> {
         self.shape_bidi(text, bold).0
     }
 
     /// [`Self::shape`] + har bir belgining bidi darajasi (o'ngdan chapga belgi
     /// bo'lsa). Harflar ko'rinish tartibida (chapdan o'ngga chiziladi).
-    fn shape_bidi(&self, text: &str, bold: bool) -> (Vec<Placed>, Option<Vec<u8>>) {
+    fn shape_bidi(&self, text: &str, bold: FaceId) -> (Vec<Placed>, Option<Vec<u8>>) {
         let mut out: Vec<(u8, u16, usize)> = Vec::with_capacity(text.len());
         let levels = if bidi::has_rtl(text) {
             bidi::levels(&text.chars().collect::<Vec<_>>())
@@ -822,7 +918,8 @@ impl Fonts {
 
     /// Kursor to'xtash joylari: har bir belgi oldidagi x (px), oxirida — to'liq kenglik.
     /// Birlashgan emoji ichidagi belgilar uning oxiriga to'g'ri keladi.
-    pub fn stops(&self, text: &str, size: f32, bold: bool, spacing: f32) -> Vec<f32> {
+    pub fn stops(&self, text: &str, size: f32, bold: impl Into<FaceId>, spacing: f32) -> Vec<f32> {
+        let bold = bold.into();
         let n = text.chars().count();
         let (glyphs, levels) = self.shape_bidi(text, bold);
         let rtl = |i: usize| levels.as_ref().is_some_and(|l| l[i] % 2 == 1);
@@ -855,7 +952,8 @@ impl Fonts {
     }
 
     /// Matn kengligi (px). `spacing` — harflar orasidagi qo'shimcha masofa.
-    pub fn measure(&self, text: &str, size: f32, bold: bool, spacing: f32) -> f32 {
+    pub fn measure(&self, text: &str, size: f32, bold: impl Into<FaceId>, spacing: f32) -> f32 {
+        let bold = bold.into();
         self.shape(text, bold)
             .iter()
             .map(|g| g.adv * size + spacing)
@@ -871,7 +969,7 @@ impl Fonts {
         x: f32,
         baseline: i32,
         size: f32,
-        (bold, italic): (bool, bool),
+        (bold, italic): (FaceId, bool),
         spacing: f32,
         color: Color,
         clip: Clip,
@@ -897,7 +995,7 @@ impl Fonts {
         x: f32,
         baseline: i32,
         size: f32,
-        (bold, italic): (bool, bool),
+        (bold, italic): (FaceId, bool),
         spacing: f32,
     ) -> Option<Mask> {
         let mut parts: Vec<(i32, i32, Mask)> = Vec::new();
@@ -949,12 +1047,12 @@ impl Fonts {
     /// Harf niqobi (keshdan, asosiy shriftdan). Niqob koordinatalari tayanch nuqtaga nisbatan.
     pub fn glyph_mask<R>(
         &self,
-        bold: bool,
+        bold: impl Into<FaceId>,
         gid: u16,
         size: f32,
         f: impl FnOnce(Option<&Mask>) -> R,
     ) -> R {
-        let idx = u8::from(bold && self.bold.is_some());
+        let idx = self.primary(bold.into());
         self.with_glyph(idx, gid, size, false, |g| match g {
             Glyph::Mask(m) => f(m.as_ref()),
             Glyph::Color(_) => f(None),
@@ -1047,7 +1145,7 @@ mod tests {
         let n = fonts.fallback_list().len();
         let has = |idx: u8| n + 2 > usize::from(idx);
         // Asosiy shriftda yo'q belgi zaxiradan olinadi.
-        let (idx, gid) = fonts.resolve(false, '★', None);
+        let (idx, gid) = fonts.resolve(false.into(), '★', None);
         if fonts.regular.glyph_id('★') == 0 && n > 0 {
             assert!(idx >= 2 && gid != 0, "★ zaxiradan");
             assert!(has(idx));
@@ -1058,7 +1156,7 @@ mod tests {
             eprintln!("emoji shrifti yo'q — test qisqartirildi");
             return;
         };
-        let (idx, gid) = fonts.resolve(false, '😀', None);
+        let (idx, gid) = fonts.resolve(false.into(), '😀', None);
         assert_eq!(usize::from(idx), emoji + 2);
         let mut canvas = Canvas::new(40, 40, Color::WHITE);
         let clip = canvas.full();
@@ -1068,7 +1166,7 @@ mod tests {
             4.0,
             30,
             24.0,
-            (false, false),
+            (false.into(), false),
             0.0,
             Color::BLACK,
             clip,
@@ -1082,7 +1180,7 @@ mod tests {
         let w = fonts.measure("😀", 24.0, false, 0.0);
         assert!((20.0..34.0).contains(&w), "{w}");
         // ❤ + U+FE0F: rangli shrift afzal.
-        let (idx, _) = fonts.resolve(false, '❤', Some('\u{FE0F}'));
+        let (idx, _) = fonts.resolve(false.into(), '❤', Some('\u{FE0F}'));
         assert_eq!(usize::from(idx), emoji + 2);
         let _ = gid;
     }
@@ -1113,7 +1211,7 @@ mod shaping_tests {
             "🏳\u{FE0F}\u{200D}🌈",
             "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
         ] {
-            let g = fonts.shape(s, false);
+            let g = fonts.shape(s, false.into());
             eprintln!("{s:?} → {g:?}");
             assert_eq!(g.len(), 1, "{s:?} → {g:?}");
             assert!(
@@ -1131,7 +1229,7 @@ mod shaping_tests {
         assert!(st[2..7].iter().all(|&x| x == st[2]));
         assert!((st[2] - st[1] - one).abs() < 0.5);
         // Oddiy matnga ta'sir qilmaydi.
-        assert_eq!(fonts.shape("office", false).len(), 6);
+        assert_eq!(fonts.shape("office", false.into()).len(), 6);
     }
 
     #[test]
@@ -1148,7 +1246,7 @@ mod shaping_tests {
         assert!(st[0] < st[1] && st[1] < st[2] && st[2] < st[3]);
         assert!(st[3] > st[4], "{st:?}");
         // Arab: taqdimot shakllari (shriftda bo'lsa) — "بب" ikki xil harf bo'ladi.
-        let g = fonts.shape("بب", false);
+        let g = fonts.shape("بب", false.into());
         if g.len() == 2 && fonts.font(g[0].idx).glyph_id('\u{FE91}') != 0 {
             assert_ne!(g[0].gid, g[1].gid, "bosh va oxirgi shakl farq qiladi");
         }
@@ -1174,7 +1272,7 @@ mod shaping_tests {
         let st = fonts.stops("AVA", 40.0, false, 0.0);
         assert!((st[3] - fonts.measure("AVA", 40.0, false, 0.0)).abs() < 0.01);
         // Birikuvchi belgi (U+0301): kengligi yo'q, asosiy harfga ulangan.
-        let g = fonts.shape("e\u{301}", false);
+        let g = fonts.shape("e\u{301}", false.into());
         if fonts
             .face(false)
             .gpos
@@ -1186,7 +1284,7 @@ mod shaping_tests {
         }
         // Arab harakati (fatha): ko'rinish tartibida belgi asosiy harfdan oldin
         // (o'ngdan chapga), kengligi yo'q, asosiy harf ustida chiziladi.
-        let g = fonts.shape("\u{628}\u{64E}", false);
+        let g = fonts.shape("\u{628}\u{64E}", false.into());
         if let [mark, base] = g.as_slice()
             && fonts.font(mark.idx).gpos.is_some()
             && mark.adv == 0.0

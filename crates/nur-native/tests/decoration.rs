@@ -158,3 +158,49 @@ fn text_shadow_offset_and_blur() {
         });
     assert!(blue.count() > 30, "xira ko'k hale");
 }
+
+#[test]
+fn font_family_monospace_and_serif() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 200), || {
+        let span = |id: &'static str, fam: &'static str, t: &'static str| {
+            el("div").child(
+                el("span")
+                    .attr("id", id)
+                    .style("display", "inline-block")
+                    .style("font-family", fam)
+                    .child(t),
+            )
+        };
+        el("div")
+            .style("font-size", "20px")
+            .child(span("mi", "monospace", "iiiiii"))
+            .child(span("mm", "monospace", "mmmmmm"))
+            .child(span("si", "sans-serif", "iiiiii"))
+            .child(span("sm", "sans-serif", "mmmmmm"))
+            .child(span("se", "Georgia, serif", "mmmmmm"))
+            .child(
+                el("div").child(
+                    el("code")
+                        .attr("id", "code")
+                        .style("display", "inline-block")
+                        .child("mmmmmm"),
+                ),
+            )
+    }) else {
+        return;
+    };
+    h.settle();
+    let b = &h.backend;
+    let w = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap().w;
+    if (w("mm") - w("sm")).abs() < 0.01 || (w("se") - w("sm")).abs() < 0.01 {
+        eprintln!("tizimda mono/serif shrift yo'q — test o'tkazib yuborildi");
+        return;
+    }
+    assert!(
+        (w("mi") - w("mm")).abs() < 0.5,
+        "monospace: i va m eni teng"
+    );
+    assert!(w("sm") > w("si") * 2.0, "sans: m ancha keng");
+    assert!((w("se") - w("sm")).abs() > 1.0, "serif — boshqa shrift");
+    assert!(w("code") < w("mm"), "<code> — mono, 13/16 o'lcham");
+}

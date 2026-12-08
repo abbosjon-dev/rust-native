@@ -1265,7 +1265,7 @@ impl Painter<'_> {
             }
             let (a, z) = (&line.frags[i], &line.frags[j]);
             let pad = bs.padding.map(|p| p.or0(0.0));
-            let face = self.fonts.face(bs.bold());
+            let face = self.fonts.face(bs.face());
             let (asc, desc) = (face.ascender * bs.font_size, -face.descender * bs.font_size);
             let base = y + line.y + line.baseline;
             // Gorizontal padding — spacer bo'laklari ichida.
@@ -1381,7 +1381,7 @@ impl Painter<'_> {
         let s = &b.style;
         let left = x + s.border[3] + s.padding[3].or0(b.w);
         let (base, ts) = first_line(b, y).unwrap_or_else(|| {
-            let f = self.fonts.face(s.bold());
+            let f = self.fonts.face(s.face());
             (
                 y + s.padding[0].or0(b.w) + f.ascender * s.font_size,
                 b.style.clone(),
@@ -1393,7 +1393,7 @@ impl Painter<'_> {
         ms.italic = false;
         let w = self
             .fonts
-            .measure(m, ms.font_size, ms.bold(), ms.letter_spacing);
+            .measure(m, ms.font_size, ms.face(), ms.letter_spacing);
         // Brauzer: marker va matn orasida ~0.5em.
         let gap = if m.ends_with('.') { 0.3 } else { 0.55 } * ms.font_size;
         self.text(m, left - gap - w, base, &ms, opacity, clip);
@@ -1502,7 +1502,7 @@ impl Painter<'_> {
         let i = self.frags.len();
         let stops = self
             .fonts
-            .stops(&f.text, rs.font_size, rs.bold(), rs.letter_spacing);
+            .stops(&f.text, rs.font_size, rs.face(), rs.letter_spacing);
         let n = stops.len() - 1;
         if let Some(((a, ao), (z, zo), bg)) = self.doc_sel
             && (a..=z).contains(&i)
@@ -1607,7 +1607,7 @@ impl Painter<'_> {
         let cw = b.w - p[1] - p[3] - bw[1] - bw[3];
         let ch = b.h - p[0] - p[2] - bw[0] - bw[2];
         let inner = clip.intersect(self.clip_of(cx, y, cw.max(0.0), b.h));
-        let f = self.fonts.face(s.bold());
+        let f = self.fonts.face(s.face());
         let asc = f.ascender * s.font_size;
         let desc = -f.descender * s.font_size;
         let baseline = cy + (ch - (asc + desc)) / 2.0 + asc;
@@ -1836,7 +1836,7 @@ impl Painter<'_> {
         let cw = b.w - p[1] - p[3] - bw[1] - bw[3];
         let stops = self
             .fonts
-            .stops(value, s.font_size, s.bold(), s.letter_spacing);
+            .stops(value, s.font_size, s.face(), s.letter_spacing);
         let caret_px = caret.map(|i| stops[i.min(stops.len() - 1)]);
         // Kursor ko'rinib tursin: kerak bo'lsa matn chapga suriladi.
         let shift = match caret_px {
@@ -1847,7 +1847,7 @@ impl Painter<'_> {
                 let width = match (value.is_empty(), &b.kind) {
                     (true, Kind::Control(Control::Text { placeholder, .. })) => {
                         self.fonts
-                            .measure(placeholder, s.font_size, s.bold(), s.letter_spacing)
+                            .measure(placeholder, s.font_size, s.face(), s.letter_spacing)
                     }
                     _ => stops.iter().copied().fold(0.0, f32::max),
                 };
@@ -1888,7 +1888,7 @@ impl Painter<'_> {
             let para: String = chars[ps..pe].iter().collect();
             let st = self
                 .fonts
-                .stops(&para, s.font_size, s.bold(), s.letter_spacing);
+                .stops(&para, s.font_size, s.face(), s.letter_spacing);
             let m = pe - ps;
             let mut a = 0;
             loop {
@@ -1949,7 +1949,7 @@ impl Painter<'_> {
             return;
         };
         let s = b.style.clone();
-        let f = self.fonts.face(s.bold());
+        let f = self.fonts.face(s.face());
         let asc = f.ascender * s.font_size;
         let desc = -f.descender * s.font_size;
         let lh = s.line_height.max(asc + desc);
@@ -2104,7 +2104,7 @@ impl Painter<'_> {
     fn text(&mut self, text: &str, x: f32, baseline: f32, s: &Style, opacity: f32, clip: Clip) {
         let k = self.km();
         let size = s.font_size * k;
-        let bold = s.bold();
+        let bold = s.face();
         let color = s.color.with_alpha(opacity);
         if !color.is_visible() {
             return;
@@ -2610,7 +2610,7 @@ pub fn paint_calendar(
     };
     // Matnni qutining o'rtasiga (gorizontal va vertikal) qo'yadi.
     let centered = |p: &mut Painter, text: &str, r: Rect, s: &Style| {
-        let tw = fonts.measure(text, s.font_size, s.bold(), 0.0);
+        let tw = fonts.measure(text, s.font_size, s.face(), 0.0);
         let asc = face.ascender * s.font_size;
         let desc = -face.descender * s.font_size;
         let base = r.y + (r.h - (asc + desc)) / 2.0 + asc;

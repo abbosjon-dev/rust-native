@@ -198,7 +198,7 @@ pub struct Ctx<'a> {
 
 fn measure(ctx: &Ctx, text: &str, s: &Style) -> f32 {
     ctx.fonts
-        .measure(text, s.font_size, s.bold(), s.letter_spacing)
+        .measure(text, s.font_size, s.face(), s.letter_spacing)
 }
 
 /// Bo'shliqlarni yig'ib, so'z/bo'shliq bo'laklariga ajratadi: (matn, run, bo'shliqmi).
@@ -252,7 +252,7 @@ fn para_intrinsic(ctx: &Ctx, runs: &[Run], kids: &[LBox], min: bool) -> f32 {
 }
 
 fn line_metrics(ctx: &Ctx, s: &Style) -> (f32, f32) {
-    let f = ctx.fonts.face(s.bold());
+    let f = ctx.fonts.face(s.face());
     let asc = f.ascender * s.font_size;
     let desc = -f.descender * s.font_size;
     let lh = s.line_height.max(1.0);
@@ -289,7 +289,7 @@ fn box_baseline(ctx: &Ctx, b: &LBox) -> Option<f32> {
             let s = &b.style;
             let (_, iv) = b.insets(b.w);
             let (_, top) = b.content_origin(b.w);
-            let f = ctx.fonts.face(s.bold());
+            let f = ctx.fonts.face(s.face());
             let (asc, desc) = (f.ascender * s.font_size, -f.descender * s.font_size);
             Some(top + (b.h - iv - (asc + desc)) / 2.0 + asc)
         }

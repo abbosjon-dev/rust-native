@@ -333,6 +333,43 @@ fn set_radius(s: &mut Style, i: usize, l: Len) {
     }
 }
 
+/// `font-family` ro'yxatidan birinchi taniladigan oila (umumiy nom yoki ma'lum shrift).
+fn font_family(v: &str) -> u8 {
+    for name in v.split(',') {
+        let n = name.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
+        let fam = match n.as_str() {
+            "monospace" | "ui-monospace" => crate::font::MONO,
+            "serif" | "ui-serif" => crate::font::SERIF,
+            "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "inherit" => {
+                crate::font::SANS
+            }
+            _ if ["mono", "courier", "consol", "menlo", "code"]
+                .iter()
+                .any(|k| n.contains(k)) =>
+            {
+                crate::font::MONO
+            }
+            _ if ["times", "georgia", "garamond", "serif"]
+                .iter()
+                .any(|k| n.contains(k))
+                && !n.contains("sans") =>
+            {
+                crate::font::SERIF
+            }
+            _ if n.contains("sans")
+                || ["arial", "helvetica", "inter", "roboto", "segoe"]
+                    .iter()
+                    .any(|k| n.contains(k)) =>
+            {
+                crate::font::SANS
+            }
+            _ => continue,
+        };
+        return fam;
+    }
+    crate::font::SANS
+}
+
 fn border_style(v: &str) -> u8 {
     v.split_whitespace()
         .find_map(|t| match t {
@@ -466,6 +503,8 @@ pub struct Style {
     pub upper: bool,
     /// `font-style: italic/oblique` (sintetik qiyalik).
     pub italic: bool,
+    /// `font-family`: [`crate::font::SANS`], `MONO` yoki `SERIF` (meros qilinadi).
+    pub family: u8,
     /// `text-shadow` (birinchisi; meros qilinadi).
     pub text_shadow: Option<Shadow>,
     /// `accent-color` (checkbox, radio, slayder; meros qilinadi).
@@ -621,6 +660,7 @@ impl Style {
             deco_color: None,
             upper: false,
             italic: false,
+            family: 0,
             text_shadow: None,
             accent: None,
             caret: None,
@@ -671,6 +711,14 @@ impl Style {
     /// Boshqaruv elementlari rangi (`accent-color`, bo'lmasa — brauzerdagi ko'k).
     pub fn accent_color(&self) -> Color {
         self.accent.unwrap_or(Color::rgb(0, 117, 255))
+    }
+
+    /// Shrift tanlovi: oila va qalinlik.
+    pub fn face(&self) -> crate::font::FaceId {
+        crate::font::FaceId {
+            bold: self.bold(),
+            family: self.family,
+        }
     }
 
     pub fn bold(&self) -> bool {
@@ -744,6 +792,7 @@ pub fn compute(
         deco_color: parent.deco_color,
         upper: parent.upper,
         italic: parent.italic,
+        family: parent.family,
         text_shadow: parent.text_shadow,
         accent: parent.accent,
         caret: parent.caret,
@@ -761,6 +810,11 @@ pub fn compute(
         "strong" | "b" | "th" => s.weight = 700,
         "u" | "ins" => s.deco |= UNDERLINE,
         "em" | "i" | "cite" | "var" | "dfn" => s.italic = true,
+        "code" | "kbd" | "samp" | "pre" | "tt" => {
+            s.family = crate::font::MONO;
+            // Brauzer: monospace matn biroz kichikroq (13/16).
+            s.font_size = parent.font_size * 0.8125;
+        }
         "mark" => {
             s.bg = Color::rgb(255, 255, 0);
             s.color = Color::BLACK;
@@ -882,6 +936,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             "color" => s.color = parent.color,
             "font-weight" => s.weight = parent.weight,
             "font-style" => s.italic = parent.italic,
+            "font-family" => s.family = parent.family,
             "line-height" => {
                 s.line_height = parent.line_height;
                 s.lh_factor = parent.lh_factor;
@@ -1208,6 +1263,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "font-style" => s.italic = v != "normal",
+        "font-family" => s.family = font_family(v),
         "font-weight" => {
             s.weight = match v {
                 "bold" | "bolder" => 700,
@@ -1594,6 +1650,12 @@ fn font_shorthand(v: &str, s: &mut Style, parent: &Style, env: Env) {
         return;
     }
     s.italic = false;
+    // Oila — o'lchamdan keyingi qism (vergul bilan ro'yxat).
+    if let Some(i) = v.find(|c: char| c.is_ascii_digit()) {
+        let rest = &v[i..];
+        let fam = rest.split_once(char::is_whitespace).map_or("", |x| x.1);
+        s.family = font_family(fam);
+    }
     for t in tokens(v) {
         if t == "italic" || t == "oblique" {
             s.italic = true;

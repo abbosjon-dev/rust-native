@@ -565,6 +565,9 @@ bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi
 ma'lum bo'lsa), `grid-auto-rows`, `grid-row` (`1 / span 2`), `grid-area: r0 / c0 / r1 / c1`, nomli hududlar (`grid-template-areas: "head head" "nav main"` +
 `grid-area: nav`);
 bir necha qatorni egallagan element sig'masa, oxirgi `auto` qatori o'sadi.
+`font-family` — ro'yxatdan birinchi taniladigan oila: `monospace` (Liberation/DejaVu/Noto Mono),
+`serif` (Liberation/DejaVu/Noto Serif) yoki sans; `<code>`, `<kbd>`, `<pre>` — mono (13/16 o'lchamda).
+Oila shriftida harf bo'lmasa — asosiy shrift, so'ng zaxiralar. `NUR_FONT_MONO`, `NUR_FONT_SERIF` (va `_BOLD`) bilan almashtiriladi.
 `font-style: italic` (`<em>`, `<i>`) — kursiv shrift yuklanmaydi, harf konturi ~11° egiladi
 (sintetik oblique, keshda alohida). `text-shadow` — siljish, rang va xiralik (harflar bitta
 niqobga yig'ilib xiralashtiriladi).
