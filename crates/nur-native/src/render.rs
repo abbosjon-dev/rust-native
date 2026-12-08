@@ -1260,6 +1260,101 @@ impl Painter<'_> {
         self.canvas.clip_mask = outer_mask;
     }
 
+    /// Turli rangli tomonlar: halqa niqobi ichida har tomon — burchak diagonallari
+    /// bilan ajratilgan trapetsiya.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_border_sides(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        s: &Style,
+        colors: [Color; 4],
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let bw = s.border;
+        let mut ring = Path::new();
+        self.rrect(&mut ring, x, y, w, h, s.radius, false);
+        let inner_r = [
+            (s.radius[0] - bw[3].max(bw[0])).max(0.0),
+            (s.radius[1] - bw[1].max(bw[0])).max(0.0),
+            (s.radius[2] - bw[1].max(bw[2])).max(0.0),
+            (s.radius[3] - bw[3].max(bw[2])).max(0.0),
+        ];
+        self.rrect(
+            &mut ring,
+            x + bw[3],
+            y + bw[0],
+            (w - bw[1] - bw[3]).max(0.0),
+            (h - bw[0] - bw[2]).max(0.0),
+            inner_r,
+            true,
+        );
+        let Some(mask) = crate::raster::rasterize(&ring, clip.intersect(self.canvas.full())) else {
+            return;
+        };
+        let saved = self.canvas.clip_mask.clone();
+        let mask = match &saved {
+            Some(o) => mask.intersect(o),
+            None => mask,
+        };
+        self.canvas.clip_mask = Some(Rc::new(mask));
+        // Burchaklar (TL, TR, BR, BL) va ichkariga diagonal yo'nalishlari.
+        let corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
+        let dirs = [
+            (bw[3], bw[0]),
+            (-bw[1], bw[0]),
+            (-bw[1], -bw[2]),
+            (bw[3], -bw[2]),
+        ];
+        let ends: Vec<(f32, f32)> = corners
+            .iter()
+            .zip(dirs)
+            .map(|(&(cx, cy), (dx, dy))| {
+                let kx = if dx.abs() > 1e-4 {
+                    (w / 2.0) / dx.abs()
+                } else {
+                    f32::MAX
+                };
+                let ky = if dy.abs() > 1e-4 {
+                    (h / 2.0) / dy.abs()
+                } else {
+                    f32::MAX
+                };
+                let k = kx.min(ky);
+                if k == f32::MAX {
+                    (cx, cy)
+                } else {
+                    (cx + dx * k, cy + dy * k)
+                }
+            })
+            .collect();
+        for i in 0..4 {
+            if bw[i] <= 0.0 || !colors[i].is_visible() {
+                continue;
+            }
+            let j = (i + 1) % 4;
+            let mut p = Path::new();
+            for (n, &(px, py)) in [corners[i], corners[j], ends[j], ends[i]]
+                .iter()
+                .enumerate()
+            {
+                let q = pt(self.dx(px), self.dy(py));
+                if n == 0 {
+                    p.move_to(q);
+                } else {
+                    p.line_to(q);
+                }
+            }
+            p.close();
+            self.canvas
+                .fill_path(&p, colors[i].with_alpha(opacity), clip);
+        }
+        self.canvas.clip_mask = saved;
+    }
+
     /// `clip-path` shakli → piksel yo'li (quti: CSS px).
     fn clip_path(&self, shape: &crate::style::ClipShape, x: f32, y: f32, w: f32, h: f32) -> Path {
         use crate::style::ClipShape;
@@ -1430,7 +1525,9 @@ impl Painter<'_> {
         // Chegara: tashqi va ichki yumaloq to'rtburchak orasi.
         let bw = s.border;
         let uniform = bw.iter().all(|v| (v - bw[0]).abs() < 0.01);
-        if s.border_style != 0 && uniform && bw[0] > 0.0 && s.border_color.is_visible() {
+        if let Some(colors) = s.side_colors() {
+            self.paint_border_sides(x, y, w, h, s, colors, clip, opacity);
+        } else if s.border_style != 0 && uniform && bw[0] > 0.0 && s.border_color.is_visible() {
             self.paint_dashes(x, y, w, h, bw[0], s, clip, opacity);
         } else if bw.iter().any(|v| *v > 0.0) && s.border_color.is_visible() {
             let mut p = Path::new();

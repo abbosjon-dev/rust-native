@@ -893,6 +893,8 @@ pub struct Style {
     pub padding: [Len; 4],
     pub border: [f32; 4],
     pub border_color: Color,
+    /// Har tomon rangi (yuqori, o'ng, past, chap); hammasi bir xil bo'lsa — `border_color`.
+    pub border_colors: [Color; 4],
     pub radius: [f32; 4],
     pub inset: [Len; 4],
     pub z: i32,
@@ -1088,6 +1090,7 @@ impl Style {
             padding: [Len::ZERO; 4],
             border: [0.0; 4],
             border_color: Color::TRANSPARENT,
+            border_colors: [Color::TRANSPARENT; 4],
             radius: [0.0; 4],
             inset: [Len::Auto; 4],
             z: 0,
@@ -1200,6 +1203,23 @@ impl Style {
     }
 
     /// Shrift tanlovi: oila va qalinlik.
+    /// Ko'rinadigan tomonlar turli rangdami: `Some(ranglar)` — tomonma-tomon chiziladi.
+    pub fn side_colors(&self) -> Option<[Color; 4]> {
+        let mut seen: Option<Color> = None;
+        for i in 0..4 {
+            if self.border[i] <= 0.0 {
+                continue;
+            }
+            let c = self.border_colors[i];
+            match seen {
+                None => seen = Some(c),
+                Some(p) if p != c => return Some(self.border_colors),
+                _ => {}
+            }
+        }
+        None
+    }
+
     pub fn face(&self) -> crate::font::FaceId {
         crate::font::FaceId {
             bold: self.bold(),
@@ -1869,6 +1889,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             let (w, c) = border(v, s.color, fs, env);
             s.border = [w; 4];
             s.border_color = c;
+            s.border_colors = [c; 4];
             s.border_style = border_style(v);
         }
         "border-style" => s.border_style = border_style(v),
@@ -1879,14 +1900,38 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 .position(|x| *x == k)
                 .unwrap_or(0);
             s.border[i] = w;
+            s.border_colors[i] = c;
             if w > 0.0 {
                 s.border_color = c;
             }
+        }
+        "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color" => {
+            if let Some(c) = parse_color(v, s.color) {
+                let i = ["border-top", "border-right", "border-bottom", "border-left"]
+                    .iter()
+                    .position(|x| k.starts_with(x))
+                    .unwrap_or(0);
+                s.border_colors[i] = c;
+            }
+        }
+        "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" => {
+            let i = ["border-top", "border-right", "border-bottom", "border-left"]
+                .iter()
+                .position(|x| k.starts_with(x))
+                .unwrap_or(0);
+            s.border[i] = len(v).or0(0.0);
         }
         "border-width" => s.border = sides(v, |x| len(x)).map(|l| l.or0(0.0)),
         "border-color" => {
             if let Some(c) = parse_color(v, s.color) {
                 s.border_color = c;
+                s.border_colors = [c; 4];
+            } else {
+                let cs = sides(v, |x| parse_color(x, s.color));
+                if cs.iter().all(Option::is_some) {
+                    s.border_colors = cs.map(|c| c.unwrap_or(Color::TRANSPARENT));
+                    s.border_color = s.border_colors[0];
+                }
             }
         }
         "border-radius" => {
