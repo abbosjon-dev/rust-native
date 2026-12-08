@@ -1063,6 +1063,8 @@ pub struct Style {
     pub inline_block: bool,
     /// Jadval roli: 0 — yo'q, 1 — table, 2 — qatorlar guruhi, 3 — qator, 4 — katak.
     pub table: u8,
+    /// `table-layout: fixed` — ustunlar eni birinchi qatordan, kontent o'lchanmaydi.
+    pub table_fixed: bool,
     /// `border-spacing` (jadval; `border-collapse: collapse` — 0).
     pub border_spacing: f32,
     /// `vertical-align` (matn ichidagi atomlar uchun): 0 — baseline, 1 — middle.
@@ -1197,6 +1199,7 @@ impl Style {
             tab_size: 8,
             align_last: 0,
             blend: 0,
+            table_fixed: false,
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1404,6 +1407,10 @@ pub fn compute(
             s.border_spacing = 2.0;
         }
         "thead" | "tbody" | "tfoot" => s.table = 2,
+        "caption" => {
+            s.table = 5;
+            s.text_align = Align::Center;
+        }
         "tr" => s.table = 3,
         "td" | "th" => {
             s.table = 4;
@@ -1596,7 +1603,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 176] = [
+const PROPERTIES: [&str; 178] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1648,6 +1655,7 @@ const PROPERTIES: [&str; 176] = [
     "bottom",
     "box-shadow",
     "box-sizing",
+    "caption-side",
     "caret-color",
     "clear",
     "clip-path",
@@ -1746,6 +1754,7 @@ const PROPERTIES: [&str; 176] = [
     "scroll-snap-type",
     "scrollbar-width",
     "tab-size",
+    "table-layout",
     "text-align",
     "text-align-last",
     "text-decoration",
@@ -1833,6 +1842,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 "table-row-group" | "table-header-group" | "table-footer-group" => 2,
                 "table-row" => 3,
                 "table-cell" => 4,
+                "table-caption" => 5,
                 _ => 0,
             };
             if v.contains("grid") {
@@ -1946,7 +1956,12 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "vertical-align" => {
-            s.valign = u8::from(v == "middle");
+            s.valign = match v {
+                "middle" => 1,
+                "bottom" | "text-bottom" => 2,
+                "top" | "text-top" => 3,
+                _ => 0,
+            };
             s.raise = match v {
                 "super" => parent.font_size / 3.0 + 1.0,
                 "sub" => -(parent.font_size / 5.0 + 1.0),
@@ -2306,6 +2321,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.lh_factor = lh_factor(v);
         }
         "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
+        "table-layout" => s.table_fixed = v == "fixed",
         "mix-blend-mode" => {
             s.blend = match v {
                 "multiply" => 1,

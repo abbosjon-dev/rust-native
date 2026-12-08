@@ -377,6 +377,12 @@ fn atom_extent(run: &Run, h: f32, b: f32) -> (f32, f32) {
         // middle: markazi kichik harflar o'rtasida (~0.25em tayanchdan yuqorida).
         let mid = run.style.font_size * 0.25;
         (ah / 2.0 + mid, (ah / 2.0 - mid).max(below))
+    } else if run.valign == 2 {
+        // bottom: pastki cheti qator pastida.
+        ((ah - below).max(b), below)
+    } else if run.valign == 3 {
+        // top: yuqori cheti qator tepasida.
+        (b, (ah - b).max(below))
     } else if let Some(base) = run.atom_base {
         (base, (ah - base).max(below))
     } else {
@@ -1799,6 +1805,7 @@ fn table_rows(b: &LBox) -> Vec<(Option<usize>, usize)> {
     for (i, c) in b.children.iter().enumerate() {
         match c.style.table {
             2 => out.extend((0..c.children.len()).map(|j| (Some(i), j))),
+            5 => {}
             _ if !c.style.out_of_flow() => out.push((None, i)),
             _ => {}
         }
@@ -1817,11 +1824,23 @@ fn row_of(b: &LBox, at: (Option<usize>, usize)) -> &LBox {
 fn table_columns(ctx: &Ctx, b: &LBox) -> (Vec<f32>, Vec<f32>) {
     let (mut mins, mut maxs): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
     let mut spanned = Vec::new();
+    // `rowspan` bilan band ustunlar: qolgan qatorlar soni.
+    let mut busy: Vec<usize> = Vec::new();
     for at in table_rows(b) {
         let row = row_of(b, at);
         let mut col = 0;
         for cell in row.children.iter().filter(|c| !c.style.out_of_flow()) {
+            while busy.get(col).is_some_and(|r| *r > 0) {
+                col += 1;
+            }
             let span = usize::from(cell.style.grid_col.2.max(1));
+            let rows = usize::from(cell.style.grid_row.2.max(1));
+            if busy.len() < col + span {
+                busy.resize(col + span, 0);
+            }
+            for b in &mut busy[col..col + span] {
+                *b = rows;
+            }
             let (mn, mx) = (
                 intrinsic(ctx, cell, true) + outer_x(cell),
                 intrinsic(ctx, cell, false) + outer_x(cell),
@@ -1838,6 +1857,9 @@ fn table_columns(ctx: &Ctx, b: &LBox) -> (Vec<f32>, Vec<f32>) {
             }
             col += span;
         }
+        for b in &mut busy {
+            *b = b.saturating_sub(1);
+        }
     }
     // Bir necha ustunli kataklar sig'masa — ustunlarga teng qo'shiladi.
     for (col, span, mn, mx) in spanned {
@@ -1853,9 +1875,15 @@ fn table_columns(ctx: &Ctx, b: &LBox) -> (Vec<f32>, Vec<f32>) {
 
 /// Avtomatik jadval: ustunlar eni kontentdan (min..max oralig'ida bo'linadi),
 /// kataklar qator balandligiga cho'ziladi, kontenti `vertical-align` bo'yicha.
+/// `rowspan` — bir necha qator balandligida; `<caption>` — jadval ustida;
+/// `table-layout: fixed` — eni birinchi qatordagi kataklardan.
 fn layout_table(ctx: &Ctx, b: &mut LBox, content_w: f32, ox: f32, oy: f32) -> f32 {
     let sp = b.style.border_spacing;
-    let (mins, maxs) = table_columns(ctx, b);
+    let (mins, maxs) = if b.style.table_fixed {
+        fixed_columns(b, content_w)
+    } else {
+        table_columns(ctx, b)
+    };
     let n = mins.len();
     let avail = (content_w - sp * (n + 1) as f32).max(0.0);
     let (smin, smax): (f32, f32) = (mins.iter().sum(), maxs.iter().sum());
@@ -1886,77 +1914,133 @@ fn layout_table(ctx: &Ctx, b: &mut LBox, content_w: f32, ox: f32, oy: f32) -> f3
         xs.push(x);
         x += w + sp;
     }
+    // `<caption>`: jadval eni bo'yicha, tepada.
+    let mut cap_h = 0.0;
+    for c in b.children.iter_mut().filter(|c| c.style.table == 5) {
+        let m = c.margins(content_w);
+        let w = (x - m[1] - m[3]).max(0.0);
+        layout(ctx, c, w, Some(w), None, None);
+        c.x = ox + m[3];
+        c.y = oy + cap_h + m[0];
+        cap_h += c.h + m[0] + m[2];
+    }
     let rows = table_rows(b);
-    let mut y = sp;
-    let mut group_span: Vec<(usize, f32, f32)> = Vec::new();
-    for &at in &rows {
+    let nr = rows.len();
+    // 1-o'tish: kataklar eni va balandligi; qator balandligi — rowspan'siz kataklardan.
+    let mut row_h = vec![0.0f32; nr];
+    // (qator, katak indeksi, ustun, qatorlar soni)
+    let mut cells: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut busy: Vec<usize> = vec![0; n];
+    for (ri, &at) in rows.iter().enumerate() {
         let row = match at.0 {
             Some(g) => &mut b.children[g].children[at.1],
             None => &mut b.children[at.1],
         };
-        // Qator kataklari: eni ustunlardan, so'ng balandligi.
         let mut col = 0;
-        let mut row_h: f32 = 0.0;
-        let mut placed = Vec::new();
         for (ci, cell) in row.children.iter_mut().enumerate() {
             if cell.style.out_of_flow() {
                 continue;
             }
-            let span = usize::from(cell.style.grid_col.2.max(1))
-                .min(n.saturating_sub(col))
-                .max(1);
+            while col < n && busy[col] > 0 {
+                col += 1;
+            }
             if col >= n {
                 break;
             }
+            let span = usize::from(cell.style.grid_col.2.max(1))
+                .min(n - col)
+                .max(1);
+            let rspan = usize::from(cell.style.grid_row.2.max(1)).min(nr - ri);
             let w = widths[col..col + span].iter().sum::<f32>() + sp * (span - 1) as f32;
             let m = cell.margins(content_w);
             layout(ctx, cell, w, Some((w - m[1] - m[3]).max(0.0)), None, None);
-            row_h = row_h.max(cell.h + m[0] + m[2]);
-            placed.push((ci, col));
+            if rspan == 1 {
+                row_h[ri] = row_h[ri].max(cell.h + m[0] + m[2]);
+            }
+            for b in &mut busy[col..col + span] {
+                *b = rspan;
+            }
+            cells.push((ri, ci, col, rspan));
             col += span;
         }
         if let Some(rh) = row.style.height.resolve_opt(None) {
-            row_h = row_h.max(rh);
+            row_h[ri] = row_h[ri].max(rh);
         }
-        for (ci, col) in placed {
-            let cell = &mut row.children[ci];
-            let m = cell.margins(content_w);
-            let natural =
-                cell.content_bottom + cell.style.padding[2].or0(0.0) + cell.style.border[2];
-            let target = (row_h - m[0] - m[2]).max(0.0);
-            if (target - cell.h).abs() > 0.01 {
-                let w = cell.w;
-                layout(ctx, cell, w, Some(w), Some(target), Some(target));
-            }
-            // Kontent vertikal markazda (`vertical-align: middle`).
-            let dy = match cell.style.valign {
-                1 => ((target - natural) / 2.0).max(0.0),
-                _ => 0.0,
-            };
-            if dy > 0.0 {
-                for k in &mut cell.children {
-                    k.y += dy;
-                }
-                if let Kind::Para { lines, .. } = &mut cell.kind {
-                    for l in lines {
-                        l.y += dy;
-                    }
-                }
-            }
-            cell.x = xs[col] - sp + m[3];
-            cell.y = m[0];
+        for b in &mut busy {
+            *b = b.saturating_sub(1);
         }
+    }
+    // Bir necha qatorli kataklar sig'masa — oxirgi qator cho'ziladi.
+    for &(ri, ci, _, rspan) in &cells {
+        if rspan < 2 {
+            continue;
+        }
+        let at = rows[ri];
+        let cell = &row_of(b, at).children[ci];
+        let m = cell.margins(content_w);
+        let need = cell.h + m[0] + m[2];
+        let have: f32 = row_h[ri..ri + rspan].iter().sum::<f32>() + sp * (rspan - 1) as f32;
+        if need > have {
+            row_h[ri + rspan - 1] += need - have;
+        }
+    }
+    let mut ys = Vec::with_capacity(nr);
+    let mut y = sp + cap_h;
+    for h in &row_h {
+        ys.push(y);
+        y += h + sp;
+    }
+    // 2-o'tish: kataklar qator(lar) balandligiga cho'ziladi va joylanadi.
+    for &(ri, ci, col, rspan) in &cells {
+        let at = rows[ri];
+        let row = match at.0 {
+            Some(g) => &mut b.children[g].children[at.1],
+            None => &mut b.children[at.1],
+        };
+        let cell = &mut row.children[ci];
+        let m = cell.margins(content_w);
+        let natural = cell.content_bottom + cell.style.padding[2].or0(0.0) + cell.style.border[2];
+        let span_h = row_h[ri..ri + rspan].iter().sum::<f32>() + sp * (rspan - 1) as f32;
+        let target = (span_h - m[0] - m[2]).max(0.0);
+        if (target - cell.h).abs() > 0.01 {
+            let w = cell.w;
+            layout(ctx, cell, w, Some(w), Some(target), Some(target));
+        }
+        // Kontent `vertical-align` bo'yicha: middle (standart) yoki bottom.
+        let dy = match cell.style.valign {
+            1 => ((target - natural) / 2.0).max(0.0),
+            2 => (target - natural).max(0.0),
+            _ => 0.0,
+        };
+        if dy > 0.0 {
+            for k in &mut cell.children {
+                k.y += dy;
+            }
+            if let Kind::Para { lines, .. } = &mut cell.kind {
+                for l in lines {
+                    l.y += dy;
+                }
+            }
+        }
+        cell.x = xs[col] - sp + m[3];
+        cell.y = m[0];
+    }
+    let mut group_span: Vec<(usize, f32, f32)> = Vec::new();
+    for (ri, &at) in rows.iter().enumerate() {
+        let row = match at.0 {
+            Some(g) => &mut b.children[g].children[at.1],
+            None => &mut b.children[at.1],
+        };
         row.x = sp;
         row.w = (x - sp - sp).max(0.0);
-        row.h = row_h;
-        row.y = y;
+        row.h = row_h[ri];
+        row.y = ys[ri];
         if let Some(g) = at.0 {
             match group_span.last_mut() {
-                Some(last) if last.0 == g => last.2 = y + row_h,
-                _ => group_span.push((g, y, y + row_h)),
+                Some(last) if last.0 == g => last.2 = ys[ri] + row_h[ri],
+                _ => group_span.push((g, ys[ri], ys[ri] + row_h[ri])),
             }
         }
-        y += row_h + sp;
     }
     // Guruhlar (thead/tbody): o'z qatorlarini o'rab oladi; qatorlar guruhga nisbatan.
     for (g, top, bottom) in group_span {
@@ -1977,6 +2061,43 @@ fn layout_table(ctx: &Ctx, b: &mut LBox, content_w: f32, ox: f32, oy: f32) -> f3
         }
     }
     y
+}
+
+/// `table-layout: fixed`: birinchi qator kataklari eni (berilgan bo'lsa), qolgan
+/// ustunlar qolgan joyni teng bo'lishadi. (min, max) bir xil qaytadi.
+fn fixed_columns(b: &LBox, content_w: f32) -> (Vec<f32>, Vec<f32>) {
+    let Some(&first) = table_rows(b).first() else {
+        return (Vec::new(), Vec::new());
+    };
+    let sp = b.style.border_spacing;
+    let mut cols: Vec<Option<f32>> = Vec::new();
+    for cell in row_of(b, first)
+        .children
+        .iter()
+        .filter(|c| !c.style.out_of_flow())
+    {
+        let span = usize::from(cell.style.grid_col.2.max(1));
+        let w = cell.style.width.resolve_opt(Some(content_w)).map(|w| {
+            let (ih, _) = cell.insets(content_w);
+            if cell.style.box_sizing_border {
+                w
+            } else {
+                w + ih
+            }
+        });
+        for _ in 0..span {
+            cols.push(w.map(|w| w / span as f32));
+        }
+    }
+    let n = cols.len();
+    let fixed: f32 = cols.iter().flatten().sum();
+    let autos = cols.iter().filter(|c| c.is_none()).count();
+    let rest = (content_w - sp * (n + 1) as f32 - fixed).max(0.0);
+    let w: Vec<f32> = cols
+        .into_iter()
+        .map(|c| c.unwrap_or(rest / autos.max(1) as f32))
+        .collect();
+    (w.clone(), w)
 }
 
 fn self_align(container: &Style, item: &Style) -> Align {

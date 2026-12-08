@@ -162,6 +162,12 @@ impl Builder<'_> {
         {
             s.grid_col.2 = n.clamp(1, 1000);
         }
+        // `<td rowspan>`: grid_row.2 da (0 — "guruh oxirigacha" kabi, bu yerda 1).
+        if s.table == 4
+            && let Some(n) = dom.attr(id, "rowspan").and_then(|v| v.parse::<u16>().ok())
+        {
+            s.grid_row.2 = n.clamp(1, 65534);
+        }
         s
     }
 

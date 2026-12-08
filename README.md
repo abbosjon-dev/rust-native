@@ -568,6 +568,8 @@ Jadvallar (`<table>`, `thead/tbody/tfoot`, `tr`, `td/th` yoki `display: table…
 ustun eni kataklarning min/max kontentidan (bo'sh joy max'ga mutanosib bo'linadi), `colspan`,
 `border-spacing` (standart 2px) / `border-collapse: collapse`, katak qator balandligiga cho'ziladi va
 kontenti o'rtada; `th` — qalin, markazda; jadval eni (berilmasa) kontentdan.
+`rowspan` (oxirgi qator kerak bo'lsa cho'ziladi), `<caption>` (jadval ustida, markazda), `table-layout: fixed`
+(ustunlar eni birinchi qatordan), katak `vertical-align: top | middle | bottom`.
 `display: grid` — `grid-template-columns` (px/%/`fr`/`auto`, `minmax()`, `repeat(N | auto-fill | auto-fit, …)`),
 `gap`, avtomatik joylash, `grid-column` (`span N`, `1 / -1`), `place-items`/`justify-self`/`align-self`
 (standart — katakka cho'ziladi). Qatorlar: `grid-template-rows` (px/`fr`/`auto`; `fr` — balandlik
