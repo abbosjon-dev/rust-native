@@ -117,6 +117,12 @@ pub enum Control {
         track: std::rc::Rc<crate::style::Style>,
         thumb: std::rc::Rc<crate::style::Style>,
     },
+    /// `<progress>` / `<meter>`: to'lgan ulush (`None` — noaniq jarayon) va to'ldirish rangi
+    /// (`None` — `accent-color`).
+    Meter {
+        fill: Option<f32>,
+        color: Option<crate::raster::Color>,
+    },
     /// Checkbox, slider… — faqat CSS bilan chiziladi.
     Plain,
     /// `<img>`: ochilgan rasm (o'qib bo'lmasa — `None`, bo'sh joy).
@@ -305,7 +311,9 @@ fn atom_extent(run: &Run, h: f32, b: f32) -> (f32, f32) {
 fn box_baseline(ctx: &Ctx, b: &LBox) -> Option<f32> {
     match &b.kind {
         Kind::Para { lines, .. } => lines.first().map(|l| l.y + l.baseline),
-        Kind::Control(Control::Img(_) | Control::Check { .. } | Control::Range { .. }) => None,
+        Kind::Control(
+            Control::Img(_) | Control::Check { .. } | Control::Range { .. } | Control::Meter { .. },
+        ) => None,
         Kind::Control(Control::Text { rows: 1.., .. }) => {
             let (_, top) = b.content_origin(b.w);
             let (_, base) = line_metrics(ctx, &b.style);
@@ -531,7 +539,7 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
         Kind::Control(Control::Select(label)) => measure(ctx, label, s) + 24.0,
         // Brauzerdagi standart kenglik.
         Kind::Control(Control::Range { .. }) => 129.0,
-        Kind::Control(Control::Plain | Control::Check { .. }) => 0.0,
+        Kind::Control(Control::Plain | Control::Check { .. } | Control::Meter { .. }) => 0.0,
         Kind::Control(c @ Control::Img(_)) => match (c.natural(), s.height.resolve_opt(None)) {
             // Balandlik berilgan — kenglik nisbatdan.
             (Some((w, h)), Some(sh)) if h > 0.0 => {

@@ -174,6 +174,7 @@ impl Builder<'_> {
                 })
             }
             "textarea" => Some(self.text_control(id, &style)),
+            "progress" | "meter" if !style.appearance_none => Some(meter_control(dom, id)),
             "img" => Some(Control::Img(dom.attr(id, "src").and_then(crate::img::load))),
             "select" => {
                 let options: Vec<NodeId> = {
@@ -194,7 +195,18 @@ impl Builder<'_> {
             _ => None,
         };
         if let Some(c) = control {
-            let style = if matches!(c, Control::Check { .. }) {
+            let style = if matches!(c, Control::Meter { .. }) {
+                // Brauzer: `progress` 10em × 1em, `meter` 5em × 1em, inline-block.
+                let mut s = (*style).clone();
+                let em = s.font_size;
+                if s.width.is_auto() {
+                    s.width = crate::style::Len::px(if tag == "meter" { 5.0 } else { 10.0 } * em);
+                }
+                if s.height.is_auto() {
+                    s.height = crate::style::Len::px(em);
+                }
+                Rc::new(s)
+            } else if matches!(c, Control::Check { .. }) {
                 // Brauzerdagi 13×13 quti: `input` UA uslubidagi padding/ramka/fon yo'q.
                 let mut s = (*style).clone();
                 s.padding = [crate::style::Len::ZERO; 4];
@@ -393,8 +405,25 @@ impl Builder<'_> {
     }
 
     fn items(&self, id: NodeId, style: &Rc<Style>) -> Vec<Item> {
-        let mut out: Vec<Item> = self.pseudo(id, "before", style).into_iter().collect();
+        let dom = self.dom;
+        let mut out: Vec<Item> = Vec::new();
+        // `<summary>`: ochish uchburchagi (`list-style: none` bo'lmasa).
+        if dom.tag(id) == "summary"
+            && style.list_style != 0
+            && let Some(p) = dom.node(id).parent
+            && dom.tag(p) == "details"
+            && dom.summary_of(p) == Some(id)
+        {
+            let mark = if dom.flag(p, "open") { "▾ " } else { "▸ " };
+            out.push(Item::Text(Run::new(mark.into(), style.clone())));
+        }
+        out.extend(self.pseudo(id, "before", style));
+        // Yopiq `<details>`: faqat birinchi `<summary>` ko'rinadi.
+        let shown = (dom.tag(id) == "details" && !dom.flag(id, "open")).then(|| dom.summary_of(id));
         for &c in &self.dom.node(id).children {
+            if shown.is_some_and(|s| s != Some(c)) {
+                continue;
+            }
             if self.dom.is_element(c) && self.dom.tag(c) == "br" {
                 // Qattiq uzilish: `pre-line` uslubli "\n".
                 let mut st = anonymous(style);
@@ -497,6 +526,54 @@ impl Builder<'_> {
         }
         flush(&mut runs, &mut atoms, &mut out);
         out
+    }
+}
+
+/// `<progress value max>` / `<meter value min max low high optimum>` qiymatlari.
+fn meter_control(dom: &Dom, id: NodeId) -> Control {
+    let num = |name: &str| -> Option<f32> {
+        dom.prop(id, name)
+            .or_else(|| dom.attr(id, name))
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+    };
+    if dom.tag(id) == "progress" {
+        let max = num("max").filter(|m| *m > 0.0).unwrap_or(1.0);
+        return Control::Meter {
+            fill: num("value").map(|v| (v / max).clamp(0.0, 1.0)),
+            color: None,
+        };
+    }
+    let min = num("min").unwrap_or(0.0);
+    let max = num("max").unwrap_or(1.0).max(min);
+    let value = num("value").unwrap_or(0.0).clamp(min, max);
+    let low = num("low").unwrap_or(min).clamp(min, max);
+    let high = num("high").unwrap_or(max).clamp(low, max);
+    let optimum = num("optimum").unwrap_or((min + max) / 2.0).clamp(min, max);
+    let region = |v: f32| -> i32 {
+        if v < low {
+            0
+        } else if v > high {
+            2
+        } else {
+            1
+        }
+    };
+    // Optimum hududida — yashil; qo'shni hududda — sariq; qarama-qarshida — qizil.
+    let (o, v) = (region(optimum), region(value));
+    let color = match (o - v).abs() {
+        0 => Color::rgb(16, 124, 16),
+        1 if o == 1 || v == 1 => Color::rgb(255, 185, 0),
+        _ => Color::rgb(196, 43, 28),
+    };
+    let span = max - min;
+    Control::Meter {
+        fill: Some(if span > 0.0 {
+            (value - min) / span
+        } else {
+            0.0
+        }),
+        color: Some(color),
     }
 }
 
@@ -1489,6 +1566,48 @@ impl Painter<'_> {
     }
 
     /// Brauzerdagidek checkbox (yumaloq burchakli kvadrat, belgi) yoki radio (doira, nuqta).
+    /// `<progress>`/`<meter>`: yumaloq trek va uning ichida to'lgan qism.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_meter(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        fill: Option<f32>,
+        color: Option<Color>,
+        s: &Style,
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let r = [(h / 2.0).min(5.0); 4];
+        let track = if s.bg.is_visible() {
+            s.bg
+        } else {
+            Color::rgb(239, 239, 239)
+        };
+        let mut p = Path::new();
+        self.rrect(&mut p, x, y, w, h, r, false);
+        self.canvas.fill_path(&p, track.with_alpha(opacity), clip);
+        let edge = Color::rgb(0, 0, 0).with_alpha(0.18 * opacity);
+        let mut ring = Path::new();
+        self.rrect(&mut ring, x, y, w, h, r, false);
+        let inner = r.map(|v| (v - 1.0).max(0.0));
+        self.rrect(&mut ring, x + 1.0, y + 1.0, w - 2.0, h - 2.0, inner, true);
+        self.canvas.fill_path(&ring, edge, clip);
+        let Some(fill) = fill else { return };
+        let fw = (w * fill.clamp(0.0, 1.0)).round();
+        if fw <= 0.0 {
+            return;
+        }
+        let color = color.unwrap_or_else(|| s.accent_color());
+        // To'lgan qism trek shaklida qirqiladi: chap tomoni yumaloq, o'ng tomoni — to'liq bo'lsa.
+        let part = clip.intersect(self.clip_of(x, y, fw, h));
+        let mut f = Path::new();
+        self.rrect(&mut f, x, y, w, h, r, false);
+        self.canvas.fill_path(&f, color.with_alpha(opacity), part);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn paint_check(
         &mut self,
@@ -1764,6 +1883,10 @@ impl Painter<'_> {
                 return;
             }
             Control::Plain | Control::Img(None) => return,
+            &Control::Meter { fill, color } => {
+                self.paint_meter(x, y, b.w, b.h, fill, color, s, clip, opacity);
+                return;
+            }
             &Control::Check { radio, checked } => {
                 self.paint_check(cx, cy, cw, ch, radio, checked, s, clip, opacity);
                 return;

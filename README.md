@@ -578,6 +578,9 @@ UA uslublari: `h3`–`h6`, `blockquote`, `hr`.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
 — tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
 Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.
+`<details>`/`<summary>`: yopiqda faqat `summary` (▸/▾ belgisi, `list-style: none` bilan yo'qoladi),
+bosilsa `open` almashadi va `toggle` hodisasi keladi. `<progress value max>` (10em × 1em, `accent-color`)
+va `<meter min max low high optimum>` (5em × 1em; optimum hududida yashil, qo'shnida sariq, uzoqda qizil).
 `font-style: italic` (`<em>`, `<i>`) — kursiv shrift yuklanmaydi, harf konturi ~11° egiladi
 (sintetik oblique, keshda alohida). `text-shadow` — siljish, rang va xiralik (harflar bitta
 niqobga yig'ilib xiralashtiriladi).

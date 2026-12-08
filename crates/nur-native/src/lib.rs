@@ -1409,6 +1409,7 @@ impl NativeBackend {
             self.fire(target, "dblclick", Event::default());
         }
         self.follow_link(target);
+        self.toggle_details(target);
         let Some(control) = control else { return };
         let (ty, tag, disabled) = {
             let st = self.st.borrow();
@@ -2119,6 +2120,26 @@ impl NativeBackend {
         {
             self.st.borrow_mut().open_urls.push(href);
         }
+    }
+
+    /// `<summary>` bosilsa — uning `<details>` i ochiladi/yopiladi, `toggle` hodisasi.
+    fn toggle_details(&self, target: NodeId) {
+        let details = {
+            let mut st = self.st.borrow_mut();
+            let dom = &st.dom;
+            let Some(details) = dom
+                .closest(target, |n| dom.tag(n) == "summary")
+                .and_then(|s| dom.node(s).parent.filter(|p| dom.summary_of(*p) == Some(s)))
+                .filter(|p| dom.tag(*p) == "details")
+            else {
+                return;
+            };
+            let open = dom.flag(details, "open");
+            st.dom.set_flag(details, "open", !open);
+            st.dirty = true;
+            details
+        };
+        self.fire(details, "toggle", Event::default());
     }
 
     /// `#id` havolasi: element yuqorisi eng yaqin aylanuvchi ota (yoki oyna) tepasiga keladi.

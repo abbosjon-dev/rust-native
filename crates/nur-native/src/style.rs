@@ -770,7 +770,7 @@ fn default_display(tag: &str) -> Display {
         "span" | "a" | "strong" | "em" | "b" | "i" | "u" | "s" | "ins" | "del" | "strike"
         | "cite" | "var" | "dfn" | "mark" | "abbr" | "kbd" | "samp" | "q" | "time" | "data"
         | "sub" | "sup" | "label" | "small" | "code" | "button" | "input" | "select"
-        | "textarea" | "img" | "svg" => Display::Inline,
+        | "textarea" | "img" | "svg" | "progress" | "meter" => Display::Inline,
         "nur-r" => Display::Contents,
         "head" | "style" | "script" | "title" | "meta" | "option" | "template" => Display::None,
         _ => Display::Block,
@@ -958,7 +958,10 @@ pub fn compute(
         apply(&mut s, k, v.trim(), parent, env);
     }
     if s.display == Display::Inline
-        && matches!(tag, "input" | "select" | "textarea" | "button" | "img")
+        && matches!(
+            tag,
+            "input" | "select" | "textarea" | "button" | "img" | "progress" | "meter"
+        )
     {
         // Bular "o'zgarmas" inline elementlar: o'lchami bor atom (inline-block) sifatida.
         s.display = Display::Block;

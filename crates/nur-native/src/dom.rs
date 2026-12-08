@@ -81,6 +81,29 @@ impl Dom {
             || (self.prop(id, name).is_none() && self.attr(id, name).is_some())
     }
 
+    /// Mantiqiy atributni o'rnatadi/olib tashlaydi (xususiyati bo'lsa — u ham moslanadi).
+    pub fn set_flag(&mut self, id: NodeId, name: &str, on: bool) {
+        if let Kind::Element { attrs, props, .. } = &mut self.node_mut(id).kind {
+            if on {
+                attrs.insert(name.into(), String::new());
+            } else {
+                attrs.remove(name);
+            }
+            if let Some(p) = props.get_mut(name) {
+                *p = on.to_string();
+            }
+        }
+    }
+
+    /// `<details>` ning birinchi `<summary>` bolasi.
+    pub fn summary_of(&self, details: NodeId) -> Option<NodeId> {
+        self.node(details)
+            .children
+            .iter()
+            .copied()
+            .find(|c| self.is_element(*c) && self.tag(*c) == "summary")
+    }
+
     pub fn has_class(&self, id: NodeId, class: &str) -> bool {
         self.attr(id, "class")
             .is_some_and(|c| c.split_ascii_whitespace().any(|x| x == class))
