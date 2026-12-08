@@ -736,9 +736,7 @@ fn blur_buf(buf: &mut Vec<u32>, w: usize, h: usize, r: usize) {
             box_row(row, r, &mut tmp);
         }
         // Ustunlar: qatorma-qator siljuvchi yig'indi (keshga qulay).
-        for s in &mut sums {
-            *s = [0; 3];
-        }
+        sums.fill([0; 3]);
         for i in 0..=2 * r {
             let row = &buf[i.saturating_sub(r).min(h - 1) * w..][..w];
             for (s, p) in sums.iter_mut().zip(row) {
