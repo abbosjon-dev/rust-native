@@ -631,7 +631,8 @@ teriladi — tayanch chizig'i ichidagi birinchi matn qatoriniki (rasmda — past
 blok ichidagi qo'shni inline-block'lar bir qatorga teriladi, sig'masa keyingisiga
 o'tadi (`text-align` va RTL hisobga olinadi).
 `text-decoration` — `underline`, `overline`, `line-through` (qisqa yozuvda qalinlik
-va rang bilan, yoki `-line`/`-thickness`/`-color` alohida); `<u>`, `<s>`, `<del>` standart chiziqli.
+va rang bilan, yoki `-line`/`-thickness`/`-color`/`-style` alohida); uslublar: `solid`, `double`, `dotted`, `dashed`,
+`wavy`; `<u>`, `<s>`, `<del>` standart chiziqli.
 `NUR_REDUCED_MOTION=1` — `@media (prefers-reduced-motion: reduce)` qoidalari
 ishlaydi (animatsiya va o'tishlar o'chadi, silliq aylantirish ham). `user-select: none`
 matni sahifa belgilashiga (Ctrl+A, sudrash) kirmaydi. `resize: vertical` textarea'ning

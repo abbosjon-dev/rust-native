@@ -204,3 +204,75 @@ fn font_family_monospace_and_serif() {
     assert!((w("se") - w("sm")).abs() > 1.0, "serif — boshqa shrift");
     assert!(w("code") < w("mm"), "<code> — mono, 13/16 o'lcham");
 }
+
+#[test]
+fn decoration_styles() {
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(240, 240),
+        || {
+            let line = |st: &str, id: &str| {
+                nur::el("p").style("margin", "0 0 8px 0").child(
+                    nur::el("span")
+                        .attr("id", id)
+                        .style("display", "inline-block")
+                        .style("text-decoration", format!("underline {st} red"))
+                        .style("font-size", "20px")
+                        .child("Matn chiziq"),
+                )
+            };
+            nur::el("div")
+                .style("background", "white")
+                .child(line("solid", "s"))
+                .child(line("double", "d"))
+                .child(line("dotted", "o"))
+                .child(line("dashed", "a"))
+                .child(line("wavy", "w"))
+        },
+    ) else {
+        return;
+    };
+    h.settle();
+    if let Ok(dir) = std::env::var("NUR_SHOTS") {
+        h.save_png(&format!("{dir}/deco-styles.png")).unwrap();
+    }
+    let c = h.render();
+    let b = &h.backend;
+    let k = c.w as f32 / 240.0;
+    // Har satr ostidagi qizil piksellar: tur bo'yicha qatorlar soni va uzilishlar.
+    let red_rows = |id: &str| {
+        let r = b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+        let (x0, x1) = ((r.x * k) as usize, ((r.x + r.w) * k) as usize);
+        let (y0, y1) = ((r.y * k) as usize, ((r.y + r.h + 6.0) * k) as usize);
+        let is_red = |p: u32| (p >> 16) & 255 > 180 && (p >> 8) & 255 < 90;
+        let rows: Vec<usize> = (y0..y1.min(c.h))
+            .map(|y| (x0..x1).filter(|&x| is_red(c.px[y * c.w + x])).count())
+            .collect();
+        (
+            rows.iter().filter(|n| **n > 0).count(),
+            *rows.iter().max().unwrap(),
+            x1 - x0,
+        )
+    };
+    let (solid_h, solid_w, full) = red_rows("s");
+    assert!(
+        solid_w * 10 >= full * 9,
+        "solid — butun eni: {solid_w}/{full}"
+    );
+    let (double_h, _, _) = red_rows("d");
+    assert!(
+        double_h > solid_h,
+        "double — ikki chiziq: {double_h} vs {solid_h}"
+    );
+    let (_, dotted_w, _) = red_rows("o");
+    assert!(
+        dotted_w * 10 < full * 7,
+        "dotted — uzilishlar: {dotted_w}/{full}"
+    );
+    let (_, dashed_w, _) = red_rows("a");
+    assert!(
+        dashed_w * 10 < full * 8 && dashed_w > dotted_w,
+        "dashed: {dashed_w}"
+    );
+    let (wavy_h, _, _) = red_rows("w");
+    assert!(wavy_h > solid_h + 1, "wavy — balandroq: {wavy_h}");
+}

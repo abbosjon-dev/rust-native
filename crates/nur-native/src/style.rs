@@ -962,6 +962,8 @@ pub struct Style {
     pub deco: u8,
     /// `text-decoration-thickness` (0 — shrift o'lchamidan).
     pub deco_thick: f32,
+    /// `text-decoration-style`: 0 solid, 1 double, 2 dotted, 3 dashed, 4 wavy.
+    pub deco_style: u8,
     /// `text-decoration-color` (`None` — `currentColor`).
     pub deco_color: Option<Color>,
     /// `text-transform`: 0 — yo'q, 1 — uppercase, 2 — lowercase, 3 — capitalize.
@@ -1139,6 +1141,7 @@ impl Style {
             line_clamp: 0,
             deco: 0,
             deco_thick: 0.0,
+            deco_style: 0,
             deco_color: None,
             upper: 0,
             italic: false,
@@ -1261,6 +1264,17 @@ fn deco_lines(v: &str) -> u8 {
     })
 }
 
+fn deco_style(v: &str) -> Option<u8> {
+    Some(match v {
+        "solid" => 0,
+        "double" => 1,
+        "dotted" => 2,
+        "dashed" => 3,
+        "wavy" => 4,
+        _ => return None,
+    })
+}
+
 /// Tegdan kelib chiqadigan standart `display` (brauzerdagi UA uslublari o'rnida).
 fn default_display(tag: &str) -> Display {
     match tag {
@@ -1299,6 +1313,7 @@ pub fn compute(
         ws: parent.ws,
         deco: parent.deco,
         deco_thick: parent.deco_thick,
+        deco_style: parent.deco_style,
         deco_color: parent.deco_color,
         upper: parent.upper,
         italic: parent.italic,
@@ -2101,9 +2116,12 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.deco = deco_lines(v);
             s.deco_thick = 0.0;
             s.deco_color = None;
+            s.deco_style = 0;
             for t in tokens(v) {
                 let t = t.as_str();
-                if let Some(c) = parse_color(t, s.color).filter(|_| t != "currentcolor") {
+                if let Some(k) = deco_style(t) {
+                    s.deco_style = k;
+                } else if let Some(c) = parse_color(t, s.color).filter(|_| t != "currentcolor") {
                     s.deco_color = Some(c);
                 } else if t.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
                     s.deco_thick = len(t).or0(0.0);
@@ -2111,6 +2129,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "text-decoration-thickness" => s.deco_thick = len(v).or0(0.0),
+        "text-decoration-style" => s.deco_style = deco_style(v).unwrap_or(0),
         "text-decoration-color" => {
             s.deco_color = parse_color(v, s.color).filter(|_| v != "currentcolor");
         }

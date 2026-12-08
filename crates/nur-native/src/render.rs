@@ -63,6 +63,7 @@ fn anonymous(parent: &Style) -> Style {
         line_clamp: parent.line_clamp,
         deco: parent.deco,
         deco_thick: parent.deco_thick,
+        deco_style: parent.deco_style,
         deco_color: parent.deco_color,
         upper: parent.upper,
         italic: parent.italic,
@@ -2140,11 +2141,60 @@ impl Painter<'_> {
             (crate::style::LINE_THROUGH, base - fs * 0.3),
         ];
         for (bit, ly) in lines {
-            if rs.deco & bit != 0 {
-                let mut p = Path::new();
-                self.rrect(&mut p, x, ly - t / 2.0, w, t, [0.0; 4], false);
-                self.canvas.fill_path(&p, color, clip);
+            if rs.deco & bit == 0 {
+                continue;
             }
+            let mut p = Path::new();
+            match rs.deco_style {
+                // double: ikki ingichka chiziq.
+                1 => {
+                    let th = (t * 0.75).max(1.0);
+                    self.rrect(&mut p, x, ly - th * 1.5, w, th, [0.0; 4], false);
+                    self.rrect(&mut p, x, ly + th * 0.5, w, th, [0.0; 4], false);
+                }
+                // dotted / dashed: nuqtalar (t) yoki chiziqchalar (3t), oralig'i bilan.
+                2 | 3 => {
+                    let (len, gap) = if rs.deco_style == 2 {
+                        (t, t)
+                    } else {
+                        (3.0 * t, 2.0 * t)
+                    };
+                    let mut cx = x;
+                    while cx < x + w {
+                        let seg = len.min(x + w - cx);
+                        let r = if rs.deco_style == 2 { t / 2.0 } else { 0.0 };
+                        self.rrect(&mut p, cx, ly - t / 2.0, seg, t, [r; 4], false);
+                        cx += len + gap;
+                    }
+                }
+                // wavy: sinusoida bo'ylab qalinlikdagi lenta.
+                4 => {
+                    let amp = t * 1.2;
+                    let period = t * 6.0;
+                    let n = ((w / (period / 8.0)).ceil() as usize).max(2);
+                    let wave = |i: usize| {
+                        let px = x + w * i as f32 / n as f32;
+                        let py = ly + amp * ((px - x) / period * std::f32::consts::TAU).sin();
+                        (px, py)
+                    };
+                    for i in 0..=n {
+                        let (px, py) = wave(i);
+                        let q = pt(self.dx(px), self.dy(py - t / 2.0));
+                        if i == 0 {
+                            p.move_to(q);
+                        } else {
+                            p.line_to(q);
+                        }
+                    }
+                    for i in (0..=n).rev() {
+                        let (px, py) = wave(i);
+                        p.line_to(pt(self.dx(px), self.dy(py + t / 2.0)));
+                    }
+                    p.close();
+                }
+                _ => self.rrect(&mut p, x, ly - t / 2.0, w, t, [0.0; 4], false),
+            }
+            self.canvas.fill_path(&p, color, clip);
         }
     }
 
