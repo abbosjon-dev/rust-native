@@ -2091,8 +2091,7 @@ impl NativeBackend {
         let ((a, ao), (z, zo)) = if a <= b { (a, b) } else { (b, a) };
         let mut out = String::new();
         let mut prev: Option<&render::TextFrag> = None;
-        for i in a..=z.min(st.frags.len().saturating_sub(1)) {
-            let f = &st.frags[i];
+        for (i, f) in st.frags.iter().enumerate().take(z + 1).skip(a) {
             if !f.selectable {
                 continue;
             }
