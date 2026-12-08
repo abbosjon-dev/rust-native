@@ -1066,6 +1066,8 @@ pub struct Style {
     pub grid_cols: Rc<Vec<Track>>,
     /// `repeat(auto-fill, …)` = 1, `repeat(auto-fit, …)` = 2.
     pub grid_fill: u8,
+    /// `grid-auto-flow: dense` — avtomatik elementlar oldingi bo'sh kataklarni to'ldiradi.
+    pub grid_dense: bool,
     /// `grid-column`: boshlanish, tugash chizig'i (manfiy — oxiridan), span.
     pub grid_col: (i16, i16, u16),
     /// `grid-template-rows` va `grid-auto-rows` (yashirin qatorlar uchun; bo'sh — `auto`).
@@ -1234,6 +1236,7 @@ impl Style {
             scroll_padding_top: 0.0,
             width_fit: 0,
             align_content: Align::Stretch,
+            grid_dense: false,
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1675,7 +1678,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 188] = [
+const PROPERTIES: [&str; 190] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1757,6 +1760,7 @@ const PROPERTIES: [&str; 188] = [
     "font-weight",
     "gap",
     "grid-area",
+    "grid-auto-flow",
     "grid-auto-rows",
     "grid-column",
     "grid-column-end",
@@ -1764,6 +1768,7 @@ const PROPERTIES: [&str; 188] = [
     "grid-row",
     "grid-row-end",
     "grid-row-start",
+    "grid-template",
     "grid-template-areas",
     "grid-template-columns",
     "grid-template-rows",
@@ -2006,6 +2011,36 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.grid_row.1 = b;
             if b == 0 {
                 s.grid_row.2 = span;
+            }
+        }
+        "grid-auto-flow" => s.grid_dense = v.split_whitespace().any(|t| t == "dense"),
+        "grid-template" => {
+            // `qatorlar / ustunlar` yoki `"a a" 40px "b c" 1fr / 100px 1fr`.
+            let parts = split_top(v, b'/');
+            let (rows, cols) = match parts.as_slice() {
+                [r, c] => (r.trim(), Some(c.trim())),
+                _ => (v, None),
+            };
+            if rows.contains(['"', '\'']) {
+                apply(s, "grid-template-areas", rows, parent, env);
+                // Satrlardan keyingi o'lchamlar — qator treklari.
+                // Bo'laklar: "", satr, o'lcham, satr, o'lcham… (o'lcham bo'lmasa — auto).
+                let pieces: Vec<&str> = rows.trim_start().split(['"', '\'']).collect();
+                let tracks: Vec<&str> = (0..s.grid_areas.len())
+                    .map(|k| {
+                        pieces
+                            .get(2 * k + 2)
+                            .map(|t| t.trim())
+                            .filter(|t| !t.is_empty())
+                            .unwrap_or("auto")
+                    })
+                    .collect();
+                s.grid_rows = Rc::new(grid_template(&tracks.join(" "), fs, env).0);
+            } else if rows != "none" {
+                s.grid_rows = Rc::new(grid_template(rows, fs, env).0);
+            }
+            if let Some(c) = cols {
+                apply(s, "grid-template-columns", c, parent, env);
             }
         }
         "grid-template-areas" => {

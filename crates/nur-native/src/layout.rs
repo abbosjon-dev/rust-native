@@ -1554,8 +1554,8 @@ fn grid_place(b: &LBox, n: usize, explicit_rows: usize) -> Vec<Cell> {
                 (r, cl)
             }
             (None, fixed) => {
-                // Kursordan boshlab birinchi bo'sh joy.
-                let (mut r, mut cl) = (cr, cc);
+                // Kursordan (dense — boshidan) birinchi bo'sh joy.
+                let (mut r, mut cl) = if b.style.grid_dense { (0, 0) } else { (cr, cc) };
                 loop {
                     let cl_try = fixed.map_or(cl, |f| f.min(n - cspan));
                     if fixed.is_some_and(|f| f < cl) {

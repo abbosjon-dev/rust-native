@@ -82,3 +82,49 @@ fn grid_content_alignment() {
     // Ikki qator (80px) 200px ichida markazda: 60px dan.
     assert_eq!((a.y, c.y), (60.0, 100.0), "center qatorlar");
 }
+
+#[test]
+fn grid_template_shorthand_and_dense() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 400), || {
+        el("div")
+            .child(
+                el("div")
+                    .style("display", "grid")
+                    .style("width", "300px")
+                    .style(
+                        "grid-template",
+                        "\"hd hd\" 40px \"sb main\" 100px / 80px 1fr",
+                    )
+                    .child(el("div").attr("id", "hd").style("grid-area", "hd"))
+                    .child(el("div").attr("id", "sb").style("grid-area", "sb"))
+                    .child(el("div").attr("id", "main").style("grid-area", "main")),
+            )
+            .child(
+                el("div")
+                    .style("display", "grid")
+                    .style("grid-template-columns", "repeat(3, 50px)")
+                    .style("grid-auto-flow", "row dense")
+                    .child(el("div").attr("id", "d1").style("height", "10px"))
+                    .child(
+                        el("div")
+                            .attr("id", "d2")
+                            .style("grid-column", "span 3")
+                            .style("height", "10px"),
+                    )
+                    .child(el("div").attr("id", "d3").style("height", "10px")),
+            )
+    }) else {
+        return;
+    };
+    h.settle();
+    let bk = &h.backend;
+    let r = |id: &str| bk.rect_of(bk.find_by_attr("id", id).unwrap()).unwrap();
+    let (hd, sb, main) = (r("hd"), r("sb"), r("main"));
+    assert_eq!((hd.w, hd.h), (300.0, 40.0), "{hd:?}");
+    assert_eq!((sb.x, sb.y, sb.w, sb.h), (0.0, 40.0, 80.0, 100.0), "{sb:?}");
+    assert_eq!((main.x, main.w), (80.0, 220.0));
+    // dense: d3 birinchi qatordagi bo'sh joyga (d1 yonida) tushadi.
+    let (d1, d3) = (r("d1"), r("d3"));
+    assert_eq!(d3.y, d1.y, "dense");
+    assert_eq!(d3.x, 50.0);
+}
