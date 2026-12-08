@@ -1986,7 +1986,13 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                     "disc" => 1,
                     "circle" => 2,
                     "square" => 3,
-                    "decimal" | "decimal-leading-zero" => 4,
+                    "decimal" => 4,
+                    "decimal-leading-zero" => 5,
+                    "lower-alpha" | "lower-latin" => 6,
+                    "upper-alpha" | "upper-latin" => 7,
+                    "lower-roman" => 8,
+                    "upper-roman" => 9,
+                    "lower-greek" => 10,
                     _ => continue,
                 };
                 s.list_style = kind;

@@ -44,3 +44,30 @@ fn markers_are_painted() {
     assert!(ink("n") > ink("a"), "raqam (9.) — kattaroq");
     assert_eq!(ink("z"), 0, "list-style: none");
 }
+
+#[test]
+fn marker_kinds_shot() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(360, 140), || {
+        let ol = |attrs: &[(&str, &str)]| {
+            let mut e = el("ol");
+            for (k, v) in attrs {
+                e = e.attr(k, *v);
+            }
+            e.child(el("li").child("bir"))
+                .child(el("li").child("ikki"))
+                .child(el("li").child("uch"))
+        };
+        el("div")
+            .style("display", "flex")
+            .style("background", "white")
+            .child(ol(&[("type", "a")]))
+            .child(ol(&[("type", "I"), ("start", "4")]))
+            .child(ol(&[("reversed", "")]))
+    }) else {
+        return;
+    };
+    h.settle();
+    if let Ok(dir) = std::env::var("NUR_SHOTS") {
+        h.save_png(&format!("{dir}/markers.png")).unwrap();
+    }
+}

@@ -116,6 +116,19 @@ impl Builder<'_> {
                 s.cursor = crate::style::Cursor::Pointer;
             }
         }
+        // `<ol type="a|A|i|I|1">` (CSS `list-style` bermagan bo'lsa).
+        if dom.tag(id) == "ol"
+            && let Some(t) = dom.attr(id, "type")
+            && !decls.iter().any(|d| d.name.starts_with("list-style"))
+        {
+            s.list_style = match t {
+                "a" => 6,
+                "A" => 7,
+                "i" => 8,
+                "I" => 9,
+                _ => 4,
+            };
+        }
         // `<td colspan>`: span grid_col.2 da saqlanadi.
         if s.table == 4
             && let Some(n) = dom.attr(id, "colspan").and_then(|v| v.parse::<u16>().ok())
@@ -248,25 +261,32 @@ impl Builder<'_> {
             1 => "•".into(),
             2 => "◦".into(),
             3 => "▪".into(),
-            4 => {
+            4..=10 => {
                 let dom = self.dom;
                 let parent = dom.node(id).parent?;
-                let start: i64 = dom
-                    .attr(parent, "start")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(1);
-                let before = dom
+                let items: Vec<NodeId> = dom
                     .node(parent)
                     .children
                     .iter()
-                    .take_while(|c| **c != id)
-                    .filter(|c| dom.is_element(**c) && dom.tag(**c) == "li")
-                    .count() as i64;
+                    .copied()
+                    .filter(|c| dom.is_element(*c) && dom.tag(*c) == "li")
+                    .collect();
+                let before = items.iter().take_while(|c| **c != id).count() as i64;
+                // `<ol reversed>`: kamayib boradi (standart boshi — elementlar soni).
+                let reversed = dom.attr(parent, "reversed").is_some();
+                let start: i64 = dom
+                    .attr(parent, "start")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(if reversed { items.len() as i64 } else { 1 });
                 let n = dom
                     .attr(id, "value")
                     .and_then(|v| v.parse().ok())
-                    .unwrap_or(start + before);
-                format!("{n}.")
+                    .unwrap_or(if reversed {
+                        start - before
+                    } else {
+                        start + before
+                    });
+                format!("{}.", counter_text(n, style.list_style))
             }
             _ => return None,
         })
@@ -594,6 +614,58 @@ fn meter_control(dom: &Dom, id: NodeId) -> Control {
             0.0
         }),
         color: Some(color),
+    }
+}
+
+/// Ro'yxat raqami tanlangan ko'rinishda: 4 — 1, 5 — 01, 6/7 — a/A, 8/9 — i/I, 10 — α.
+fn counter_text(n: i64, kind: u8) -> String {
+    let alpha = |n: i64, base: &[char]| -> String {
+        if n <= 0 {
+            return n.to_string();
+        }
+        let mut n = n;
+        let mut out = Vec::new();
+        while n > 0 {
+            n -= 1;
+            out.push(base[(n % base.len() as i64) as usize]);
+            n /= base.len() as i64;
+        }
+        out.iter().rev().collect()
+    };
+    match kind {
+        5 if (0..10).contains(&n) => format!("0{n}"),
+        6 | 7 => {
+            let s = alpha(n, &('a'..='z').collect::<Vec<_>>());
+            if kind == 7 { s.to_uppercase() } else { s }
+        }
+        8 | 9 if (1..4000).contains(&n) => {
+            let table = [
+                (1000, "m"),
+                (900, "cm"),
+                (500, "d"),
+                (400, "cd"),
+                (100, "c"),
+                (90, "xc"),
+                (50, "l"),
+                (40, "xl"),
+                (10, "x"),
+                (9, "ix"),
+                (5, "v"),
+                (4, "iv"),
+                (1, "i"),
+            ];
+            let mut n = n;
+            let mut s = String::new();
+            for (v, r) in table {
+                while n >= v {
+                    s.push_str(r);
+                    n -= v;
+                }
+            }
+            if kind == 9 { s.to_uppercase() } else { s }
+        }
+        10 => alpha(n, &"αβγδεζηθικλμνξοπρστυφχψω".chars().collect::<Vec<_>>()),
+        _ => n.to_string(),
     }
 }
 
@@ -3386,5 +3458,23 @@ pub fn paint_calendar(
             blob(&mut p, r, 10.0, accent.with_alpha(0.1));
         }
         centered(&mut p, label, r, &text_style(14.0, 600, accent));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::counter_text;
+
+    #[test]
+    fn list_counters() {
+        assert_eq!(counter_text(3, 4), "3");
+        assert_eq!(counter_text(3, 5), "03");
+        assert_eq!(counter_text(1, 6), "a");
+        assert_eq!(counter_text(27, 6), "aa");
+        assert_eq!(counter_text(28, 7), "AB");
+        assert_eq!(counter_text(4, 8), "iv");
+        assert_eq!(counter_text(1994, 9), "MCMXCIV");
+        assert_eq!(counter_text(2, 10), "β");
+        assert_eq!(counter_text(0, 6), "0");
     }
 }
