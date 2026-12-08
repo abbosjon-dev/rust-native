@@ -832,8 +832,20 @@ impl Painter<'_> {
                 sh.blur * m,
                 self.k,
             );
+            // Shaffofsiz fon soyaning o'rtasini baribir yopadi — u yerni chizmaymiz.
+            let covered = (s.bg.a >= 0.999 && opacity >= 0.999 && s.mask.is_none())
+                .then(|| {
+                    let rm = s.radius.iter().copied().fold(0.0, f32::max) * self.km() + 1.0;
+                    Clip {
+                        x0: (self.dx(x) + rm).ceil() as i32,
+                        y0: (self.dy(y) + rm).ceil() as i32,
+                        x1: (self.dx(x + w) - rm).floor() as i32,
+                        y1: (self.dy(y + h) - rm).floor() as i32,
+                    }
+                })
+                .filter(|c| c.x0 < c.x1 && c.y0 < c.y1);
             self.canvas
-                .fill_mask_at(&mask.0, mask.1, mask.2, color, clip);
+                .fill_mask_except(&mask.0, (mask.1, mask.2), color, clip, covered);
         }
         // Ikonka (mask): fon rangi bilan SVG chiziladi, to'rtburchak emas.
         if let Some(img) = &s.mask {

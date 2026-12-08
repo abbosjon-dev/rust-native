@@ -31,3 +31,8 @@ strip = true
 # `cargo run` ko'p kadr chizadi.
 [profile.dev.package.nur-native]
 opt-level = 2
+
+# Native renderer release'da tezlik uchun optimallashtiriladi (wasm paketlari esa
+# hajm uchun "z" bilan qoladi: nur-native wasm'ga kirmaydi).
+[profile.release.package.nur-native]
+opt-level = 3

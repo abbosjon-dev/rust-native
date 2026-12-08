@@ -567,9 +567,16 @@ chetida ingichka ustki aylantirish chizig'i bilan chiziladi: tutqich fonga qarab
 yoki to'q, sichqoncha ustiga kelganda kengayadi. Tutqichni sudrash mumkin, trekning
 bo'sh joyini bosish bir sahifa (ko'rinishning 90%) aylantiradi.
 
+Tezlik: Vazifa bosh sahifasi (420×760, 2× zichlik — 840×1520 piksel) bir kadrda ~8 ms
+(`cargo run --release -p vazifa-native --example bench`). To'rtburchak va yumaloq
+to'rtburchaklar (fonlar, ramkalar, kesish niqoblari) rasterlashsiz, qatorma-qator
+analitik to'ldiriladi: ichki qism bir rangda, faqat chetlari aralashtiriladi. Soyaning
+shaffofsiz fon ostida qoladigan o'rtasi chizilmaydi. Release'da `nur-native` uchun
+`opt-level = 3` (wasm paketlari hajm uchun `"z"` bilan qoladi).
+
 **Hozircha yo'q** (prototip):
 murakkab matn (lotin ligaturalari, hind yozuvlari);
-har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
+har kadrda to'liq qayta uslub, layout va chizish (o'zgargan qismni chizish yo'q).
 
 ## Sifat
 

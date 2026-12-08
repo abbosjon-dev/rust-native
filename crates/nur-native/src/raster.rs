@@ -76,6 +76,92 @@ impl Color {
 pub struct Path {
     pub contours: Vec<Vec<Point>>,
     cur: Vec<Point>,
+    /// `rounded_rect` bilan qo'shilgan shakllar (va yo'nalishi): yo'l faqat
+    /// shulardan iborat bo'lsa, rasterlashsiz tez to'ldiriladi.
+    shapes: Vec<(RRect, bool)>,
+}
+
+/// Yumaloq burchakli to'rtburchak (piksellarda, radiuslar cheklangan).
+#[derive(Clone, Copy, Debug)]
+pub struct RRect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: [f32; 4],
+}
+
+/// Bir piksel qatoridagi gorizontal bo'laklar: (chap, o'ng, og'irlik).
+type Spans = ([(f32, f32, f32); 8], usize);
+
+impl RRect {
+    /// `sy` balandlikdagi gorizontal kesim.
+    fn span(&self, sy: f32) -> Option<(f32, f32)> {
+        if sy < self.y || sy >= self.y + self.h {
+            return None;
+        }
+        let [tl, tr, br, bl] = self.r;
+        let inset = |rad: f32, d: f32| rad - (rad * rad - d * d).max(0.0).sqrt();
+        let (top, bot) = (sy - self.y, self.y + self.h - sy);
+        let side = |a: f32, b: f32| {
+            if top < a {
+                inset(a, a - top)
+            } else if bot < b {
+                inset(b, b - bot)
+            } else {
+                0.0
+            }
+        };
+        Some((self.x + side(tl, bl), self.x + self.w - side(tr, br)))
+    }
+
+    /// `py` piksel qatorini qoplaydigan bo'laklar. Burchaksiz qatorda — bitta aniq
+    /// bo'lak (og'irligi — vertikal qoplama), burchakda — 8 ta kesim.
+    fn row(&self, py: f32) -> Spans {
+        let mut out = ([(0.0, 0.0, 0.0); 8], 0);
+        let (t, b) = (py.max(self.y), (py + 1.0).min(self.y + self.h));
+        if t >= b {
+            return out;
+        }
+        let [tl, tr, br, bl] = self.r;
+        let corner = py < self.y + tl.max(tr) || py + 1.0 > self.y + self.h - bl.max(br);
+        if !corner {
+            out.0[0] = (self.x, self.x + self.w, b - t);
+            out.1 = 1;
+            return out;
+        }
+        for i in 0..8 {
+            if let Some((l, r)) = self.span(py + (i as f32 + 0.5) / 8.0) {
+                out.0[out.1] = (l, r, 0.125);
+                out.1 += 1;
+            }
+        }
+        out
+    }
+}
+
+/// Piksel ustunining `spans` bilan qoplanishi.
+fn span_cover(s: &Spans, px: f32) -> f32 {
+    s.0[..s.1]
+        .iter()
+        .map(|&(l, r, w)| w * (r.min(px + 1.0) - l.max(px)).max(0.0))
+        .sum()
+}
+
+/// Bo'laklar chegaralari: (eng chap, to'liq qoplangan oraliq boshi va oxiri, eng o'ng).
+fn span_bounds(s: &Spans) -> (i32, i32, i32, i32) {
+    let it = || s.0[..s.1].iter();
+    let min_l = it().map(|v| v.0).fold(f32::MAX, f32::min);
+    let max_l = it().map(|v| v.0).fold(f32::MIN, f32::max);
+    let min_r = it().map(|v| v.1).fold(f32::MAX, f32::min);
+    let max_r = it().map(|v| v.1).fold(f32::MIN, f32::max);
+    let full = it().map(|v| v.2).sum::<f32>() >= 0.999;
+    let (fa, fb) = if full {
+        (max_l.ceil() as i32, min_r.floor() as i32)
+    } else {
+        (0, 0)
+    };
+    (min_l.floor() as i32, fa, fb.max(fa), max_r.ceil() as i32)
 }
 
 impl Path {
@@ -150,6 +236,7 @@ impl Path {
     pub fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: [f32; 4], ccw: bool) {
         let max = (w.min(h) / 2.0).max(0.0);
         let r = r.map(|v| v.clamp(0.0, max));
+        self.shapes.push((RRect { x, y, w, h, r }, ccw));
         let mut pts = Vec::with_capacity(48);
         // Burchak markazlari va boshlang'ich burchaklar (soat yo'nalishida, y pastga).
         let corners = [
@@ -186,7 +273,17 @@ impl Path {
         self.rounded_rect(cx - r, cy - r, 2.0 * r, 2.0 * r, [r; 4], false);
     }
 
+    /// Yo'l faqat yumaloq to'rtburchaklardan iboratmi.
+    fn rrects(&self) -> Option<&[(RRect, bool)]> {
+        (self.cur.is_empty() && self.contours.len() == self.shapes.len())
+            .then_some(self.shapes.as_slice())
+    }
+
     pub fn translate(&mut self, dx: f32, dy: f32) {
+        for (s, _) in &mut self.shapes {
+            s.x += dx;
+            s.y += dy;
+        }
         for c in &mut self.contours {
             for p in c {
                 p.x += dx;
@@ -433,6 +530,32 @@ pub fn rasterize(path: &Path, clip: Clip) -> Option<Mask> {
         return None;
     }
     let (w, h) = ((area.x1 - area.x0) as usize, (area.y1 - area.y0) as usize);
+    // Bitta yumaloq to'rtburchak (kesish niqoblari, soyalar): analitik.
+    if let Some([(r, false)]) = path.rrects() {
+        let mut data = vec![0.0f32; w * h];
+        for (row, py) in (area.y0..area.y1).enumerate() {
+            let s = r.row(py as f32);
+            if s.1 == 0 {
+                continue;
+            }
+            let (a, fa, fb, b) = span_bounds(&s);
+            let line = &mut data[row * w..(row + 1) * w];
+            for px in a.max(area.x0)..b.min(area.x1) {
+                line[(px - area.x0) as usize] = if px >= fa && px < fb {
+                    1.0
+                } else {
+                    span_cover(&s, px as f32).min(1.0)
+                };
+            }
+        }
+        return Some(Mask {
+            x: area.x0,
+            y: area.y0,
+            w,
+            h,
+            data,
+        });
+    }
     let stride = w + 2;
     let mut acc = vec![0.0f32; stride * h];
     let (ox, oy) = (area.x0 as f32, area.y0 as f32);
@@ -642,8 +765,120 @@ impl Canvas {
             self.fill_rect(r, color, clip);
             return;
         }
+        // Yumaloq to'rtburchak yoki ramka (ichida teshik): qatorma-qator analitik.
+        if self.gradient.is_none() {
+            match path.rrects() {
+                Some([(o, false)]) => return self.fill_rrect(*o, None, color, clip),
+                Some([(o, false), (h, true)]) => {
+                    return self.fill_rrect(*o, Some(*h), color, clip);
+                }
+                _ => {}
+            }
+        }
         if let Some(mask) = rasterize(path, clip.intersect(self.full())) {
             self.fill_mask(&mask, color);
+        }
+    }
+
+    /// Yumaloq to'rtburchak (ixtiyoriy teshik bilan) — niqobsiz: ichki to'liq
+    /// qoplangan qism bir rangda to'ldiriladi, faqat chetlar aralashtiriladi.
+    fn fill_rrect(&mut self, outer: RRect, hole: Option<RRect>, color: Color, clip: Clip) {
+        let clip = clip.intersect(self.full());
+        let y0 = (outer.y.floor() as i32).max(clip.y0);
+        let y1 = ((outer.y + outer.h).ceil() as i32).min(clip.y1);
+        let solid = (u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b);
+        let (cr, cg, cb) = (u32::from(color.r), u32::from(color.g), u32::from(color.b));
+        let blend = |p: &mut u32, a: f32| {
+            if a >= 0.998 {
+                *p = solid;
+                return;
+            }
+            let a = (a * 256.0) as u32;
+            let inv = 256 - a;
+            let d = *p;
+            let (dr, dg, db) = ((d >> 16) & 255, (d >> 8) & 255, d & 255);
+            *p = (((cr * a + dr * inv) >> 8) << 16)
+                | (((cg * a + dg * inv) >> 8) << 8)
+                | ((cb * a + db * inv) >> 8);
+        };
+        const NONE: (i32, i32, i32, i32) = (i32::MAX, i32::MAX, i32::MAX, i32::MAX);
+        // Yumaloq kesish niqobi bo'lsa — har bir piksel uning qiymatiga ko'paytiriladi.
+        let cm = self.clip_mask.clone();
+        for py in y0..y1 {
+            let o = outer.row(py as f32);
+            if o.1 == 0 {
+                continue;
+            }
+            let mrow: Option<(&[f32], i32)> = match &cm {
+                Some(m) => {
+                    let r = py - m.y;
+                    if r < 0 || r >= m.h as i32 {
+                        continue;
+                    }
+                    let r = r as usize;
+                    Some((&m.data[r * m.w..(r + 1) * m.w], m.x))
+                }
+                None => None,
+            };
+            let mval = |px: i32| match mrow {
+                Some((d, mx)) => d.get((px - mx) as usize).copied().unwrap_or(0.0),
+                None => 1.0,
+            };
+            let h = hole.map(|h| h.row(py as f32)).filter(|h| h.1 > 0);
+            let (oa, ofa, ofb, ob) = span_bounds(&o);
+            // Teshik: ta'sir qiladigan oraliq va to'liq bo'sh oraliq.
+            let (haa, hfa, hfb, hab) = h.as_ref().map_or(NONE, span_bounds);
+            let (mut xa, mut xb) = (oa.max(clip.x0), ob.min(clip.x1));
+            if let (Some((d, mx)), Some(_)) = (mrow, &cm) {
+                xa = xa.max(mx);
+                xb = xb.min(mx + d.len() as i32);
+            }
+            let row = py as usize * self.w;
+            let mut px = xa;
+            while px < xb {
+                if px >= hfa && px < hfb {
+                    px = hfb;
+                    continue;
+                }
+                let in_hole_edge = px >= haa && px < hab;
+                if px >= ofa && px < ofb && !in_hole_edge {
+                    let mut end = ofb.min(xb);
+                    if px < haa {
+                        end = end.min(haa);
+                    }
+                    let run = &mut self.px[row + px as usize..row + end as usize];
+                    match mrow {
+                        Some((d, mx)) => {
+                            let m = &d[(px - mx) as usize..(end - mx) as usize];
+                            for (p, &mv) in run.iter_mut().zip(m) {
+                                let a = color.a * mv;
+                                if a > 0.002 {
+                                    blend(p, a);
+                                }
+                            }
+                        }
+                        None if color.a >= 0.998 => run.fill(solid),
+                        None => {
+                            for p in run {
+                                blend(p, color.a);
+                            }
+                        }
+                    }
+                    px = end;
+                    continue;
+                }
+                let mut cov = span_cover(&o, px as f32);
+                if let Some(h) = &h
+                    && in_hole_edge
+                {
+                    cov -= span_cover(h, px as f32);
+                }
+                let a = color.a * cov.clamp(0.0, 1.0) * mval(px);
+                if a > 0.002 {
+                    blend(&mut self.px[row + px as usize], a);
+                }
+                px += 1;
+            }
         }
     }
 
@@ -654,6 +889,19 @@ impl Canvas {
 
     /// Niqobni (masalan, harf) siljitib chizadi.
     pub fn fill_mask_at(&mut self, m: &Mask, dx: i32, dy: i32, color: Color, clip: Clip) {
+        self.fill_mask_except(m, (dx, dy), color, clip, None);
+    }
+
+    /// [`Self::fill_mask_at`], lekin `hole` ichidagi piksellar o'tkazib yuboriladi
+    /// (masalan, soyaning ustidan baribir shaffofsiz fon chiziladigan qismi).
+    pub fn fill_mask_except(
+        &mut self,
+        m: &Mask,
+        (dx, dy): (i32, i32),
+        color: Color,
+        clip: Clip,
+        hole: Option<Clip>,
+    ) {
         let clip = clip.intersect(self.full());
         let (ox, oy) = (m.x + dx, m.y + dy);
         let (c0, c1) = ((clip.x0 - ox).max(0), (clip.x1 - ox).min(m.w as i32));
@@ -661,8 +909,9 @@ impl Canvas {
         if c0 >= c1 || r0 >= r1 {
             return;
         }
-        // Tez yo'l: kesish niqobi va gradient yo'q — butun sonli aralashtirish.
-        let simple = self.clip_mask.is_none() && self.gradient.is_none();
+        // Tez yo'l: gradient yo'q — butun sonli aralashtirish (kesish niqobi bilan ham).
+        let simple = self.gradient.is_none();
+        let cm = self.clip_mask.clone();
         let solid = (u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b);
         let (cr, cg, cb) = (u32::from(color.r), u32::from(color.g), u32::from(color.b));
         let (c0, c1) = (c0 as usize, c1 as usize);
@@ -679,11 +928,29 @@ impl Canvas {
             }
             let start = y * self.w + (ox + c0 as i32) as usize;
             let dst = &mut self.px[start..start + (c1 - c0)];
-            for (p, &cov) in dst.iter_mut().zip(src) {
+            let x0 = ox + c0 as i32;
+            // Teshik shu qatorda bo'lsa — uning ustunlari (dst ichidagi indekslar).
+            let skip = match hole {
+                Some(h) if (y as i32) >= h.y0 && (y as i32) < h.y1 => {
+                    ((h.x0 - x0).max(0) as usize, (h.x1 - x0).max(0) as usize)
+                }
+                _ => (0, 0),
+            };
+            let n = dst.len();
+            let (s0, s1) = (skip.0.min(n), skip.1.min(n).max(skip.0.min(n)));
+            for i in (0..s0).chain(s1..n) {
+                let (p, cov) = (&mut dst[i], src[i]);
                 if cov <= 0.002 {
                     continue;
                 }
+                let cov = match &cm {
+                    Some(m) => cov * m.at(x0 + i as i32, y as i32),
+                    None => cov,
+                };
                 let a = color.a * cov;
+                if a <= 0.002 {
+                    continue;
+                }
                 if a >= 0.998 {
                     *p = solid;
                     continue;
@@ -770,6 +1037,16 @@ impl Canvas {
 
     /// O'qlarga parallel to'rtburchak (piksellarda, kasr chetlari bilan): niqobsiz.
     fn fill_rect(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), color: Color, clip: Clip) {
+        if self.gradient.is_none() {
+            let r = RRect {
+                x: x0,
+                y: y0,
+                w: x1 - x0,
+                h: y1 - y0,
+                r: [0.0; 4],
+            };
+            return self.fill_rrect(r, None, color, clip);
+        }
         let clip = clip.intersect(self.full());
         let (ix0, iy0) = (
             (x0.floor() as i32).max(clip.x0),
