@@ -1,0 +1,682 @@
+//! # CSS: parser, selektorlar va kaskad (Nur mavzusi uchun yetarli qism)
+//!
+//! Qo'llab-quvvatlanadi:
+//! - selektorlar: `tag`, `*`, `.class`, `#id`, `[attr]`, `[attr=v]` (`^= $= *= ~=`),
+//!   birikmalar ` `, `>`, `+`, `~`;
+//! - psevdo-klasslar: `:hover :active :focus :focus-visible :focus-within :disabled
+//!   :enabled :checked :first-child :last-child :root :empty :not() :is() :where()`;
+//! - `::placeholder` (faqat rang); boshqa psevdo-elementlar e'tiborsiz qoldiriladi;
+//! - `@media` (`prefers-color-scheme`, `min-width`, `max-width`), `@keyframes` o'tkaziladi;
+//! - o'ziga xoslik (specificity), tartib, `!important`, inline uslublar.
+
+use std::collections::HashMap;
+
+use nur::backend::NodeId;
+
+use crate::dom::Dom;
+
+#[derive(Clone, Debug)]
+pub struct Decl {
+    pub name: String,
+    pub value: String,
+    pub important: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Comb {
+    Descendant,
+    Child,
+    Next,
+    Sibling,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum AttrOp {
+    Exists,
+    Eq(String),
+    Prefix(String),
+    Suffix(String),
+    Contains(String),
+    Word(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Pseudo {
+    Hover,
+    Active,
+    Focus,
+    FocusVisible,
+    FocusWithin,
+    Disabled,
+    Enabled,
+    Checked,
+    FirstChild,
+    LastChild,
+    Root,
+    Empty,
+    Not(Vec<Compound>),
+    Is(Vec<Compound>),
+    Never,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Compound {
+    tag: Option<String>,
+    id: Option<String>,
+    classes: Vec<String>,
+    attrs: Vec<(String, AttrOp)>,
+    pseudos: Vec<Pseudo>,
+}
+
+#[derive(Clone, Debug)]
+struct Selector {
+    /// O'ngdan chapga: `parts[0]` — elementning o'zi, `parts[i].1` — chapdagi bilan aloqa.
+    parts: Vec<(Compound, Comb)>,
+    pseudo_element: Option<String>,
+    specificity: u32,
+}
+
+struct Rule {
+    selector: Selector,
+    order: u32,
+    decls: std::rc::Rc<Vec<Decl>>,
+}
+
+/// Uslublar to'plami (bir nechta `add_stylesheet` birlashadi).
+#[derive(Default)]
+pub struct Sheet {
+    rules: Vec<Rule>,
+    by_class: HashMap<String, Vec<usize>>,
+    by_tag: HashMap<String, Vec<usize>>,
+    other: Vec<usize>,
+}
+
+/// Selektorlarni tekshirish uchun joriy holat.
+pub struct State<'a> {
+    pub dom: &'a Dom,
+    pub hover: &'a [NodeId],
+    pub active: Option<NodeId>,
+    pub focus: Option<NodeId>,
+    pub focus_visible: bool,
+    pub root: NodeId,
+}
+
+/// Media so'rovlari uchun muhit.
+#[derive(Clone, Copy)]
+pub struct Media {
+    pub dark: bool,
+    pub width: f32,
+}
+
+impl Sheet {
+    pub fn add(&mut self, css: &str, media: Media) {
+        let css = strip_comments(css);
+        self.parse_block(&css, media);
+    }
+
+    fn parse_block(&mut self, css: &str, media: Media) {
+        let b = css.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            let Some(open) = find_unquoted(css, i, b'{') else {
+                break;
+            };
+            let prelude = css[i..open].trim();
+            let close = matching_brace(css, open);
+            let body = &css[open + 1..close.min(css.len())];
+            i = close + 1;
+            if let Some(at) = prelude.strip_prefix('@') {
+                if let Some(q) = at.strip_prefix("media") {
+                    if media_matches(q, media) {
+                        self.parse_block(body, media);
+                    }
+                }
+                // @keyframes, @supports, @font-face… — o'tkazib yuboriladi.
+                continue;
+            }
+            let decls = std::rc::Rc::new(parse_decls(body));
+            if decls.is_empty() {
+                continue;
+            }
+            for sel in split_top(prelude, b',') {
+                let Some(selector) = parse_selector(sel.trim()) else {
+                    continue;
+                };
+                if matches!(selector.pseudo_element.as_deref(), Some(p) if p != "placeholder") {
+                    continue;
+                }
+                let idx = self.rules.len();
+                let key = &selector.parts[0].0;
+                if let Some(c) = key.classes.first() {
+                    self.by_class.entry(c.clone()).or_default().push(idx);
+                } else if let Some(t) = &key.tag {
+                    self.by_tag.entry(t.clone()).or_default().push(idx);
+                } else {
+                    self.other.push(idx);
+                }
+                self.rules.push(Rule {
+                    selector,
+                    order: idx as u32,
+                    decls: decls.clone(),
+                });
+            }
+        }
+    }
+
+    /// Elementga mos e'lonlar, kaskad tartibida (oxirgisi g'olib).
+    pub fn matching(&self, st: &State, id: NodeId, pseudo: Option<&str>) -> Vec<Decl> {
+        let dom = st.dom;
+        let mut candidates: Vec<usize> = self.other.clone();
+        if let Some(t) = self.by_tag.get(dom.tag(id)) {
+            candidates.extend(t);
+        }
+        if let Some(class) = dom.attr(id, "class") {
+            for c in class.split_ascii_whitespace() {
+                if let Some(r) = self.by_class.get(c) {
+                    candidates.extend(r);
+                }
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        let mut hits: Vec<(u32, u32, &Rule)> = candidates
+            .into_iter()
+            .map(|i| &self.rules[i])
+            .filter(|r| r.selector.pseudo_element.as_deref() == pseudo)
+            .filter(|r| matches_selector(st, id, &r.selector))
+            .map(|r| (r.selector.specificity, r.order, r))
+            .collect();
+        hits.sort_by_key(|h| (h.0, h.1));
+        let mut normal = Vec::new();
+        let mut important = Vec::new();
+        for (_, _, r) in hits {
+            for d in r.decls.iter() {
+                if d.important {
+                    important.push(d.clone());
+                } else {
+                    normal.push(d.clone());
+                }
+            }
+        }
+        normal.extend(important);
+        normal
+    }
+}
+
+fn strip_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        rest = rest[start + 2..]
+            .find("*/")
+            .map_or("", |e| &rest[start + 2 + e + 2..]);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Qo'shtirnoq va qavslardan tashqaridagi birinchi `ch`.
+fn find_unquoted(s: &str, from: usize, ch: u8) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut quote = 0u8;
+    let mut depth = 0i32;
+    let mut i = from;
+    while i < b.len() {
+        let c = b[i];
+        if quote != 0 {
+            if c == b'\\' {
+                i += 1;
+            } else if c == quote {
+                quote = 0;
+            }
+        } else if c == ch && depth <= 0 {
+            return Some(i);
+        } else if c == b'"' || c == b'\'' {
+            quote = c;
+        } else if c == b'(' {
+            depth += 1;
+        } else if c == b')' {
+            depth -= 1;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn matching_brace(s: &str, open: usize) -> usize {
+    let b = s.as_bytes();
+    let mut depth = 0;
+    let mut quote = 0u8;
+    let mut i = open;
+    while i < b.len() {
+        let c = b[i];
+        if quote != 0 {
+            if c == b'\\' {
+                i += 1;
+            } else if c == quote {
+                quote = 0;
+            }
+        } else if c == b'"' || c == b'\'' {
+            quote = c;
+        } else if c == b'{' {
+            depth += 1;
+        } else if c == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    b.len()
+}
+
+/// Qavs va qo'shtirnoqdan tashqarida `sep` bo'yicha bo'ladi.
+pub fn split_top(s: &str, sep: u8) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while let Some(i) = find_unquoted(s, start, sep) {
+        out.push(&s[start..i]);
+        start = i + 1;
+    }
+    out.push(&s[start..]);
+    out
+}
+
+fn parse_decls(body: &str) -> Vec<Decl> {
+    split_top(body, b';')
+        .into_iter()
+        .filter_map(|d| {
+            let colon = d.find(':')?;
+            let name = d[..colon].trim().to_ascii_lowercase();
+            let mut value = d[colon + 1..].trim();
+            let important = value.ends_with("!important");
+            if important {
+                value = value.trim_end_matches("!important").trim();
+            }
+            (!name.is_empty()).then(|| Decl {
+                name,
+                value: value.to_owned(),
+                important,
+            })
+        })
+        .collect()
+}
+
+fn media_matches(q: &str, m: Media) -> bool {
+    let q = q.replace(' ', "");
+    q.split("and").all(|part| {
+        let part = part.trim_matches(|c| c == '(' || c == ')');
+        if part.is_empty() || part == "screen" || part == "all" {
+            return true;
+        }
+        let Some((k, v)) = part.split_once(':') else {
+            return false;
+        };
+        let px = || v.trim_end_matches("px").parse::<f32>().unwrap_or(0.0);
+        match k {
+            "prefers-color-scheme" => (v == "dark") == m.dark,
+            "max-width" => m.width <= px(),
+            "min-width" => m.width >= px(),
+            "hover" => v == "hover",
+            "pointer" => v == "fine",
+            _ => false,
+        }
+    })
+}
+
+fn ident_end(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'-' | b'_' | b'\\')) {
+        i += 1;
+    }
+    i
+}
+
+fn parse_selector(s: &str) -> Option<Selector> {
+    let b = s.as_bytes();
+    let mut parts: Vec<(Compound, Comb)> = Vec::new();
+    let mut cur = Compound::default();
+    let mut pending = Comb::Descendant;
+    let mut pseudo_element = None;
+    let mut has_cur = false;
+    let mut i = 0;
+    let push = |parts: &mut Vec<(Compound, Comb)>, cur: &mut Compound, comb: Comb| {
+        parts.push((std::mem::take(cur), comb));
+    };
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b' ' | b'>' | b'+' | b'~' => {
+                let mut comb = Comb::Descendant;
+                while i < b.len() && matches!(b[i], b' ' | b'>' | b'+' | b'~') {
+                    match b[i] {
+                        b'>' => comb = Comb::Child,
+                        b'+' => comb = Comb::Next,
+                        b'~' => comb = Comb::Sibling,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                if has_cur {
+                    push(&mut parts, &mut cur, pending);
+                    has_cur = false;
+                }
+                pending = comb;
+                continue;
+            }
+            b'*' => {
+                has_cur = true;
+                i += 1;
+            }
+            b'.' => {
+                let e = ident_end(b, i + 1);
+                cur.classes.push(s[i + 1..e].replace('\\', ""));
+                has_cur = true;
+                i = e;
+            }
+            b'#' => {
+                let e = ident_end(b, i + 1);
+                cur.id = Some(s[i + 1..e].to_owned());
+                has_cur = true;
+                i = e;
+            }
+            b'[' => {
+                let close = s[i..].find(']')? + i;
+                cur.attrs.push(parse_attr(&s[i + 1..close]));
+                has_cur = true;
+                i = close + 1;
+            }
+            b':' => {
+                if b.get(i + 1) == Some(&b':') {
+                    let e = ident_end(b, i + 2);
+                    pseudo_element = Some(s[i + 2..e].to_owned());
+                    i = e;
+                    continue;
+                }
+                let e = ident_end(b, i + 1);
+                let name = &s[i + 1..e];
+                i = e;
+                let mut arg = "";
+                if b.get(i) == Some(&b'(') {
+                    let close = find_unquoted(s, i + 1, b')')?;
+                    arg = &s[i + 1..close];
+                    i = close + 1;
+                }
+                let list = || -> Vec<Compound> {
+                    split_top(arg, b',')
+                        .into_iter()
+                        .filter_map(|a| parse_selector(a.trim()))
+                        .filter(|s| s.parts.len() == 1)
+                        .map(|s| s.parts[0].0.clone())
+                        .collect()
+                };
+                cur.pseudos.push(match name {
+                    "hover" => Pseudo::Hover,
+                    "active" => Pseudo::Active,
+                    "focus" => Pseudo::Focus,
+                    "focus-visible" => Pseudo::FocusVisible,
+                    "focus-within" => Pseudo::FocusWithin,
+                    "disabled" => Pseudo::Disabled,
+                    "enabled" => Pseudo::Enabled,
+                    "checked" => Pseudo::Checked,
+                    "first-child" => Pseudo::FirstChild,
+                    "last-child" => Pseudo::LastChild,
+                    "root" => Pseudo::Root,
+                    "empty" => Pseudo::Empty,
+                    "not" => Pseudo::Not(list()),
+                    "is" | "where" => Pseudo::Is(list()),
+                    // :has(), :nth-child() va boshqalar — hozircha mos kelmaydi.
+                    _ => Pseudo::Never,
+                });
+                has_cur = true;
+            }
+            _ if c.is_ascii_alphabetic() => {
+                let e = ident_end(b, i);
+                cur.tag = Some(s[i..e].to_ascii_lowercase());
+                has_cur = true;
+                i = e;
+            }
+            _ => return None,
+        }
+    }
+    if has_cur || pseudo_element.is_some() {
+        push(&mut parts, &mut cur, pending);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    // Chapdan o'ngga yig'ildi; aloqalarni bir pog'ona siljitib, teskari qilamiz:
+    // parts[i].1 — i-qism bilan undan chapdagi qism orasidagi aloqa.
+    let combs: Vec<Comb> = parts.iter().map(|p| p.1).collect();
+    let mut out: Vec<(Compound, Comb)> = Vec::with_capacity(parts.len());
+    for (k, (compound, _)) in parts.into_iter().enumerate() {
+        out.push((compound, combs[k]));
+    }
+    out.reverse();
+    let specificity = out.iter().map(|(c, _)| spec(c)).sum();
+    Some(Selector {
+        parts: out,
+        pseudo_element,
+        specificity,
+    })
+}
+
+fn spec(c: &Compound) -> u32 {
+    let pseudo: u32 = c
+        .pseudos
+        .iter()
+        .map(|p| match p {
+            Pseudo::Not(l) | Pseudo::Is(l) => l.iter().map(spec).max().unwrap_or(0),
+            _ => 100,
+        })
+        .sum();
+    u32::from(c.id.is_some()) * 10_000
+        + (c.classes.len() + c.attrs.len()) as u32 * 100
+        + pseudo
+        + u32::from(c.tag.is_some())
+}
+
+fn parse_attr(s: &str) -> (String, AttrOp) {
+    let unq = |v: &str| v.trim().trim_matches(|c| c == '"' || c == '\'').to_owned();
+    for (op, mk) in [
+        ("^=", AttrOp::Prefix as fn(String) -> AttrOp),
+        ("$=", AttrOp::Suffix),
+        ("*=", AttrOp::Contains),
+        ("~=", AttrOp::Word),
+        ("=", AttrOp::Eq),
+    ] {
+        if let Some((k, v)) = s.split_once(op) {
+            return (k.trim().to_owned(), mk(unq(v)));
+        }
+    }
+    (s.trim().to_owned(), AttrOp::Exists)
+}
+
+fn matches_selector(st: &State, id: NodeId, sel: &Selector) -> bool {
+    match_from(st, id, &sel.parts, 0)
+}
+
+fn match_from(st: &State, id: NodeId, parts: &[(Compound, Comb)], k: usize) -> bool {
+    if !match_compound(st, id, &parts[k].0) {
+        return false;
+    }
+    if k + 1 == parts.len() {
+        return true;
+    }
+    let dom = st.dom;
+    match parts[k].1 {
+        Comb::Child => dom
+            .node(id)
+            .parent
+            .is_some_and(|p| match_from(st, p, parts, k + 1)),
+        Comb::Descendant => {
+            let mut cur = dom.node(id).parent;
+            while let Some(p) = cur {
+                if match_from(st, p, parts, k + 1) {
+                    return true;
+                }
+                cur = dom.node(p).parent;
+            }
+            false
+        }
+        Comb::Next => prev_element(dom, id).is_some_and(|p| match_from(st, p, parts, k + 1)),
+        Comb::Sibling => {
+            let mut cur = prev_element(dom, id);
+            while let Some(p) = cur {
+                if match_from(st, p, parts, k + 1) {
+                    return true;
+                }
+                cur = prev_element(dom, p);
+            }
+            false
+        }
+    }
+}
+
+fn siblings(dom: &Dom, id: NodeId) -> Vec<NodeId> {
+    dom.node(id)
+        .parent
+        .map(|p| {
+            dom.node(p)
+                .children
+                .iter()
+                .copied()
+                .filter(|c| dom.is_element(*c))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn prev_element(dom: &Dom, id: NodeId) -> Option<NodeId> {
+    let sib = siblings(dom, id);
+    let pos = sib.iter().position(|s| *s == id)?;
+    pos.checked_sub(1).map(|p| sib[p])
+}
+
+fn match_compound(st: &State, id: NodeId, c: &Compound) -> bool {
+    let dom = st.dom;
+    if !dom.is_element(id) {
+        return false;
+    }
+    if let Some(t) = &c.tag
+        && dom.tag(id) != t
+    {
+        return false;
+    }
+    if let Some(want) = &c.id
+        && dom.attr(id, "id") != Some(want.as_str())
+    {
+        return false;
+    }
+    if !c.classes.iter().all(|cl| dom.has_class(id, cl)) {
+        return false;
+    }
+    for (name, op) in &c.attrs {
+        let Some(v) = dom.attr(id, name) else {
+            return false;
+        };
+        let ok = match op {
+            AttrOp::Exists => true,
+            AttrOp::Eq(x) => v == x,
+            AttrOp::Prefix(x) => v.starts_with(x.as_str()),
+            AttrOp::Suffix(x) => v.ends_with(x.as_str()),
+            AttrOp::Contains(x) => v.contains(x.as_str()),
+            AttrOp::Word(x) => v.split_ascii_whitespace().any(|w| w == x),
+        };
+        if !ok {
+            return false;
+        }
+    }
+    c.pseudos.iter().all(|p| match p {
+        Pseudo::Hover => st.hover.contains(&id),
+        Pseudo::Active => st.active.is_some_and(|a| dom.is_ancestor(id, a)),
+        Pseudo::Focus => st.focus == Some(id),
+        Pseudo::FocusVisible => st.focus_visible && st.focus == Some(id),
+        Pseudo::FocusWithin => st.focus.is_some_and(|f| dom.is_ancestor(id, f)),
+        Pseudo::Disabled => dom.flag(id, "disabled"),
+        Pseudo::Enabled => !dom.flag(id, "disabled"),
+        Pseudo::Checked => {
+            dom.prop(id, "checked") == Some("true")
+                || (dom.tag(id) == "option" && dom.prop(id, "selected") == Some("true"))
+        }
+        Pseudo::FirstChild => siblings(dom, id).first() == Some(&id),
+        Pseudo::LastChild => siblings(dom, id).last() == Some(&id),
+        Pseudo::Root => id == st.root,
+        Pseudo::Empty => dom.node(id).children.is_empty(),
+        Pseudo::Not(list) => !list.iter().any(|c| match_compound(st, id, c)),
+        Pseudo::Is(list) => list.iter().any(|c| match_compound(st, id, c)),
+        Pseudo::Never => false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dom::Kind;
+    use std::collections::BTreeMap;
+
+    fn el(dom: &mut Dom, tag: &str, class: &str, parent: Option<NodeId>) -> NodeId {
+        let mut attrs = BTreeMap::new();
+        if !class.is_empty() {
+            attrs.insert("class".to_owned(), class.to_owned());
+        }
+        let id = dom.push(Kind::Element {
+            tag: tag.into(),
+            attrs,
+            props: BTreeMap::new(),
+            styles: BTreeMap::new(),
+        });
+        if let Some(p) = parent {
+            dom.node_mut(id).parent = Some(p);
+            dom.node_mut(p).children.push(id);
+        }
+        id
+    }
+
+    fn value(sheet: &Sheet, st: &State, id: NodeId, name: &str) -> Option<String> {
+        sheet
+            .matching(st, id, None)
+            .into_iter()
+            .rev()
+            .find(|d| d.name == name)
+            .map(|d| d.value)
+    }
+
+    #[test]
+    fn cascade_specificity_order_and_combinators() {
+        let mut dom = Dom::default();
+        let root = el(&mut dom, "html", "", None);
+        let card = el(&mut dom, "div", "card big", Some(root));
+        let wrap = el(&mut dom, "nur-r", "", Some(card));
+        let btn = el(&mut dom, "button", "btn", Some(wrap));
+        let mut sheet = Sheet::default();
+        sheet.add(
+            "/* izoh */ .btn{color:red;padding:1px} button.btn{color:blue}
+             .card .btn{padding:2px} .card>.btn{margin:9px} .card>nur-r>.btn{margin:3px}
+             .btn:hover:not(:disabled){color:green} @media (prefers-color-scheme:dark){.btn{color:black}}
+             .x,.card.big{gap:4px} @keyframes k{from{opacity:0}to{opacity:1}}
+             [data-a=\"1\"] .btn{width:1px}",
+            Media {
+                dark: false,
+                width: 800.0,
+            },
+        );
+        let hover = [btn];
+        let mut st = State {
+            dom: &dom,
+            hover: &[],
+            active: None,
+            focus: None,
+            focus_visible: false,
+            root,
+        };
+        assert_eq!(value(&sheet, &st, btn, "color").as_deref(), Some("blue"));
+        assert_eq!(value(&sheet, &st, btn, "padding").as_deref(), Some("2px"));
+        assert_eq!(value(&sheet, &st, btn, "margin").as_deref(), Some("3px"));
+        assert_eq!(value(&sheet, &st, card, "gap").as_deref(), Some("4px"));
+        assert_eq!(value(&sheet, &st, btn, "width"), None);
+        st.hover = &hover;
+        assert_eq!(value(&sheet, &st, btn, "color").as_deref(), Some("green"));
+    }
+}

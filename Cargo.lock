@@ -7,10 +7,26 @@ name = "nur"
 version = "0.1.0"
 
 [[package]]
+name = "nur-native"
+version = "0.1.0"
+dependencies = [
+ "nur",
+]
+
+[[package]]
 name = "vazifa"
 version = "0.1.0"
 dependencies = [
  "nur",
+]
+
+[[package]]
+name = "vazifa-native"
+version = "0.1.0"
+dependencies = [
+ "nur",
+ "nur-native",
+ "vazifa",
 ]
 
 [[package]]

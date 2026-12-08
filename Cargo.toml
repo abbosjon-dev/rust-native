@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/nur", "apps/vazifa", "xtask"]
+members = ["crates/nur", "crates/nur-native", "apps/vazifa", "apps/vazifa-native", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,8 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 nur = { path = "crates/nur" }
+nur-native = { path = "crates/nur-native" }
+vazifa = { path = "apps/vazifa" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

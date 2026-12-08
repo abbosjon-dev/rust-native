@@ -1,0 +1,15 @@
+[package]
+name = "nur-native"
+description = "Nur UI uchun native backend: o'z uslub dvigateli, layout, shrift rasterizer va X11 oyna (tashqi bog'liqliksiz)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Diqqat: faqat `nur` — boshqa hech narsa. Shrift, PNG, X11 — hammasi o'zimizniki.
+[dependencies]
+nur.workspace = true
+
+[lints]
+workspace = true

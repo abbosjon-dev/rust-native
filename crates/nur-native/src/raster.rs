@@ -1,0 +1,697 @@
+//! # Rasterizer: yo'l (path) → qoplama niqobi → piksellar
+//!
+//! Hamma narsa — harflar, ikonkalar, yumaloq to'rtburchaklar — bitta yo'l bilan
+//! chiziladi: shakl chiziqlarga bo'linadi, har bir piksel qancha qoplanganini
+//! hisoblaymiz (aniq maydon, anti-aliasing bilan) va rangni shu ulushda qo'shamiz.
+//!
+//! Qoplama hisoblash usuli — "signed area accumulation": har bir qirra o'zi
+//! kesib o'tgan piksellarga maydon ulushini yozadi, keyin qator bo'ylab
+//! yig'indi olinadi. Bir xil yo'nalishdagi ustma-ust shakllar birlashadi
+//! (qiymat 1 da qisiladi), teskari yo'nalishdagisi esa teshik ochadi.
+
+/// Nuqta (piksel koordinatalarida).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+pub const fn pt(x: f32, y: f32) -> Point {
+    Point { x, y }
+}
+
+/// Rang: sRGB, alfa 0..1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: f32,
+}
+
+impl Color {
+    pub const TRANSPARENT: Color = Color::rgba(0, 0, 0, 0.0);
+    pub const BLACK: Color = Color::rgb(0, 0, 0);
+    pub const WHITE: Color = Color::rgb(255, 255, 255);
+
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 1.0 }
+    }
+
+    pub const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Self {
+        Self { r, g, b, a }
+    }
+
+    pub fn with_alpha(self, k: f32) -> Self {
+        Self {
+            a: (self.a * k).clamp(0.0, 1.0),
+            ..self
+        }
+    }
+
+    pub fn is_visible(self) -> bool {
+        self.a > 0.003
+    }
+
+    /// Ikki rangni `t` ulushda aralashtiradi (`color-mix`, premultiplied alfa bilan:
+    /// shaffof rang bilan aralashtirish faqat alfani kamaytiradi).
+    pub fn mix(self, other: Color, t: f32) -> Color {
+        let (wa, wb) = (self.a * (1.0 - t), other.a * t);
+        let a = wa + wb;
+        if a <= 0.0 {
+            return Color::TRANSPARENT;
+        }
+        let l = |x: u8, y: u8| ((f32::from(x) * wa + f32::from(y) * wb) / a).round() as u8;
+        Color {
+            r: l(self.r, other.r),
+            g: l(self.g, other.g),
+            b: l(self.b, other.b),
+            a,
+        }
+    }
+}
+
+/// Chiziqlarga bo'lingan shakl: bir yoki bir nechta yopiq kontur.
+#[derive(Clone, Debug, Default)]
+pub struct Path {
+    pub contours: Vec<Vec<Point>>,
+    cur: Vec<Point>,
+}
+
+impl Path {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn move_to(&mut self, p: Point) {
+        self.flush();
+        self.cur.push(p);
+    }
+
+    pub fn line_to(&mut self, p: Point) {
+        self.cur.push(p);
+    }
+
+    pub fn last(&self) -> Option<Point> {
+        self.cur.last().copied()
+    }
+
+    pub fn quad_to(&mut self, c: Point, p: Point) {
+        let Some(p0) = self.last() else {
+            return self.move_to(p);
+        };
+        let n = segments(dist(p0, c) + dist(c, p));
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            let mt = 1.0 - t;
+            self.cur.push(pt(
+                mt * mt * p0.x + 2.0 * mt * t * c.x + t * t * p.x,
+                mt * mt * p0.y + 2.0 * mt * t * c.y + t * t * p.y,
+            ));
+        }
+    }
+
+    pub fn cubic_to(&mut self, c1: Point, c2: Point, p: Point) {
+        let Some(p0) = self.last() else {
+            return self.move_to(p);
+        };
+        let n = segments(dist(p0, c1) + dist(c1, c2) + dist(c2, p));
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            let mt = 1.0 - t;
+            let (a, b, c, d) = (mt * mt * mt, 3.0 * mt * mt * t, 3.0 * mt * t * t, t * t * t);
+            self.cur.push(pt(
+                a * p0.x + b * c1.x + c * c2.x + d * p.x,
+                a * p0.y + b * c1.y + c * c2.y + d * p.y,
+            ));
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.flush();
+    }
+
+    fn flush(&mut self) {
+        if self.cur.len() > 1 {
+            self.contours.push(std::mem::take(&mut self.cur));
+        } else {
+            self.cur.clear();
+        }
+    }
+
+    /// Yo'lni tugatadi (ochiq kontur ham yopiq deb hisoblanadi).
+    pub fn finish(mut self) -> Self {
+        self.flush();
+        self
+    }
+
+    /// Yumaloq burchakli to'rtburchak (`r` — har bir burchak: chap-yuqori,
+    /// o'ng-yuqori, o'ng-past, chap-past). `ccw` — teskari yo'nalish (teshik uchun).
+    pub fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: [f32; 4], ccw: bool) {
+        let max = (w.min(h) / 2.0).max(0.0);
+        let r = r.map(|v| v.clamp(0.0, max));
+        let mut pts = Vec::with_capacity(48);
+        // Burchak markazlari va boshlang'ich burchaklar (soat yo'nalishida, y pastga).
+        let corners = [
+            (x + w - r[1], y + r[1], r[1], -90.0f32),
+            (x + w - r[2], y + h - r[2], r[2], 0.0),
+            (x + r[3], y + h - r[3], r[3], 90.0),
+            (x + r[0], y + r[0], r[0], 180.0),
+        ];
+        for (cx, cy, rad, start) in corners {
+            if rad <= 0.01 {
+                let (dx, dy) = match start as i32 {
+                    -90 => (rad, -rad),
+                    0 => (rad, rad),
+                    90 => (-rad, rad),
+                    _ => (-rad, -rad),
+                };
+                pts.push(pt(cx + dx, cy + dy));
+                continue;
+            }
+            let n = segments(rad * 1.6).max(2);
+            for i in 0..=n {
+                let a = (start + 90.0 * i as f32 / n as f32).to_radians();
+                pts.push(pt(cx + rad * a.cos(), cy + rad * a.sin()));
+            }
+        }
+        if ccw {
+            pts.reverse();
+        }
+        self.flush();
+        self.contours.push(pts);
+    }
+
+    pub fn circle(&mut self, cx: f32, cy: f32, r: f32) {
+        self.rounded_rect(cx - r, cy - r, 2.0 * r, 2.0 * r, [r; 4], false);
+    }
+
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        for c in &mut self.contours {
+            for p in c {
+                p.x += dx;
+                p.y += dy;
+            }
+        }
+    }
+
+    fn bounds(&self) -> Option<(f32, f32, f32, f32)> {
+        let mut it = self.contours.iter().flatten();
+        let first = it.next()?;
+        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
+        for p in it {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        Some((x0, y0, x1, y1))
+    }
+}
+
+fn dist(a: Point, b: Point) -> f32 {
+    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+}
+
+/// Egri chiziq uchun bo'laklar soni: uzunligiga qarab (taxminan 1.5px dan).
+fn segments(len: f32) -> usize {
+    ((len / 1.5).sqrt() * 2.0).clamp(1.0, 64.0) as usize
+}
+
+/// Chiziqli (stroke) yo'lni to'ldiriladigan shaklga aylantiradi: har bir
+/// bo'lak — to'rtburchak, uchlar va burilishlar — doira (round cap/join).
+pub fn stroke(lines: &[Vec<Point>], width: f32) -> Path {
+    let hw = width / 2.0;
+    let mut out = Path::new();
+    for line in lines {
+        if line.len() == 1 || line.windows(2).all(|w| dist(w[0], w[1]) < 0.001) {
+            out.circle(line[0].x, line[0].y, hw);
+            continue;
+        }
+        for w in line.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = dist(a, b);
+            if len < 0.001 {
+                continue;
+            }
+            let (nx, ny) = (-(b.y - a.y) / len * hw, (b.x - a.x) / len * hw);
+            let quad = vec![
+                pt(a.x + nx, a.y + ny),
+                pt(b.x + nx, b.y + ny),
+                pt(b.x - nx, b.y - ny),
+                pt(a.x - nx, a.y - ny),
+            ];
+            out.contours.push(orient(quad));
+        }
+        for p in line {
+            out.circle(p.x, p.y, hw);
+        }
+    }
+    out
+}
+
+/// Konturni musbat yo'nalishga keltiradi (ustma-ust qo'shilganda teshik ochilmasin).
+fn orient(mut c: Vec<Point>) -> Vec<Point> {
+    let area: f32 = c
+        .iter()
+        .zip(c.iter().cycle().skip(1))
+        .map(|(a, b)| a.x * b.y - b.x * a.y)
+        .sum();
+    if area < 0.0 {
+        c.reverse();
+    }
+    c
+}
+
+/// To'rtburchakli kesish maydoni (piksel, butun).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clip {
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+}
+
+impl Clip {
+    pub fn intersect(self, o: Clip) -> Clip {
+        Clip {
+            x0: self.x0.max(o.x0),
+            y0: self.y0.max(o.y0),
+            x1: self.x1.min(o.x1),
+            y1: self.y1.min(o.y1),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.x1 <= self.x0 || self.y1 <= self.y0
+    }
+}
+
+/// Qoplama niqobi: `w × h`, (x, y) dan boshlab, qiymatlar 0..1.
+pub struct Mask {
+    pub x: i32,
+    pub y: i32,
+    pub w: usize,
+    pub h: usize,
+    pub data: Vec<f32>,
+}
+
+/// Yo'lni `clip` ichida qoplama niqobiga aylantiradi.
+pub fn rasterize(path: &Path, clip: Clip) -> Option<Mask> {
+    let (bx0, by0, bx1, by1) = path.bounds()?;
+    let area = Clip {
+        x0: bx0.floor() as i32,
+        y0: by0.floor() as i32,
+        x1: bx1.ceil() as i32 + 1,
+        y1: by1.ceil() as i32 + 1,
+    }
+    .intersect(clip);
+    if area.is_empty() {
+        return None;
+    }
+    let (w, h) = ((area.x1 - area.x0) as usize, (area.y1 - area.y0) as usize);
+    let stride = w + 2;
+    let mut acc = vec![0.0f32; stride * h];
+    let (ox, oy) = (area.x0 as f32, area.y0 as f32);
+    for c in &path.contours {
+        for (i, &a) in c.iter().enumerate() {
+            let b = c[(i + 1) % c.len()];
+            // Chap/o'ngdan chiqqan qismlarni chegaraga proyeksiya qilamiz:
+            // ichkaridagi piksellar uchun qoplama o'zgarmaydi.
+            let p0 = pt((a.x - ox).clamp(0.0, w as f32), a.y - oy);
+            let p1 = pt((b.x - ox).clamp(0.0, w as f32), b.y - oy);
+            line(&mut acc, stride, h, p0, p1);
+        }
+    }
+    let mut data = vec![0.0f32; w * h];
+    for y in 0..h {
+        let mut sum = 0.0f32;
+        for x in 0..w {
+            sum += acc[y * stride + x];
+            data[y * w + x] = sum.abs().min(1.0);
+        }
+    }
+    Some(Mask {
+        x: area.x0,
+        y: area.y0,
+        w,
+        h,
+        data,
+    })
+}
+
+fn line(acc: &mut [f32], stride: usize, h: usize, p0: Point, p1: Point) {
+    if (p0.y - p1.y).abs() < f32::EPSILON {
+        return;
+    }
+    let (dir, p0, p1) = if p0.y < p1.y {
+        (1.0, p0, p1)
+    } else {
+        (-1.0, p1, p0)
+    };
+    let dxdy = (p1.x - p0.x) / (p1.y - p0.y);
+    let mut x = p0.x;
+    let y_start = if p0.y < 0.0 {
+        x -= p0.y * dxdy;
+        0
+    } else {
+        p0.y as usize
+    };
+    let y_end = (p1.y.ceil().max(0.0) as usize).min(h);
+    let max_x = (stride - 1) as i32;
+    for y in y_start..y_end {
+        let row = y * stride;
+        let dy = (y as f32 + 1.0).min(p1.y) - (y as f32).max(p0.y);
+        let xnext = x + dxdy * dy;
+        let d = dy * dir;
+        let (x0, x1) = if x < xnext { (x, xnext) } else { (xnext, x) };
+        let x0floor = x0.floor();
+        let x0i = x0floor as i32;
+        let x1ceil = x1.ceil();
+        let x1i = x1ceil as i32;
+        let idx = |i: i32| row + i.clamp(0, max_x) as usize;
+        if x1i <= x0i + 1 {
+            let xmf = 0.5 * (x + xnext) - x0floor;
+            acc[idx(x0i)] += d - d * xmf;
+            acc[idx(x0i + 1)] += d * xmf;
+        } else {
+            let s = (x1 - x0).recip();
+            let x0f = x0 - x0floor;
+            let a0 = 0.5 * s * (1.0 - x0f) * (1.0 - x0f);
+            let x1f = x1 - x1ceil + 1.0;
+            let am = 0.5 * s * x1f * x1f;
+            acc[idx(x0i)] += d * a0;
+            if x1i == x0i + 2 {
+                acc[idx(x0i + 1)] += d * (1.0 - a0 - am);
+            } else {
+                let a1 = s * (1.5 - x0f);
+                acc[idx(x0i + 1)] += d * (a1 - a0);
+                for xi in x0i + 2..x1i - 1 {
+                    acc[idx(xi)] += d * s;
+                }
+                let a2 = a1 + (x1i - x0i - 3) as f32 * s;
+                acc[idx(x1i - 1)] += d * (1.0 - a2 - am);
+            }
+            acc[idx(x1i)] += d * am;
+        }
+        x = xnext;
+    }
+}
+
+/// Niqobni xiralashtiradi: uch marta "box blur" — Gauss taqsimotiga yaqin.
+/// `sigma` — piksellarda. Niqob chetlari xiralik uchun kengaytiriladi.
+pub fn blur(m: &Mask, sigma: f32) -> Mask {
+    let r = ((sigma * 0.94).round() as usize).max(1);
+    let pad = 3 * r + 1;
+    let (w, h) = (m.w + 2 * pad, m.h + 2 * pad);
+    let mut data = vec![0.0f32; w * h];
+    for y in 0..m.h {
+        let row = (y + pad) * w + pad;
+        data[row..row + m.w].copy_from_slice(&m.data[y * m.w..(y + 1) * m.w]);
+    }
+    let mut tmp = vec![0.0f32; w.max(h)];
+    for _ in 0..3 {
+        for y in 0..h {
+            box_pass(&mut data[y * w..(y + 1) * w], r, &mut tmp);
+        }
+        let mut col = vec![0.0f32; h];
+        for x in 0..w {
+            for y in 0..h {
+                col[y] = data[y * w + x];
+            }
+            box_pass(&mut col, r, &mut tmp);
+            for y in 0..h {
+                data[y * w + x] = col[y];
+            }
+        }
+    }
+    Mask {
+        x: m.x - pad as i32,
+        y: m.y - pad as i32,
+        w,
+        h,
+        data,
+    }
+}
+
+fn box_pass(line: &mut [f32], r: usize, tmp: &mut [f32]) {
+    let n = line.len();
+    let k = 1.0 / (2 * r + 1) as f32;
+    let mut sum = 0.0;
+    sum += line[..=r.min(n - 1)].iter().sum::<f32>();
+    for i in 0..n {
+        tmp[i] = sum * k;
+        if i + r + 1 < n {
+            sum += line[i + r + 1];
+        }
+        if i >= r {
+            sum -= line[i - r];
+        }
+    }
+    line.copy_from_slice(&tmp[..n]);
+}
+
+/// Piksel tasviri: har bir piksel `0x00RRGGBB` (X11 ZPixmap 24/32 bit bilan bir xil).
+pub struct Canvas {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u32>,
+    /// Yumaloq kesish niqobi (`overflow: hidden` + `border-radius`): har bir
+    /// chizilgan piksel qoplamasi shu niqob qiymatiga ko'paytiriladi.
+    pub clip_mask: Option<std::rc::Rc<Mask>>,
+    /// Gradient: (boshi, oxiri, rang boshi, rang oxiri) — `fill_*` shu bilan bo'yaydi.
+    gradient: Option<(Point, Point, Color, Color)>,
+}
+
+impl Mask {
+    pub fn at(&self, x: i32, y: i32) -> f32 {
+        let (cx, cy) = (x - self.x, y - self.y);
+        if cx < 0 || cy < 0 || cx >= self.w as i32 || cy >= self.h as i32 {
+            return 0.0;
+        }
+        self.data[cy as usize * self.w + cx as usize]
+    }
+
+    /// Ikki niqob kesishmasi (ko'paytma), `self` maydonida.
+    pub fn intersect(&self, other: &Mask) -> Mask {
+        let mut out = Mask {
+            x: self.x,
+            y: self.y,
+            w: self.w,
+            h: self.h,
+            data: self.data.clone(),
+        };
+        for row in 0..self.h {
+            for col in 0..self.w {
+                out.data[row * self.w + col] *= other.at(self.x + col as i32, self.y + row as i32);
+            }
+        }
+        out
+    }
+}
+
+impl Canvas {
+    pub fn new(w: usize, h: usize, bg: Color) -> Self {
+        let c = (u32::from(bg.r) << 16) | (u32::from(bg.g) << 8) | u32::from(bg.b);
+        Self {
+            w,
+            h,
+            px: vec![c; w * h],
+            clip_mask: None,
+            gradient: None,
+        }
+    }
+
+    pub fn full(&self) -> Clip {
+        Clip {
+            x0: 0,
+            y0: 0,
+            x1: self.w as i32,
+            y1: self.h as i32,
+        }
+    }
+
+    pub fn fill_path(&mut self, path: &Path, color: Color, clip: Clip) {
+        if !color.is_visible() {
+            return;
+        }
+        if let Some(mask) = rasterize(path, clip.intersect(self.full())) {
+            self.fill_mask(&mask, color);
+        }
+    }
+
+    pub fn fill_mask(&mut self, m: &Mask, color: Color) {
+        for row in 0..m.h {
+            let y = m.y + row as i32;
+            if y < 0 || y >= self.h as i32 {
+                continue;
+            }
+            for col in 0..m.w {
+                let x = m.x + col as i32;
+                if x < 0 || x >= self.w as i32 {
+                    continue;
+                }
+                let cov = m.data[row * m.w + col];
+                if cov > 0.002 {
+                    self.blend(x as usize, y as usize, color, cov);
+                }
+            }
+        }
+    }
+
+    /// Niqobni (masalan, harf) siljitib chizadi.
+    pub fn fill_mask_at(&mut self, m: &Mask, dx: i32, dy: i32, color: Color, clip: Clip) {
+        let clip = clip.intersect(self.full());
+        for row in 0..m.h {
+            let y = m.y + dy + row as i32;
+            if y < clip.y0 || y >= clip.y1 {
+                continue;
+            }
+            for col in 0..m.w {
+                let x = m.x + dx + col as i32;
+                if x < clip.x0 || x >= clip.x1 {
+                    continue;
+                }
+                let cov = m.data[row * m.w + col];
+                if cov > 0.002 {
+                    self.blend(x as usize, y as usize, color, cov);
+                }
+            }
+        }
+    }
+
+    /// Yo'lni chiziqli gradient bilan bo'yaydi (`p0` → `p1` o'qi bo'ylab).
+    pub fn fill_path_gradient(&mut self, path: &Path, g: (Point, Point, Color, Color), clip: Clip) {
+        self.gradient = Some(g);
+        if let Some(mask) = rasterize(path, clip.intersect(self.full())) {
+            self.fill_mask(&mask, g.2);
+        }
+        self.gradient = None;
+    }
+
+    fn blend(&mut self, x: usize, y: usize, c: Color, cov: f32) {
+        let cov = match &self.clip_mask {
+            Some(m) => cov * m.at(x as i32, y as i32),
+            None => cov,
+        };
+        if cov <= 0.002 {
+            return;
+        }
+        let c = match self.gradient {
+            Some((p0, p1, a, b)) => {
+                let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
+                let len2 = (dx * dx + dy * dy).max(1e-6);
+                let t = (((x as f32 + 0.5 - p0.x) * dx + (y as f32 + 0.5 - p0.y) * dy) / len2)
+                    .clamp(0.0, 1.0);
+                a.mix(b, t).with_alpha(c.a)
+            }
+            None => c,
+        };
+        let a = c.a * cov;
+        let p = &mut self.px[y * self.w + x];
+        let (dr, dg, db) = ((*p >> 16) & 255, (*p >> 8) & 255, *p & 255);
+        let mix = |s: u8, d: u32| (f32::from(s) * a + d as f32 * (1.0 - a)).round() as u32;
+        *p = (mix(c.r, dr) << 16) | (mix(c.g, dg) << 8) | mix(c.b, db);
+    }
+
+    /// RGB baytlar (PNG uchun).
+    pub fn rgb(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.w * self.h * 3);
+        for p in &self.px {
+            out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn square_covers_exact_pixels() {
+        let mut p = Path::new();
+        p.rounded_rect(2.0, 2.0, 4.0, 4.0, [0.0; 4], false);
+        let m = rasterize(
+            &p,
+            Clip {
+                x0: 0,
+                y0: 0,
+                x1: 10,
+                y1: 10,
+            },
+        )
+        .unwrap();
+        let at = |x: i32, y: i32| {
+            let (cx, cy) = (x - m.x, y - m.y);
+            if cx < 0 || cy < 0 || cx >= m.w as i32 || cy >= m.h as i32 {
+                return 0.0;
+            }
+            m.data[cy as usize * m.w + cx as usize]
+        };
+        assert!((at(3, 3) - 1.0).abs() < 1e-4);
+        assert!((at(5, 5) - 1.0).abs() < 1e-4);
+        assert!(at(6, 3).abs() < 1e-4);
+        assert!(at(1, 3).abs() < 1e-4);
+    }
+
+    #[test]
+    fn half_pixel_edge_is_half_covered() {
+        let mut p = Path::new();
+        p.rounded_rect(2.5, 0.0, 4.0, 4.0, [0.0; 4], false);
+        let m = rasterize(
+            &p,
+            Clip {
+                x0: 0,
+                y0: 0,
+                x1: 10,
+                y1: 10,
+            },
+        )
+        .unwrap();
+        let v = m.data[(1 - m.y) as usize * m.w + (2 - m.x) as usize];
+        assert!((v - 0.5).abs() < 1e-3, "{v}");
+    }
+
+    #[test]
+    fn hole_is_empty() {
+        let mut p = Path::new();
+        p.rounded_rect(0.0, 0.0, 10.0, 10.0, [0.0; 4], false);
+        p.rounded_rect(2.0, 2.0, 6.0, 6.0, [0.0; 4], true);
+        let m = rasterize(
+            &p,
+            Clip {
+                x0: 0,
+                y0: 0,
+                x1: 10,
+                y1: 10,
+            },
+        )
+        .unwrap();
+        assert!(m.data[5 * m.w + 5] < 1e-4);
+        assert!((m.data[m.w + 1] - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn overlapping_strokes_do_not_cancel() {
+        let p = stroke(
+            &[
+                vec![pt(1.0, 5.0), pt(9.0, 5.0)],
+                vec![pt(5.0, 1.0), pt(5.0, 9.0)],
+            ],
+            2.0,
+        );
+        let m = rasterize(
+            &p,
+            Clip {
+                x0: 0,
+                y0: 0,
+                x1: 12,
+                y1: 12,
+            },
+        )
+        .unwrap();
+        let center = m.data[(5 - m.y) as usize * m.w + (5 - m.x) as usize];
+        assert!(center > 0.99, "{center}");
+    }
+}

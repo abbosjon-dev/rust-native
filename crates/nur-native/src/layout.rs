@@ -1,0 +1,980 @@
+//! # Layout: element daraxti → joylashgan qutilar
+//!
+//! - **Block**: bolalar ustma-ust, kengligi to'liq.
+//! - **Flex**: qator/ustun, `gap`, `flex-grow/shrink/basis`, `wrap`,
+//!   `align-items/self`, `justify-content`, avtomatik chekkalar.
+//! - **Paragraf**: ketma-ket matn (va inline elementlar) so'zlar bo'yicha qatorlarga
+//!   bo'linadi; `nowrap`, `ellipsis`, `text-align`, `line-through`.
+//! - **absolute / fixed**: oqimdan tashqarida, keyingi bosqichda joylashadi.
+//!
+//! Koordinatalar ota qutining chegara-qutisiga (border-box) nisbatan saqlanadi:
+//! shuning uchun qutini boshqa joyga ko'chirish uni qayta hisoblashni talab qilmaydi.
+
+use std::rc::Rc;
+
+use nur::backend::NodeId;
+
+use crate::font::Fonts;
+use crate::style::{Align, Display, Len, Position, Style};
+
+pub struct Run {
+    pub text: String,
+    pub style: Rc<Style>,
+}
+
+pub struct Frag {
+    pub x: f32,
+    pub text: String,
+    pub run: usize,
+    pub w: f32,
+}
+
+pub struct Line {
+    pub y: f32,
+    pub h: f32,
+    pub baseline: f32,
+    pub w: f32,
+    pub frags: Vec<Frag>,
+}
+
+pub enum Control {
+    /// Matn maydoni: qiymat (yoki bo'sh bo'lsa — placeholder).
+    Text {
+        value: String,
+        placeholder: String,
+        placeholder_color: crate::raster::Color,
+    },
+    /// `<select>`: tanlangan variant matni.
+    Select(String),
+    /// Checkbox, slider… — faqat CSS bilan chiziladi.
+    Plain,
+}
+
+pub enum Kind {
+    Block,
+    Flex,
+    Para { runs: Vec<Run>, lines: Vec<Line> },
+    Control(Control),
+}
+
+pub struct LBox {
+    pub node: Option<NodeId>,
+    pub style: Rc<Style>,
+    pub kind: Kind,
+    pub children: Vec<LBox>,
+    /// Ota chegara-qutisiga nisbatan (fixed uchun — oyna koordinatasi).
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Ichidagi kontentning pastki cheti (aylantirish uchun).
+    pub content_bottom: f32,
+}
+
+impl LBox {
+    pub fn new(node: Option<NodeId>, style: Rc<Style>, kind: Kind) -> Self {
+        Self {
+            node,
+            style,
+            kind,
+            children: Vec::new(),
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            content_bottom: 0.0,
+        }
+    }
+
+    fn pad(&self, base: f32) -> [f32; 4] {
+        self.style.padding.map(|p| p.or0(base))
+    }
+
+    /// Ichki chegaralar yig'indisi: (chap+o'ng, yuqori+past).
+    fn insets(&self, base: f32) -> (f32, f32) {
+        let p = self.pad(base);
+        let b = self.style.border;
+        (p[1] + p[3] + b[1] + b[3], p[0] + p[2] + b[0] + b[2])
+    }
+
+    /// Kontent qutisining chap-yuqori nuqtasi (chegara-qutiga nisbatan).
+    fn content_origin(&self, base: f32) -> (f32, f32) {
+        let p = self.pad(base);
+        let b = self.style.border;
+        (p[3] + b[3], p[0] + b[0])
+    }
+
+    fn margins(&self, base: f32) -> [f32; 4] {
+        self.style.margin.map(|m| m.or0(base))
+    }
+}
+
+pub struct Ctx<'a> {
+    pub fonts: &'a Fonts,
+}
+
+// ───────────────────────────── Matn ─────────────────────────────
+
+fn measure(ctx: &Ctx, text: &str, s: &Style) -> f32 {
+    ctx.fonts
+        .measure(text, s.font_size, s.bold(), s.letter_spacing)
+}
+
+/// Bo'shliqlarni yig'ib, so'z/bo'shliq bo'laklariga ajratadi: (matn, run, bo'shliqmi).
+fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
+    let mut out: Vec<(String, usize, bool)> = Vec::new();
+    for (ri, run) in runs.iter().enumerate() {
+        let mut word = String::new();
+        for c in run.text.chars() {
+            if c.is_whitespace() && c != '\u{a0}' {
+                if !word.is_empty() {
+                    out.push((std::mem::take(&mut word), ri, false));
+                }
+                if !out.last().is_some_and(|a| a.2) {
+                    out.push((" ".to_owned(), ri, true));
+                }
+            } else {
+                word.push(c);
+            }
+        }
+        if !word.is_empty() {
+            out.push((word, ri, false));
+        }
+    }
+    out
+}
+
+fn para_intrinsic(ctx: &Ctx, runs: &[Run], min: bool) -> f32 {
+    let atoms = atoms(runs);
+    let nowrap = runs.iter().all(|r| r.style.nowrap);
+    let width = |a: &(String, usize, bool)| measure(ctx, &a.0, &runs[a.1].style);
+    if min && !nowrap {
+        atoms.iter().filter(|a| !a.2).map(width).fold(0.0, f32::max)
+    } else {
+        let trimmed: Vec<_> = atoms
+            .iter()
+            .skip_while(|a| a.2)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .skip_while(|a| a.2)
+            .collect();
+        trimmed.into_iter().map(width).sum()
+    }
+}
+
+fn line_metrics(ctx: &Ctx, s: &Style) -> (f32, f32) {
+    let f = ctx.fonts.face(s.bold());
+    let asc = f.ascender * s.font_size;
+    let desc = -f.descender * s.font_size;
+    let lh = s.line_height.max(1.0);
+    (lh, (lh - (asc + desc)) / 2.0 + asc)
+}
+
+fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align) -> (Vec<Line>, f32) {
+    let atoms = atoms(runs);
+    let nowrap = runs.iter().all(|r| r.style.nowrap);
+    let ellipsis = runs.iter().any(|r| r.style.ellipsis);
+    let mut lines: Vec<Line> = Vec::new();
+    let mut cur: Vec<(String, usize, f32)> = Vec::new();
+    let mut cur_w = 0.0f32;
+    let flush = |cur: &mut Vec<(String, usize, f32)>, lines: &mut Vec<Line>| {
+        while cur.last().is_some_and(|a| a.0 == " ") {
+            cur.pop();
+        }
+        let mut frags: Vec<Frag> = Vec::new();
+        let mut x = 0.0;
+        for (text, run, w) in cur.drain(..) {
+            match frags.last_mut() {
+                Some(f) if f.run == run => {
+                    f.text.push_str(&text);
+                    f.w += w;
+                }
+                _ => frags.push(Frag { x, text, run, w }),
+            }
+            x += w;
+        }
+        let (mut lh, mut base) = (0.0f32, 0.0f32);
+        for f in &frags {
+            let (h, b) = line_metrics(ctx, &runs[f.run].style);
+            lh = lh.max(h);
+            base = base.max(b);
+        }
+        if frags.is_empty() {
+            return;
+        }
+        lines.push(Line {
+            y: 0.0,
+            h: lh,
+            baseline: base,
+            w: x,
+            frags,
+        });
+    };
+    for (text, run, space) in atoms {
+        let s = &runs[run].style;
+        if space && cur.is_empty() {
+            continue;
+        }
+        let w = measure(ctx, &text, s);
+        if !nowrap && !space && cur_w + w > max_w + 0.01 && !cur.is_empty() {
+            flush(&mut cur, &mut lines);
+            cur_w = 0.0;
+        }
+        if !nowrap && !space && w > max_w + 0.01 && max_w > 0.0 {
+            // Juda uzun so'z — harflar bo'yicha bo'lamiz (overflow-wrap: anywhere).
+            let mut piece = String::new();
+            let mut pw = 0.0;
+            for c in text.chars() {
+                let cw = measure(ctx, c.encode_utf8(&mut [0; 4]), s);
+                if pw + cw > max_w && !piece.is_empty() {
+                    cur.push((std::mem::take(&mut piece), run, pw));
+                    flush(&mut cur, &mut lines);
+                    pw = 0.0;
+                }
+                piece.push(c);
+                pw += cw;
+            }
+            cur.push((piece, run, pw));
+            cur_w = pw;
+            continue;
+        }
+        cur.push((text, run, w));
+        cur_w += w;
+    }
+    flush(&mut cur, &mut lines);
+
+    if ellipsis
+        && let Some(line) = lines.first_mut()
+        && line.w > max_w + 0.5
+    {
+        truncate(ctx, runs, line, max_w);
+    }
+    let mut y = 0.0;
+    for line in &mut lines {
+        line.y = y;
+        y += line.h;
+        let shift = match align {
+            Align::Center => (max_w - line.w) / 2.0,
+            Align::End => max_w - line.w,
+            _ => 0.0,
+        };
+        if shift > 0.0 {
+            for f in &mut line.frags {
+                f.x += shift;
+            }
+        }
+    }
+    (lines, y)
+}
+
+fn truncate(ctx: &Ctx, runs: &[Run], line: &mut Line, max_w: f32) {
+    let mut x = 0.0;
+    let mut kept: Vec<Frag> = Vec::new();
+    for f in line.frags.drain(..) {
+        let s = &runs[f.run].style;
+        let dots = measure(ctx, "…", s);
+        if x + f.w + dots <= max_w {
+            x += f.w;
+            kept.push(f);
+            continue;
+        }
+        let mut text = String::new();
+        let mut w = 0.0;
+        for c in f.text.chars() {
+            let cw = measure(ctx, c.encode_utf8(&mut [0; 4]), s);
+            if x + w + cw + dots > max_w {
+                break;
+            }
+            text.push(c);
+            w += cw;
+        }
+        let text = text.trim_end().to_owned() + "…";
+        let w = measure(ctx, &text, s);
+        kept.push(Frag {
+            x: f.x,
+            text,
+            run: f.run,
+            w,
+        });
+        x += w;
+        break;
+    }
+    line.frags = kept;
+    line.w = x;
+}
+
+// ───────────────────────────── O'lchamlar ─────────────────────────────
+
+/// Ichki (intrinsic) kenglik: `min` — eng tor (min-content), aks holda max-content.
+pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
+    let s = &b.style;
+    let (ih, _) = b.insets(0.0);
+    if let Some(w) = s.width.resolve_opt(None) {
+        return if s.box_sizing_border { w } else { w + ih };
+    }
+    let content = match &b.kind {
+        Kind::Para { runs, .. } => para_intrinsic(ctx, runs, min),
+        Kind::Control(Control::Text {
+            value, placeholder, ..
+        }) => {
+            if min {
+                0.0
+            } else {
+                let t = if value.is_empty() { placeholder } else { value };
+                measure(ctx, t, s).max(150.0)
+            }
+        }
+        Kind::Control(Control::Select(label)) => measure(ctx, label, s) + 24.0,
+        Kind::Control(Control::Plain) => 0.0,
+        Kind::Block => flow(b)
+            .map(|c| intrinsic(ctx, c, min) + outer_x(c))
+            .fold(0.0, f32::max),
+        Kind::Flex if s.row && !(min && s.wrap) => {
+            let items: Vec<f32> = flow(b)
+                .map(|c| {
+                    let base = if min
+                        && c.style.min_w.resolve_opt(None) == Some(0.0)
+                        && c.style.shrink > 0.0
+                    {
+                        0.0
+                    } else {
+                        intrinsic(ctx, c, min)
+                    };
+                    base + outer_x(c)
+                })
+                .collect();
+            let gaps = s.col_gap * items.len().saturating_sub(1) as f32;
+            items.iter().sum::<f32>() + gaps
+        }
+        Kind::Flex => flow(b)
+            .map(|c| intrinsic(ctx, c, min) + outer_x(c))
+            .fold(0.0, f32::max),
+    };
+    let mut w = content + ih;
+    if let Some(mx) = s.max_w.resolve_opt(None) {
+        w = w.min(mx);
+    }
+    if let Some(mn) = s.min_w.resolve_opt(None) {
+        w = w.max(mn);
+    }
+    w
+}
+
+fn outer_x(b: &LBox) -> f32 {
+    let m = b.margins(0.0);
+    m[1] + m[3]
+}
+
+/// Oqimdagi (absolute/fixed bo'lmagan) bolalar.
+fn flow(b: &LBox) -> impl Iterator<Item = &LBox> {
+    b.children.iter().filter(|c| !c.style.out_of_flow())
+}
+
+fn clamp(v: f32, min: Option<f32>, max: Option<f32>) -> f32 {
+    let v = max.map_or(v, |m| v.min(m));
+    min.map_or(v, |m| v.max(m))
+}
+
+// ───────────────────────────── Joylash ─────────────────────────────
+
+/// Qutini joylashtiradi. `avail_w` — mavjud kenglik (foizlar asosi),
+/// `fixed_w/fixed_h` — ota belgilagan o'lcham (flex), `cb_h` — aniq bo'lsa ota balandligi.
+pub fn layout(
+    ctx: &Ctx,
+    b: &mut LBox,
+    avail_w: f32,
+    fixed_w: Option<f32>,
+    fixed_h: Option<f32>,
+    cb_h: Option<f32>,
+) {
+    let s = b.style.clone();
+    let (ih, iv) = b.insets(avail_w);
+    let border_box = |v: f32, inset: f32| if s.box_sizing_border { v } else { v + inset };
+    let min_w = s
+        .min_w
+        .resolve_opt(Some(avail_w))
+        .map(|v| border_box(v, ih));
+    let max_w = s
+        .max_w
+        .resolve_opt(Some(avail_w))
+        .map(|v| border_box(v, ih));
+    let w = match fixed_w {
+        Some(w) => w,
+        None => {
+            let w = s
+                .width
+                .resolve_opt(Some(avail_w))
+                .map_or(avail_w, |v| border_box(v, ih));
+            clamp(w, min_w, max_w)
+        }
+    }
+    .max(ih);
+    b.w = w;
+    let content_w = (w - ih).max(0.0);
+
+    let explicit_h = fixed_h.or_else(|| s.height.resolve_opt(cb_h).map(|v| border_box(v, iv)));
+    let min_h = s.min_h.resolve_opt(cb_h).map(|v| border_box(v, iv));
+    let max_h = s.max_h.resolve_opt(cb_h).map(|v| border_box(v, iv));
+    let content_h_def = explicit_h.map(|h| clamp(h, min_h, max_h) - iv);
+    let (ox, oy) = b.content_origin(avail_w);
+
+    let natural = match &mut b.kind {
+        Kind::Para { runs, lines } => {
+            let (l, h) = layout_para(ctx, runs, content_w, s.text_align);
+            *lines = l;
+            for line in lines.iter_mut() {
+                line.y += oy;
+                for f in &mut line.frags {
+                    f.x += ox;
+                }
+            }
+            h
+        }
+        Kind::Control(_) => s.line_height,
+        Kind::Block => layout_block(ctx, b, content_w, content_h_def, ox, oy),
+        Kind::Flex => {
+            let main_min = min_h.map(|h| h - iv);
+            let main_max = max_h.map(|h| h - iv);
+            layout_flex(ctx, b, content_w, content_h_def, main_min, main_max, ox, oy)
+        }
+    };
+    b.content_bottom = oy + natural;
+    let h = explicit_h.unwrap_or(natural + iv);
+    b.h = clamp(h, min_h, max_h).max(iv);
+}
+
+fn layout_block(
+    ctx: &Ctx,
+    b: &mut LBox,
+    content_w: f32,
+    content_h: Option<f32>,
+    ox: f32,
+    oy: f32,
+) -> f32 {
+    let mut y = 0.0;
+    for c in b.children.iter_mut().filter(|c| !c.style.out_of_flow()) {
+        let m = c.margins(content_w);
+        let auto_l = c.style.margin[3].is_auto();
+        let auto_r = c.style.margin[1].is_auto();
+        let avail = (content_w - m[1] - m[3]).max(0.0);
+        layout(ctx, c, avail, None, None, content_h);
+        let free = avail - c.w;
+        let shift = match (auto_l, auto_r) {
+            (true, true) => free / 2.0,
+            (true, false) => free,
+            _ => 0.0,
+        };
+        y += m[0];
+        c.x = ox + m[3] + shift.max(0.0);
+        c.y = oy + y;
+        y += c.h + m[2];
+    }
+    y
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_flex(
+    ctx: &Ctx,
+    b: &mut LBox,
+    content_w: f32,
+    content_h: Option<f32>,
+    main_min: Option<f32>,
+    main_max: Option<f32>,
+    ox: f32,
+    oy: f32,
+) -> f32 {
+    let s = b.style.clone();
+    if s.row {
+        flex_row(
+            ctx,
+            b,
+            &s,
+            content_w,
+            content_h,
+            (main_min, main_max),
+            ox,
+            oy,
+        )
+    } else {
+        flex_column(ctx, b, &s, content_w, content_h, main_min, main_max, ox, oy)
+    }
+}
+
+fn self_align(container: &Style, item: &Style) -> Align {
+    match item.align_self {
+        Align::Auto => container.align_items,
+        a => a,
+    }
+}
+
+/// `justify-content` uchun: (boshlang'ich siljish, elementlar orasidagi qo'shimcha).
+fn justify(j: Align, free: f32, n: usize) -> (f32, f32) {
+    if free <= 0.0 || n == 0 {
+        return (0.0, 0.0);
+    }
+    match j {
+        Align::Center => (free / 2.0, 0.0),
+        Align::End => (free, 0.0),
+        Align::Between if n > 1 => (0.0, free / (n - 1) as f32),
+        Align::Around => (free / n as f32 / 2.0, free / n as f32),
+        Align::Evenly => (free / (n + 1) as f32, free / (n + 1) as f32),
+        _ => (0.0, 0.0),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flex_row(
+    ctx: &Ctx,
+    b: &mut LBox,
+    s: &Style,
+    content_w: f32,
+    content_h: Option<f32>,
+    cross_limits: (Option<f32>, Option<f32>),
+    ox: f32,
+    oy: f32,
+) -> f32 {
+    let idx: Vec<usize> = (0..b.children.len())
+        .filter(|&i| !b.children[i].style.out_of_flow())
+        .collect();
+    // 1. Asosiy o'lchamlar.
+    let mut base = Vec::with_capacity(idx.len());
+    let mut mins = Vec::with_capacity(idx.len());
+    for &i in &idx {
+        let c = &b.children[i];
+        let cs = &c.style;
+        let (ih, _) = c.insets(content_w);
+        let bb = |v: f32| if cs.box_sizing_border { v } else { v + ih };
+        let size = cs
+            .basis
+            .resolve_opt(Some(content_w))
+            .filter(|_| !cs.basis.is_auto())
+            .map(|v| bb(v).max(ih))
+            .or_else(|| cs.width.resolve_opt(Some(content_w)).map(bb))
+            .unwrap_or_else(|| intrinsic(ctx, c, false));
+        let min = match cs.min_w {
+            Len::Auto if !cs.overflow_clip => {
+                let content_min = intrinsic(ctx, c, true);
+                cs.width
+                    .resolve_opt(Some(content_w))
+                    .map_or(content_min, |w| content_min.min(bb(w)))
+            }
+            Len::Auto => 0.0,
+            l => l.resolve(content_w).map_or(0.0, bb),
+        };
+        let max = cs.max_w.resolve_opt(Some(content_w)).map(bb);
+        base.push(clamp(size, None, max).max(min));
+        mins.push(min);
+    }
+    // 2. Qatorlarga bo'lish (wrap).
+    let mut lines: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut used = 0.0;
+    for (k, &i) in idx.iter().enumerate() {
+        let outer = base[k] + outer_x(&b.children[i]);
+        let line = lines.last_mut().expect("kamida bitta qator");
+        let need = if line.is_empty() {
+            outer
+        } else {
+            used + s.col_gap + outer
+        };
+        if s.wrap && !line.is_empty() && need > content_w + 0.01 {
+            lines.push(vec![k]);
+            used = outer;
+        } else {
+            line.push(k);
+            used = need;
+        }
+    }
+    let single = lines.len() == 1;
+    let mut y = 0.0;
+    for (li, line) in lines.iter().enumerate() {
+        let n = line.len();
+        let gaps = s.col_gap * n.saturating_sub(1) as f32;
+        let sum: f32 = line
+            .iter()
+            .map(|&k| base[k] + outer_x(&b.children[idx[k]]))
+            .sum();
+        let mut free = content_w - sum - gaps;
+        let mut sizes: Vec<f32> = line.iter().map(|&k| base[k]).collect();
+        let grow: f32 = line.iter().map(|&k| b.children[idx[k]].style.grow).sum();
+        if free > 0.0 && grow > 0.0 {
+            for (j, &k) in line.iter().enumerate() {
+                let c = &b.children[idx[k]];
+                let max = c.style.max_w.resolve_opt(Some(content_w));
+                sizes[j] = clamp(sizes[j] + free * c.style.grow / grow, None, max);
+            }
+            free = content_w
+                - gaps
+                - sizes.iter().sum::<f32>()
+                - line
+                    .iter()
+                    .map(|&k| outer_x(&b.children[idx[k]]))
+                    .sum::<f32>();
+        } else if free < 0.0 {
+            // Bir necha bosqich: minimumga yetganlar "muzlaydi".
+            let mut frozen = vec![false; n];
+            for _ in 0..4 {
+                let weight: f32 = (0..n)
+                    .filter(|&j| !frozen[j])
+                    .map(|j| b.children[idx[line[j]]].style.shrink * base[line[j]])
+                    .sum();
+                if free >= -0.01 || weight <= 0.0 {
+                    break;
+                }
+                let mut next_free = free;
+                for j in 0..n {
+                    if frozen[j] {
+                        continue;
+                    }
+                    let k = line[j];
+                    let c = &b.children[idx[k]];
+                    let delta = free * c.style.shrink * base[k] / weight;
+                    let target = sizes[j] + delta;
+                    let clamped = target.max(mins[k]);
+                    if clamped > target {
+                        frozen[j] = true;
+                    }
+                    next_free -= clamped - sizes[j];
+                    sizes[j] = clamped;
+                }
+                free = next_free;
+            }
+        }
+        // Avtomatik chekkalar bo'sh joyni oladi.
+        let autos: usize = line
+            .iter()
+            .map(|&k| {
+                let m = &b.children[idx[k]].style.margin;
+                usize::from(m[1].is_auto()) + usize::from(m[3].is_auto())
+            })
+            .sum();
+        let auto_each = if autos > 0 && free > 0.0 {
+            free / autos as f32
+        } else {
+            0.0
+        };
+        let (mut x, between) = if autos > 0 {
+            (0.0, 0.0)
+        } else {
+            justify(s.justify, free, n)
+        };
+        // 3. Har birini joylab, qator balandligini topamiz.
+        let line_h_def = if single { content_h } else { None };
+        let mut cross = 0.0f32;
+        for (j, &k) in line.iter().enumerate() {
+            let c = &mut b.children[idx[k]];
+            let m = c.margins(content_w);
+            layout(ctx, c, content_w, Some(sizes[j]), None, line_h_def);
+            cross = cross.max(c.h + m[0] + m[2]);
+        }
+        // Bitta qatorli konteyner: qator balandligi = konteynerniki (min/max-height bilan).
+        let line_cross = match line_h_def {
+            Some(h) => h,
+            None if single => clamp(cross, cross_limits.0, cross_limits.1),
+            None => cross,
+        };
+        for (j, &k) in line.iter().enumerate() {
+            let c = &mut b.children[idx[k]];
+            let m = c.margins(content_w);
+            let al = self_align(s, &c.style);
+            if al == Align::Stretch && c.style.height.is_auto() {
+                let target = (line_cross - m[0] - m[2]).max(0.0);
+                let max = c.style.max_h.resolve_opt(line_h_def);
+                let target = clamp(target, None, max).max(c.h);
+                if (target - c.h).abs() > 0.01 {
+                    layout(ctx, c, content_w, Some(sizes[j]), Some(target), line_h_def);
+                }
+            }
+            let free_cross = line_cross - c.h - m[0] - m[2];
+            let dy = match al {
+                Align::Center => free_cross / 2.0,
+                Align::End => free_cross,
+                _ => 0.0,
+            };
+            let ml = if c.style.margin[3].is_auto() {
+                auto_each
+            } else {
+                m[3]
+            };
+            let mr = if c.style.margin[1].is_auto() {
+                auto_each
+            } else {
+                m[1]
+            };
+            c.x = ox + x + ml;
+            c.y = oy + y + m[0] + dy;
+            x += ml + c.w + mr + s.col_gap + between;
+        }
+        if s.reverse {
+            for &k in line {
+                let c = &mut b.children[idx[k]];
+                c.x = ox + content_w - (c.x - ox) - c.w;
+            }
+        }
+        y += line_cross;
+        if li + 1 < lines.len() {
+            y += s.row_gap;
+        }
+    }
+    y
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flex_column(
+    ctx: &Ctx,
+    b: &mut LBox,
+    s: &Style,
+    content_w: f32,
+    content_h: Option<f32>,
+    main_min: Option<f32>,
+    main_max: Option<f32>,
+    ox: f32,
+    oy: f32,
+) -> f32 {
+    let idx: Vec<usize> = (0..b.children.len())
+        .filter(|&i| !b.children[i].style.out_of_flow())
+        .collect();
+    let n = idx.len();
+    let gaps = s.row_gap * n.saturating_sub(1) as f32;
+    // 1. Kesishma o'q (kenglik) va tabiiy balandliklar.
+    let mut widths = Vec::with_capacity(n);
+    let mut sizes = Vec::with_capacity(n);
+    let mut mins = Vec::with_capacity(n);
+    for &i in &idx {
+        let c = &mut b.children[i];
+        let m = c.margins(content_w);
+        let avail = (content_w - m[1] - m[3]).max(0.0);
+        let al = self_align(s, &c.style);
+        let w = if c.style.width.is_auto()
+            && !(c.style.margin[1].is_auto() || c.style.margin[3].is_auto())
+            && al == Align::Stretch
+        {
+            None
+        } else if c.style.width.is_auto() {
+            Some(intrinsic(ctx, c, false).min(avail))
+        } else {
+            None
+        };
+        // `flex-basis: 0` faqat balandlik aniq bo'lsa ma'noli; aks holda kontent o'lchami.
+        let basis = match c.style.basis {
+            Len::Auto => None,
+            l if l == Len::ZERO && content_h.is_none() => None,
+            l => l.resolve_opt(content_h),
+        };
+        layout(ctx, c, avail, w, None, content_h);
+        let natural = c.h;
+        let size = basis.map_or(natural, |bs| bs.max(0.0));
+        let min = match c.style.min_h {
+            Len::Auto if !c.style.overflow_clip => natural.min(size.max(natural)),
+            Len::Auto => 0.0,
+            l => l.resolve_opt(content_h).unwrap_or(0.0),
+        };
+        widths.push(w.unwrap_or(c.w));
+        sizes.push(size);
+        mins.push(
+            if basis.is_some() && c.style.min_h.is_auto() && !c.style.overflow_clip {
+                natural
+            } else {
+                min
+            },
+        );
+    }
+    let natural_sum: f32 = sizes.iter().sum::<f32>()
+        + idx
+            .iter()
+            .map(|&i| {
+                let m = b.children[i].margins(content_w);
+                m[0] + m[2]
+            })
+            .sum::<f32>()
+        + gaps;
+    let main = content_h.unwrap_or_else(|| clamp(natural_sum, main_min, main_max));
+    let mut free = main - natural_sum;
+    let grow: f32 = idx.iter().map(|&i| b.children[i].style.grow).sum();
+    let mut final_sizes = sizes.clone();
+    if free > 0.0 && grow > 0.0 {
+        for (j, &i) in idx.iter().enumerate() {
+            final_sizes[j] += free * b.children[i].style.grow / grow;
+        }
+        free = 0.0;
+    } else if free < 0.0 && content_h.is_some() {
+        let weight: f32 = idx
+            .iter()
+            .enumerate()
+            .map(|(j, &i)| b.children[i].style.shrink * sizes[j])
+            .sum();
+        if weight > 0.0 {
+            for (j, &i) in idx.iter().enumerate() {
+                let d = free * b.children[i].style.shrink * sizes[j] / weight;
+                final_sizes[j] = (sizes[j] + d).max(mins[j]);
+            }
+        }
+        free = 0.0;
+    }
+    let (mut y, between) = justify(s.justify, free, n);
+    for (j, &i) in idx.iter().enumerate() {
+        let c = &mut b.children[i];
+        let m = c.margins(content_w);
+        let avail = (content_w - m[1] - m[3]).max(0.0);
+        if (final_sizes[j] - c.h).abs() > 0.01 {
+            layout(
+                ctx,
+                c,
+                avail,
+                Some(widths[j]),
+                Some(final_sizes[j]),
+                content_h,
+            );
+        }
+        let al = self_align(s, &c.style);
+        let free_cross = avail - c.w;
+        let dx = match (c.style.margin[3].is_auto(), c.style.margin[1].is_auto(), al) {
+            (true, true, _) => free_cross / 2.0,
+            (true, false, _) => free_cross,
+            (false, true, _) => 0.0,
+            (_, _, Align::Center) => free_cross / 2.0,
+            (_, _, Align::End) => free_cross,
+            _ => 0.0,
+        };
+        y += m[0];
+        c.x = ox + m[3] + dx.max(0.0);
+        c.y = oy + y;
+        y += c.h + m[2] + s.row_gap + between;
+    }
+    if s.reverse {
+        for &i in &idx {
+            let c = &mut b.children[i];
+            c.y = oy + main - (c.y - oy) - c.h;
+        }
+    }
+    let used = (y - s.row_gap - between).max(0.0);
+    if content_h.is_some() {
+        used
+    } else {
+        used.max(main)
+    }
+}
+
+// ───────────────────────────── absolute / fixed ─────────────────────────────
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Oqimdan tashqaridagi qutilarni joylaydi. `(ax, ay)` — `b` ning oynadagi
+/// joyi, `cb` — eng yaqin joylashgan (positioned) ajdod ichki qutisi.
+pub fn place_out_of_flow(ctx: &Ctx, b: &mut LBox, ax: f32, ay: f32, cb: Rect, viewport: Rect) {
+    let own_cb = if b.style.position == Position::Static {
+        cb
+    } else {
+        let bw = b.style.border;
+        Rect {
+            x: ax + bw[3],
+            y: ay + bw[0],
+            w: b.w - bw[1] - bw[3],
+            h: b.h - bw[0] - bw[2],
+        }
+    };
+    let (cox, coy) = b.content_origin(b.w);
+    let (ih, iv) = b.insets(b.w);
+    let (content_w, content_h) = (b.w - ih, b.h - iv);
+    let parent = b.style.clone();
+    for c in &mut b.children {
+        if c.style.out_of_flow() {
+            let fixed = c.style.position == Position::Fixed;
+            let area = if fixed { viewport } else { own_cb };
+            let inset = c.style.inset;
+            let (l, r) = (inset[3].resolve(area.w), inset[1].resolve(area.w));
+            let (t, bt) = (inset[0].resolve(area.h), inset[2].resolve(area.h));
+            let m = c.margins(area.w);
+            let (ih, iv) = c.insets(area.w);
+            let bb = |v: f32, i: f32| if c.style.box_sizing_border { v } else { v + i };
+            let width = match (c.style.width.resolve_opt(Some(area.w)), l, r) {
+                (Some(w), ..) => bb(w, ih),
+                (None, Some(l), Some(r)) => (area.w - l - r - m[1] - m[3]).max(0.0),
+                _ => intrinsic(ctx, c, false)
+                    .min((area.w - l.unwrap_or(0.0) - r.unwrap_or(0.0)).max(0.0)),
+            };
+            let max_w = c.style.max_w.resolve_opt(Some(area.w)).map(|v| bb(v, ih));
+            let min_w = c.style.min_w.resolve_opt(Some(area.w)).map(|v| bb(v, ih));
+            let width = clamp(width, min_w, max_w);
+            let height = match (c.style.height.resolve_opt(Some(area.h)), t, bt) {
+                (Some(h), ..) => Some(bb(h, iv)),
+                (None, Some(t), Some(bt)) => Some((area.h - t - bt - m[0] - m[2]).max(0.0)),
+                _ => None,
+            };
+            layout(ctx, c, area.w, Some(width), height, Some(area.h));
+            let x = match (l, r) {
+                (Some(l), Some(r))
+                    if c.style.margin[1].is_auto() && c.style.margin[3].is_auto() =>
+                {
+                    area.x + l + (area.w - l - r - c.w) / 2.0
+                }
+                (Some(l), _) => area.x + l + m[3],
+                (None, Some(r)) => area.x + area.w - r - m[1] - c.w,
+                // Statik joy: flex ota ichida — o'zi yagona element bo'lgandagidek tekislanadi.
+                (None, None) => {
+                    let free = content_w - c.w - m[1] - m[3];
+                    let off = if parent.is_flex() {
+                        let al = if parent.row {
+                            parent.justify
+                        } else {
+                            self_align(&parent, &c.style)
+                        };
+                        match al {
+                            Align::Center => free / 2.0,
+                            Align::End => free,
+                            _ => 0.0,
+                        }
+                    } else {
+                        0.0
+                    };
+                    ax + cox + m[3] + off
+                }
+            };
+            let y = match (t, bt) {
+                (Some(t), Some(bt))
+                    if c.style.margin[0].is_auto() && c.style.margin[2].is_auto() =>
+                {
+                    area.y + t + (area.h - t - bt - c.h) / 2.0
+                }
+                (Some(t), _) => area.y + t + m[0],
+                (None, Some(bt)) => area.y + area.h - bt - m[2] - c.h,
+                (None, None) => {
+                    let free = content_h - c.h - m[0] - m[2];
+                    let off = if parent.is_flex() {
+                        let al = if parent.row {
+                            self_align(&parent, &c.style)
+                        } else {
+                            parent.justify
+                        };
+                        match al {
+                            Align::Center => free / 2.0,
+                            Align::End => free,
+                            _ => 0.0,
+                        }
+                    } else {
+                        0.0
+                    };
+                    ay + coy + m[0] + off
+                }
+            };
+            c.x = x - ax;
+            c.y = y - ay;
+        }
+        let (cx, cy) = (ax + c.x, ay + c.y);
+        place_out_of_flow(ctx, c, cx, cy, own_cb, viewport);
+    }
+}
+
+/// `display` ni hisobga olgan holda quti turi.
+pub fn kind_for(style: &Style) -> Kind {
+    match style.display {
+        Display::Flex => Kind::Flex,
+        _ => Kind::Block,
+    }
+}

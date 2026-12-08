@@ -1,0 +1,1295 @@
+//! # Hisoblangan uslub: CSS qiymatlari → tipli maydonlar
+//!
+//! Kaskaddan chiqqan matnli e'lonlar (`padding: 0 20px`, `var(--nur-primary)`,
+//! `color-mix(...)`, `calc(...)`) shu yerda layout va chizish tushunadigan
+//! sonlar va ranglarga aylanadi. Meros qilinadigan xossalar (rang, shrift,
+//! o'zgaruvchilar…) otadan olinadi.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::css::{Decl, split_top};
+use crate::raster::Color;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Display {
+    None,
+    Block,
+    Flex,
+    Inline,
+    Contents,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Position {
+    Static,
+    Relative,
+    Absolute,
+    Fixed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Align {
+    Auto,
+    Start,
+    Center,
+    End,
+    Stretch,
+    Between,
+    Around,
+    Evenly,
+}
+
+/// Uzunlik: `px + pct% (ota o'lchamidan)` yoki `auto`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Len {
+    Auto,
+    Val { px: f32, pct: f32 },
+}
+
+impl Len {
+    pub const ZERO: Len = Len::Val { px: 0.0, pct: 0.0 };
+
+    pub fn px(px: f32) -> Len {
+        Len::Val { px, pct: 0.0 }
+    }
+
+    pub fn resolve(self, base: f32) -> Option<f32> {
+        match self {
+            Len::Auto => None,
+            Len::Val { px, pct } => Some(px + pct * base / 100.0),
+        }
+    }
+
+    /// Foiz asosi noma'lum bo'lsa — foizli qiymatlar `None`.
+    pub fn resolve_opt(self, base: Option<f32>) -> Option<f32> {
+        match (self, base) {
+            (Len::Val { px, pct: 0.0 }, _) => Some(px),
+            (Len::Val { .. }, Some(b)) => self.resolve(b),
+            _ => None,
+        }
+    }
+
+    pub fn or0(self, base: f32) -> f32 {
+        self.resolve(base).unwrap_or(0.0)
+    }
+
+    pub fn is_auto(self) -> bool {
+        self == Len::Auto
+    }
+}
+
+/// Fon tasviri: SVG belgi (data-URL) yoki doiracha (`radial-gradient`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Image {
+    Svg {
+        path: String,
+        view: f32,
+        stroke: Option<(Color, f32)>,
+        fill: Option<Color>,
+    },
+    Dot {
+        color: Color,
+        r: f32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Color,
+    pub inset: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Style {
+    pub display: Display,
+    pub position: Position,
+    pub row: bool,
+    pub reverse: bool,
+    pub wrap: bool,
+    pub align_items: Align,
+    pub align_self: Align,
+    pub justify: Align,
+    pub grow: f32,
+    pub shrink: f32,
+    pub basis: Len,
+    pub row_gap: f32,
+    pub col_gap: f32,
+    pub width: Len,
+    pub height: Len,
+    pub min_w: Len,
+    pub min_h: Len,
+    pub max_w: Len,
+    pub max_h: Len,
+    pub margin: [Len; 4],
+    pub padding: [Len; 4],
+    pub border: [f32; 4],
+    pub border_color: Color,
+    pub radius: [f32; 4],
+    pub inset: [Len; 4],
+    pub z: i32,
+    pub bg: Color,
+    pub bg_image: Option<Image>,
+    pub bg_size: Option<(f32, f32)>,
+    pub bg_pos: (Len, Len),
+    pub mask: Option<Image>,
+    pub shadows: Vec<Shadow>,
+    pub outline: Option<(f32, Color, f32)>,
+    pub opacity: f32,
+    pub overflow_clip: bool,
+    pub scroll: bool,
+    pub hidden: bool,
+    pub pointer_events: bool,
+    pub box_sizing_border: bool,
+    // ── Meros qilinadiganlar ──
+    pub color: Color,
+    pub font_size: f32,
+    pub weight: u16,
+    pub line_height: f32,
+    pub letter_spacing: f32,
+    pub text_align: Align,
+    pub nowrap: bool,
+    pub ellipsis: bool,
+    pub strike: bool,
+    pub upper: bool,
+    pub visible: bool,
+    pub vars: Rc<HashMap<String, String>>,
+    /// `display: grid` — hozircha bitta ustunli flex sifatida.
+    pub grid: bool,
+    pub place_items: Option<Align>,
+    /// `linear-gradient(<burchak>, a, b)`: burchak (gradus) va chetki ranglar.
+    pub gradient: Option<(f32, Color, Color)>,
+    /// `transform: translate(...)` — foizlar elementning o'z o'lchamidan.
+    pub translate: (Len, Len),
+}
+
+impl Style {
+    /// Hujjat ildizi uchun boshlang'ich qiymatlar.
+    pub fn initial() -> Style {
+        Style {
+            display: Display::Inline,
+            position: Position::Static,
+            row: true,
+            reverse: false,
+            wrap: false,
+            align_items: Align::Stretch,
+            align_self: Align::Auto,
+            justify: Align::Start,
+            grow: 0.0,
+            shrink: 1.0,
+            basis: Len::Auto,
+            row_gap: 0.0,
+            col_gap: 0.0,
+            width: Len::Auto,
+            height: Len::Auto,
+            min_w: Len::Auto,
+            min_h: Len::Auto,
+            max_w: Len::Auto,
+            max_h: Len::Auto,
+            margin: [Len::ZERO; 4],
+            padding: [Len::ZERO; 4],
+            border: [0.0; 4],
+            border_color: Color::TRANSPARENT,
+            radius: [0.0; 4],
+            inset: [Len::Auto; 4],
+            z: 0,
+            bg: Color::TRANSPARENT,
+            bg_image: None,
+            bg_size: None,
+            bg_pos: (
+                Len::Val { px: 0.0, pct: 50.0 },
+                Len::Val { px: 0.0, pct: 50.0 },
+            ),
+            mask: None,
+            shadows: Vec::new(),
+            outline: None,
+            opacity: 1.0,
+            overflow_clip: false,
+            scroll: false,
+            hidden: false,
+            pointer_events: true,
+            box_sizing_border: true,
+            color: Color::BLACK,
+            font_size: 16.0,
+            weight: 400,
+            line_height: 1.2 * 16.0,
+            letter_spacing: 0.0,
+            text_align: Align::Start,
+            nowrap: false,
+            ellipsis: false,
+            strike: false,
+            upper: false,
+            visible: true,
+            vars: Rc::new(HashMap::new()),
+            grid: false,
+            place_items: None,
+            gradient: None,
+            translate: (Len::ZERO, Len::ZERO),
+        }
+    }
+
+    pub fn bold(&self) -> bool {
+        self.weight >= 600
+    }
+
+    pub fn is_flex(&self) -> bool {
+        self.display == Display::Flex
+    }
+
+    pub fn out_of_flow(&self) -> bool {
+        matches!(self.position, Position::Absolute | Position::Fixed)
+    }
+}
+
+/// O'lchov muhiti: `rem`, `vh`, `vw` uchun.
+#[derive(Clone, Copy)]
+pub struct Env {
+    pub root_font: f32,
+    pub vw: f32,
+    pub vh: f32,
+}
+
+/// Tegdan kelib chiqadigan standart `display` (brauzerdagi UA uslublari o'rnida).
+fn default_display(tag: &str) -> Display {
+    match tag {
+        "span" | "a" | "strong" | "em" | "b" | "i" | "label" | "small" | "code" | "button"
+        | "input" | "select" | "textarea" | "img" | "svg" => Display::Inline,
+        "nur-r" => Display::Contents,
+        "head" | "style" | "script" | "title" | "meta" | "option" | "template" => Display::None,
+        _ => Display::Block,
+    }
+}
+
+/// Elementning hisoblangan uslubi.
+pub fn compute(
+    tag: &str,
+    decls: &[Decl],
+    inline: &[(String, String)],
+    parent: &Style,
+    env: Env,
+) -> Style {
+    let mut s = Style {
+        display: default_display(tag),
+        color: parent.color,
+        font_size: parent.font_size,
+        weight: parent.weight,
+        line_height: parent.line_height,
+        letter_spacing: parent.letter_spacing,
+        text_align: parent.text_align,
+        nowrap: parent.nowrap,
+        strike: parent.strike,
+        upper: parent.upper,
+        visible: parent.visible,
+        vars: parent.vars.clone(),
+        pointer_events: parent.pointer_events,
+        ..Style::initial()
+    };
+    // UA uslublari: brauzer beradigan standart ko'rinishlar.
+    match tag {
+        "strong" | "b" | "th" => s.weight = 700,
+        "h1" => {
+            s.font_size = parent.font_size * 2.0;
+            s.weight = 700;
+        }
+        "h2" => {
+            s.font_size = parent.font_size * 1.5;
+            s.weight = 700;
+        }
+        "button" | "input" | "select" | "textarea" => {
+            s.padding = [Len::px(2.0), Len::px(6.0), Len::px(2.0), Len::px(6.0)];
+            s.border = [1.0; 4];
+            s.border_color = Color::rgb(118, 118, 118);
+            s.bg = Color::rgb(240, 240, 240);
+            s.font_size = 13.333;
+            s.color = Color::BLACK;
+        }
+        "ul" | "ol" => s.padding[3] = Len::px(40.0),
+        "p" => {
+            s.margin[0] = Len::px(parent.font_size);
+            s.margin[2] = Len::px(parent.font_size);
+        }
+        "figure" => {
+            s.margin = [Len::px(40.0); 4];
+            s.margin[0] = Len::px(16.0);
+            s.margin[2] = Len::px(16.0);
+        }
+        _ => {}
+    }
+    if tag == "input" || tag == "select" {
+        s.display = Display::Inline;
+    }
+    // Avval o'zgaruvchilar (ular boshqa qiymatlarga kiritiladi).
+    let all: Vec<(&str, &str)> = decls
+        .iter()
+        .map(|d| (d.name.as_str(), d.value.as_str()))
+        .chain(inline.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .collect();
+    let custom: Vec<&(&str, &str)> = all.iter().filter(|(k, _)| k.starts_with("--")).collect();
+    if !custom.is_empty() {
+        let mut vars = (*s.vars).clone();
+        for (k, v) in custom {
+            let resolved = substitute(v, &vars);
+            vars.insert((*k).to_owned(), resolved);
+        }
+        s.vars = Rc::new(vars);
+    }
+    // Shrift o'lchami birinchi: `em` boshqa xossalarda unga bog'liq.
+    for (k, v) in &all {
+        let v = substitute(v, &s.vars);
+        match *k {
+            "font-size" => {
+                if let Some(px) = font_size(&v, parent.font_size, env) {
+                    s.font_size = px;
+                }
+            }
+            "font" => font_shorthand(&v, &mut s, parent, env),
+            _ => {}
+        }
+    }
+    for (k, v) in &all {
+        if k.starts_with("--") || *k == "font-size" || *k == "font" {
+            continue;
+        }
+        let v = substitute(v, &s.vars);
+        apply(&mut s, k, v.trim(), parent, env);
+    }
+    if s.display == Display::Inline
+        && matches!(tag, "input" | "select" | "textarea" | "button" | "img")
+    {
+        // Bular "o'zgarmas" inline elementlar: o'lchami bor quti sifatida joylashadi.
+        s.display = Display::Block;
+    }
+    if s.out_of_flow() && s.display == Display::Inline {
+        s.display = Display::Block;
+    }
+    // Bitta katakli grid: `place-items: center` ikkala o'qda ham markazlaydi.
+    if s.grid
+        && let Some(a) = s.place_items
+    {
+        s.justify = a;
+    }
+    s
+}
+
+fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
+    let fs = s.font_size;
+    let len = |v: &str| parse_len(v, fs, env);
+    if v == "inherit" {
+        match k {
+            "color" => s.color = parent.color,
+            "font-weight" => s.weight = parent.weight,
+            "line-height" => s.line_height = parent.line_height,
+            _ => {}
+        }
+        return;
+    }
+    match k {
+        "display" => {
+            s.display = match v {
+                "none" => Display::None,
+                "flex" | "inline-flex" => Display::Flex,
+                "contents" => Display::Contents,
+                "inline" => Display::Inline,
+                // grid → oddiy blok (hozircha), qolganlari — blok.
+                _ => Display::Block,
+            };
+            if v.contains("grid") {
+                s.display = Display::Flex;
+                s.row = false;
+                s.grid = true;
+            }
+        }
+        "position" => {
+            s.position = match v {
+                "absolute" => Position::Absolute,
+                "fixed" => Position::Fixed,
+                "relative" | "sticky" => Position::Relative,
+                _ => Position::Static,
+            }
+        }
+        "flex-direction" => {
+            s.row = v.starts_with("row");
+            s.reverse = v.ends_with("reverse");
+        }
+        "flex-wrap" => s.wrap = v == "wrap",
+        "flex-flow" => {
+            for t in v.split_whitespace() {
+                apply(
+                    s,
+                    if t.contains("wrap") {
+                        "flex-wrap"
+                    } else {
+                        "flex-direction"
+                    },
+                    t,
+                    parent,
+                    env,
+                );
+            }
+        }
+        "align-items" => s.align_items = align(v),
+        "align-self" => s.align_self = align(v),
+        "justify-content" => s.justify = align(v),
+        "place-items" => {
+            let a = align(v.split_whitespace().next().unwrap_or(v));
+            s.align_items = a;
+            s.place_items = Some(a);
+        }
+        "flex" => flex(s, v, fs, env),
+        "flex-grow" => s.grow = v.parse().unwrap_or(0.0),
+        "flex-shrink" => s.shrink = v.parse().unwrap_or(1.0),
+        "flex-basis" => s.basis = len(v),
+        "gap" => {
+            let mut it = v.split_whitespace();
+            let r = it.next().map_or(0.0, |x| len(x).or0(0.0));
+            s.row_gap = r;
+            s.col_gap = it.next().map_or(r, |x| len(x).or0(0.0));
+        }
+        "row-gap" => s.row_gap = len(v).or0(0.0),
+        "column-gap" => s.col_gap = len(v).or0(0.0),
+        "width" => s.width = len(v),
+        "height" => s.height = len(v),
+        "min-width" => s.min_w = len(v),
+        "min-height" => s.min_h = len(v),
+        "max-width" => s.max_w = if v == "none" { Len::Auto } else { len(v) },
+        "max-height" => s.max_h = if v == "none" { Len::Auto } else { len(v) },
+        "inline-size" => s.width = len(v),
+        "margin" => s.margin = sides(v, |x| len(x)),
+        "margin-top" => s.margin[0] = len(v),
+        "margin-right" => s.margin[1] = len(v),
+        "margin-bottom" => s.margin[2] = len(v),
+        "margin-left" => s.margin[3] = len(v),
+        "margin-inline" => {
+            let m = sides(v, |x| len(x));
+            s.margin[3] = m[0];
+            s.margin[1] = m[1];
+        }
+        "margin-block" => {
+            let m = sides(v, |x| len(x));
+            s.margin[0] = m[0];
+            s.margin[2] = m[1];
+        }
+        "padding" => s.padding = sides(v, |x| len(x)),
+        "padding-top" => s.padding[0] = len(v),
+        "padding-right" => s.padding[1] = len(v),
+        "padding-bottom" => s.padding[2] = len(v),
+        "padding-left" => s.padding[3] = len(v),
+        "padding-inline" => {
+            let m = sides(v, |x| len(x));
+            s.padding[3] = m[0];
+            s.padding[1] = m[1];
+        }
+        "padding-block" => {
+            let m = sides(v, |x| len(x));
+            s.padding[0] = m[0];
+            s.padding[2] = m[1];
+        }
+        "inset" => s.inset = sides(v, |x| len(x)),
+        "top" => s.inset[0] = len(v),
+        "right" => s.inset[1] = len(v),
+        "bottom" => s.inset[2] = len(v),
+        "left" => s.inset[3] = len(v),
+        "z-index" => s.z = v.parse().unwrap_or(0),
+        "border" => {
+            let (w, c) = border(v, s.color, fs, env);
+            s.border = [w; 4];
+            s.border_color = c;
+        }
+        "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            let (w, c) = border(v, s.color, fs, env);
+            let i = ["border-top", "border-right", "border-bottom", "border-left"]
+                .iter()
+                .position(|x| *x == k)
+                .unwrap_or(0);
+            s.border[i] = w;
+            if w > 0.0 {
+                s.border_color = c;
+            }
+        }
+        "border-width" => s.border = sides(v, |x| len(x)).map(|l| l.or0(0.0)),
+        "border-color" => {
+            if let Some(c) = parse_color(v, s.color) {
+                s.border_color = c;
+            }
+        }
+        "border-radius" => {
+            let first = v.split('/').next().unwrap_or(v);
+            let r = sides(first, |x| len(x));
+            // CSS tartibi: chap-yuqori, o'ng-yuqori, o'ng-past, chap-past.
+            s.radius = [r[0], r[1], r[2], r[3]].map(|l| l.or0(0.0));
+        }
+        "border-top-left-radius" => s.radius[0] = len(v).or0(0.0),
+        "border-top-right-radius" => s.radius[1] = len(v).or0(0.0),
+        "border-bottom-right-radius" => s.radius[2] = len(v).or0(0.0),
+        "border-bottom-left-radius" => s.radius[3] = len(v).or0(0.0),
+        "background" => background(s, v, env),
+        "background-color" => {
+            if let Some(c) = parse_color(v, s.color) {
+                s.bg = c;
+            }
+        }
+        "background-image" => {
+            if let Some(g) = v
+                .strip_prefix("linear-gradient(")
+                .and_then(|x| x.strip_suffix(')'))
+            {
+                s.gradient = parse_gradient(g, s.color);
+            } else {
+                s.bg_image = parse_image(v);
+            }
+        }
+        "background-size" => s.bg_size = bg_size(v, fs, env),
+        "background-position" => s.bg_pos = bg_pos(v, fs, env),
+        "mask" | "-webkit-mask" | "mask-image" | "-webkit-mask-image" => {
+            if let Some(img) = tokens(v).iter().find_map(|t| parse_image(t)) {
+                s.mask = Some(img);
+            }
+        }
+        "box-shadow" => s.shadows = shadows(v, s.color, fs, env),
+        "outline" => {
+            if v == "0" || v == "none" {
+                s.outline = None;
+            } else {
+                let (w, c) = border(v, s.color, fs, env);
+                s.outline = Some((w, c, s.outline.map_or(0.0, |o| o.2)));
+            }
+        }
+        "outline-offset" => {
+            if let Some(o) = &mut s.outline {
+                o.2 = len(v).or0(0.0);
+            } else {
+                s.outline = Some((0.0, Color::TRANSPARENT, len(v).or0(0.0)));
+            }
+        }
+        "opacity" => s.opacity = number_or_pct(v).unwrap_or(1.0),
+        "overflow" | "overflow-y" | "overflow-x" => {
+            s.overflow_clip = v != "visible";
+            s.scroll = k != "overflow-x" && (v.contains("auto") || v.contains("scroll"));
+        }
+        "visibility" => s.visible = v != "hidden",
+        "pointer-events" => s.pointer_events = v != "none",
+        "box-sizing" => s.box_sizing_border = v == "border-box",
+        "color" => {
+            if let Some(c) = parse_color(v, parent.color) {
+                s.color = c;
+            }
+        }
+        "font-weight" => {
+            s.weight = match v {
+                "bold" | "bolder" => 700,
+                "normal" | "lighter" => 400,
+                _ => v.parse().unwrap_or(400),
+            }
+        }
+        "line-height" => s.line_height = line_height(v, fs, env),
+        "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
+        "text-align" => {
+            s.text_align = match v {
+                "center" => Align::Center,
+                "right" | "end" => Align::End,
+                _ => Align::Start,
+            }
+        }
+        "white-space" => s.nowrap = v == "nowrap" || v == "pre",
+        "text-overflow" => s.ellipsis = v == "ellipsis",
+        "text-decoration" | "text-decoration-line" => s.strike = v.contains("line-through"),
+        "text-transform" => s.upper = v == "uppercase",
+        "transform" => s.translate = translate(v, fs, env),
+        _ => {}
+    }
+}
+
+/// `translate(x, y)`, `translateX()`, `translateY()`; boshqa transformlar e'tiborsiz.
+fn translate(v: &str, fs: f32, env: Env) -> (Len, Len) {
+    let mut out = (Len::ZERO, Len::ZERO);
+    for t in tokens(v) {
+        let Some((name, rest)) = t.split_once('(') else {
+            continue;
+        };
+        let args: Vec<Len> = split_top(rest.trim_end_matches(')'), b',')
+            .into_iter()
+            .map(|a| parse_len(a.trim(), fs, env))
+            .collect();
+        let get = |i: usize| {
+            args.get(i)
+                .copied()
+                .filter(|l| !l.is_auto())
+                .unwrap_or(Len::ZERO)
+        };
+        match name {
+            "translate" => out = (get(0), get(1)),
+            "translateX" => out.0 = get(0),
+            "translateY" => out.1 = get(0),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn number_or_pct(v: &str) -> Option<f32> {
+    match v.strip_suffix('%') {
+        Some(p) => p.parse::<f32>().ok().map(|x| x / 100.0),
+        None => v.parse().ok(),
+    }
+}
+
+fn align(v: &str) -> Align {
+    match v.split_whitespace().last().unwrap_or(v) {
+        "center" => Align::Center,
+        "flex-start" | "start" | "left" | "baseline" | "first" => Align::Start,
+        "flex-end" | "end" | "right" => Align::End,
+        "stretch" | "normal" => Align::Stretch,
+        "space-between" => Align::Between,
+        "space-around" => Align::Around,
+        "space-evenly" => Align::Evenly,
+        _ => Align::Auto,
+    }
+}
+
+fn flex(s: &mut Style, v: &str, fs: f32, env: Env) {
+    match v {
+        "none" => {
+            s.grow = 0.0;
+            s.shrink = 0.0;
+            s.basis = Len::Auto;
+        }
+        "auto" => {
+            s.grow = 1.0;
+            s.shrink = 1.0;
+            s.basis = Len::Auto;
+        }
+        _ => {
+            let parts: Vec<&str> = v.split_whitespace().collect();
+            s.grow = parts.first().and_then(|x| x.parse().ok()).unwrap_or(0.0);
+            s.shrink = parts.get(1).and_then(|x| x.parse().ok()).unwrap_or(1.0);
+            s.basis = match parts.len() {
+                1 => Len::ZERO,
+                _ => parse_len(parts[parts.len() - 1], fs, env),
+            };
+            if parts.len() == 2 && parts[1].parse::<f32>().is_err() {
+                s.shrink = 1.0;
+                s.basis = parse_len(parts[1], fs, env);
+            }
+        }
+    }
+}
+
+/// `1 2 3 4` → [yuqori, o'ng, past, chap].
+fn sides<T: Copy>(v: &str, f: impl Fn(&str) -> T) -> [T; 4] {
+    let p: Vec<T> = tokens(v).iter().map(|t| f(t)).collect();
+    match p.len() {
+        0 => [f("0"); 4],
+        1 => [p[0]; 4],
+        2 => [p[0], p[1], p[0], p[1]],
+        3 => [p[0], p[1], p[2], p[1]],
+        _ => [p[0], p[1], p[2], p[3]],
+    }
+}
+
+/// Bo'sh joy bo'yicha bo'ladi (qavs ichidagilarni buzmasdan).
+pub fn tokens(v: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0;
+    let mut quote = None;
+    for c in v.chars() {
+        match (c, quote) {
+            ('"' | '\'', None) => {
+                quote = Some(c);
+                cur.push(c);
+            }
+            (q, Some(open)) if q == open => {
+                quote = None;
+                cur.push(c);
+            }
+            (_, Some(_)) => cur.push(c),
+            ('(', None) => {
+                depth += 1;
+                cur.push(c);
+            }
+            (')', None) => {
+                depth -= 1;
+                cur.push(c);
+            }
+            (c, None) if c.is_whitespace() && depth == 0 => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// `var(--x, fallback)` larni almashtiradi (ichma-ich ham).
+pub fn substitute(v: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = v.to_owned();
+    for _ in 0..8 {
+        let Some(start) = out.find("var(") else {
+            break;
+        };
+        let inner_start = start + 4;
+        let mut depth = 1;
+        let mut end = inner_start;
+        for (i, c) in out[inner_start..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = inner_start + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if depth != 0 {
+            break;
+        }
+        let inner = &out[inner_start..end];
+        let (name, fallback) = match inner.find(',') {
+            Some(c) => (inner[..c].trim(), Some(inner[c + 1..].trim())),
+            None => (inner.trim(), None),
+        };
+        let value = vars
+            .get(name)
+            .cloned()
+            .or_else(|| fallback.map(str::to_owned))
+            .unwrap_or_default();
+        out.replace_range(start..=end, &value);
+    }
+    out
+}
+
+pub fn parse_len(v: &str, fs: f32, env: Env) -> Len {
+    let v = v.trim();
+    if v == "auto" || v.is_empty() || v == "none" || v == "fit-content" || v == "max-content" {
+        return Len::Auto;
+    }
+    if let Some(inner) = v.strip_prefix("calc(").and_then(|x| x.strip_suffix(')')) {
+        return calc(inner, fs, env);
+    }
+    for (f, pick_max) in [("min(", false), ("max(", true), ("clamp(", false)] {
+        if let Some(inner) = v.strip_prefix(f).and_then(|x| x.strip_suffix(')')) {
+            let parts: Vec<Len> = split_top(inner, b',')
+                .into_iter()
+                .map(|p| parse_len(p, fs, env))
+                .collect();
+            if f == "clamp(" && parts.len() == 3 {
+                return parts[1];
+            }
+            // Foizlar bo'lsa birinchisini olamiz (asos hali noma'lum).
+            if parts
+                .iter()
+                .any(|p| matches!(p, Len::Val { pct, .. } if *pct != 0.0))
+            {
+                return parts.first().copied().unwrap_or(Len::Auto);
+            }
+            let px = parts.iter().filter_map(|p| p.resolve(0.0));
+            let r = if pick_max {
+                px.fold(f32::MIN, f32::max)
+            } else {
+                px.fold(f32::MAX, f32::min)
+            };
+            return Len::px(r);
+        }
+    }
+    let num_end = v
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
+        .unwrap_or(v.len());
+    let Ok(n) = v[..num_end].parse::<f32>() else {
+        return Len::Auto;
+    };
+    match &v[num_end..] {
+        "" | "px" => Len::px(n),
+        "rem" => Len::px(n * env.root_font),
+        "em" => Len::px(n * fs),
+        "%" => Len::Val { px: 0.0, pct: n },
+        "vh" | "dvh" | "svh" | "lvh" => Len::px(n * env.vh / 100.0),
+        "vw" | "dvw" | "svw" => Len::px(n * env.vw / 100.0),
+        "ch" => Len::px(n * fs * 0.55),
+        _ => Len::px(n),
+    }
+}
+
+/// `calc()`: faqat `+`, `-` (va son bilan `*`, `/`) — UI uchun yetarli.
+fn calc(expr: &str, fs: f32, env: Env) -> Len {
+    let (mut px, mut pct) = (0.0, 0.0);
+    let mut sign = 1.0;
+    for t in tokens(expr) {
+        match t.as_str() {
+            "+" => sign = 1.0,
+            "-" => sign = -1.0,
+            _ => {
+                let (term, factor) = match t.split_once('*') {
+                    Some((a, b)) => (a.to_owned(), b.trim().parse::<f32>().unwrap_or(1.0)),
+                    None => match t.split_once('/') {
+                        Some((a, b)) => {
+                            (a.to_owned(), 1.0 / b.trim().parse::<f32>().unwrap_or(1.0))
+                        }
+                        None => (t.clone(), 1.0),
+                    },
+                };
+                let term = term
+                    .strip_prefix("calc(")
+                    .and_then(|x| x.strip_suffix(')'))
+                    .map(str::to_owned)
+                    .unwrap_or(term);
+                if let Len::Val { px: a, pct: b } = parse_len(&term, fs, env) {
+                    px += sign * a * factor;
+                    pct += sign * b * factor;
+                }
+            }
+        }
+    }
+    Len::Val { px, pct }
+}
+
+fn font_size(v: &str, parent: f32, env: Env) -> Option<f32> {
+    match v {
+        "small" => Some(13.0),
+        "medium" => Some(16.0),
+        "large" => Some(18.0),
+        "inherit" => Some(parent),
+        _ => parse_len(v, parent, env).resolve(parent),
+    }
+}
+
+fn line_height(v: &str, fs: f32, env: Env) -> f32 {
+    if v == "normal" {
+        return fs * 1.2;
+    }
+    match v.parse::<f32>() {
+        Ok(k) => k * fs,
+        Err(_) => parse_len(v, fs, env).resolve(fs).unwrap_or(fs * 1.2),
+    }
+}
+
+/// `font: 600 15px/1.5 family` yoki `font: inherit`.
+fn font_shorthand(v: &str, s: &mut Style, parent: &Style, env: Env) {
+    if v.trim() == "inherit" {
+        s.font_size = parent.font_size;
+        s.weight = parent.weight;
+        s.line_height = parent.line_height;
+        return;
+    }
+    for t in tokens(v) {
+        if let Ok(w) = t.parse::<u16>() {
+            s.weight = w;
+        } else if t == "bold" {
+            s.weight = 700;
+        } else if t.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+            let (size, lh) = match t.split_once('/') {
+                Some((a, b)) => (a.to_owned(), Some(b.to_owned())),
+                None => (t.clone(), None),
+            };
+            if let Some(px) = font_size(&size, parent.font_size, env) {
+                s.font_size = px;
+            }
+            s.line_height = lh.map_or(s.font_size * 1.2, |l| line_height(&l, s.font_size, env));
+        }
+    }
+}
+
+fn border(v: &str, current: Color, fs: f32, env: Env) -> (f32, Color) {
+    if v == "0" || v == "none" {
+        return (0.0, Color::TRANSPARENT);
+    }
+    let mut w = 3.0;
+    let mut c = current;
+    for t in tokens(v) {
+        if let Some(col) = parse_color(&t, current) {
+            c = col;
+        } else if t == "none" || t == "hidden" {
+            w = 0.0;
+        } else if let Some(px) = parse_len(&t, fs, env).resolve(0.0) {
+            w = px;
+        } else if t == "thin" {
+            w = 1.0;
+        }
+    }
+    (w, c)
+}
+
+fn background(s: &mut Style, v: &str, env: Env) {
+    s.bg = Color::TRANSPARENT;
+    s.bg_image = None;
+    s.gradient = None;
+    let fs = s.font_size;
+    // `rang tasvir no-repeat pozitsiya/o'lcham`
+    let toks = tokens(v);
+    let mut pos: Vec<String> = Vec::new();
+    let mut after_slash: Vec<String> = Vec::new();
+    let mut slash = false;
+    for t in &toks {
+        if let Some(g) = t
+            .strip_prefix("linear-gradient(")
+            .and_then(|x| x.strip_suffix(')'))
+        {
+            s.gradient = parse_gradient(g, s.color);
+            if let Some((_, a, b)) = s.gradient {
+                s.bg = a.mix(b, 0.5);
+            }
+            continue;
+        }
+        if let Some(img) = parse_image(t) {
+            s.bg_image = Some(img);
+        } else if let Some(c) = parse_color(t, s.color) {
+            s.bg = c;
+        } else if t.contains("repeat") {
+        } else if t == "/" {
+            slash = true;
+        } else if let Some((a, b)) = t.split_once('/') {
+            if !a.is_empty() {
+                pos.push(a.to_owned());
+            }
+            slash = true;
+            if !b.is_empty() {
+                after_slash.push(b.to_owned());
+            }
+        } else if slash {
+            after_slash.push(t.clone());
+        } else {
+            pos.push(t.clone());
+        }
+    }
+    if !pos.is_empty() {
+        s.bg_pos = bg_pos(&pos.join(" "), fs, env);
+    }
+    if !after_slash.is_empty() {
+        s.bg_size = bg_size(&after_slash.join(" "), fs, env);
+    }
+}
+
+/// `90deg, #a, #b 60%` → (90, a, b). Oraliq to'xtashlar e'tiborsiz.
+fn parse_gradient(v: &str, current: Color) -> Option<(f32, Color, Color)> {
+    let parts = split_top(v, b',');
+    let mut angle = 180.0;
+    let mut colors = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        let p = p.trim();
+        if i == 0
+            && let Some(d) = p.strip_suffix("deg")
+        {
+            angle = d.trim().parse().unwrap_or(180.0);
+            continue;
+        }
+        if i == 0 && p.starts_with("to ") {
+            angle = match p {
+                "to right" => 90.0,
+                "to left" => 270.0,
+                "to top" => 0.0,
+                _ => 180.0,
+            };
+            continue;
+        }
+        if let Some(c) = tokens(p).first().and_then(|t| parse_color(t, current)) {
+            colors.push(c);
+        }
+    }
+    Some((angle, *colors.first()?, *colors.last()?))
+}
+
+fn bg_pos(v: &str, fs: f32, env: Env) -> (Len, Len) {
+    let word = |t: &str| match t {
+        "left" | "top" => Some(Len::ZERO),
+        "center" => Some(Len::Val { px: 0.0, pct: 50.0 }),
+        "right" | "bottom" => Some(Len::Val {
+            px: 0.0,
+            pct: 100.0,
+        }),
+        _ => None,
+    };
+    let t = tokens(v);
+    let get = |i: usize| {
+        t.get(i)
+            .map(|x| word(x).unwrap_or_else(|| parse_len(x, fs, env)))
+            .unwrap_or(Len::Val { px: 0.0, pct: 50.0 })
+    };
+    (get(0), get(1))
+}
+
+fn bg_size(v: &str, fs: f32, env: Env) -> Option<(f32, f32)> {
+    let t = tokens(v);
+    let w = parse_len(t.first()?, fs, env).resolve(0.0)?;
+    let h = t
+        .get(1)
+        .and_then(|x| parse_len(x, fs, env).resolve(0.0))
+        .unwrap_or(w);
+    Some((w, h))
+}
+
+fn shadows(v: &str, current: Color, fs: f32, env: Env) -> Vec<Shadow> {
+    if v == "none" {
+        return Vec::new();
+    }
+    split_top(v, b',')
+        .into_iter()
+        .filter_map(|one| {
+            let mut nums = Vec::new();
+            let mut color = Color::rgba(0, 0, 0, 0.3);
+            let mut inset = false;
+            for t in tokens(one) {
+                if t == "inset" {
+                    inset = true;
+                } else if let Some(c) = parse_color(&t, current) {
+                    color = c;
+                } else if let Some(n) = parse_len(&t, fs, env).resolve(0.0) {
+                    nums.push(n);
+                }
+            }
+            (nums.len() >= 2).then(|| Shadow {
+                x: nums[0],
+                y: nums[1],
+                blur: nums.get(2).copied().unwrap_or(0.0),
+                spread: nums.get(3).copied().unwrap_or(0.0),
+                color,
+                inset,
+            })
+        })
+        .collect()
+}
+
+/// `url("data:image/svg+xml,...")` yoki `radial-gradient(circle, #fff 9px, ...)`.
+fn parse_image(v: &str) -> Option<Image> {
+    let v = v.trim();
+    if let Some(inner) = v.strip_prefix("radial-gradient(") {
+        let parts = split_top(inner.strip_suffix(')')?, b',');
+        let stop = parts.get(1)?;
+        let t = tokens(stop);
+        let color = parse_color(t.first()?, Color::BLACK)?;
+        let r = t
+            .get(1)
+            .and_then(|x| x.strip_suffix("px"))
+            .and_then(|x| x.parse().ok())
+            .unwrap_or(8.0);
+        return Some(Image::Dot { color, r });
+    }
+    let inner = v.strip_prefix("url(")?.strip_suffix(')')?;
+    let inner = inner.trim().trim_matches(|c| c == '"' || c == '\'');
+    let svg = percent_decode(inner.strip_prefix("data:image/svg+xml,")?);
+    let attr = |name: &str| -> Option<String> {
+        let at = svg.find(&format!("{name}="))? + name.len() + 1;
+        let q = svg[at..].chars().next()?;
+        let rest = &svg[at + 1..];
+        Some(rest[..rest.find(q)?].to_owned())
+    };
+    let path = attr(" d")?;
+    let view = attr("viewBox")
+        .and_then(|vb| vb.split_whitespace().nth(2).and_then(|x| x.parse().ok()))
+        .unwrap_or(24.0);
+    let stroke = attr("stroke").filter(|s| s != "none").map(|c| {
+        let w = attr("stroke-width")
+            .and_then(|w| w.parse().ok())
+            .unwrap_or(1.0);
+        (parse_color(&c, Color::BLACK).unwrap_or(Color::BLACK), w)
+    });
+    let fill = match attr("fill").as_deref() {
+        Some("none") => None,
+        Some(c) => parse_color(c, Color::BLACK),
+        None if stroke.is_none() => Some(Color::BLACK),
+        None => None,
+    };
+    Some(Image::Svg {
+        path,
+        view,
+        stroke,
+        fill,
+    })
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) =
+                u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// CSS rangi: `#rgb`, `#rrggbb(aa)`, `rgb()/rgba()`, `color-mix()`, nomlar.
+pub fn parse_color(v: &str, current: Color) -> Option<Color> {
+    let v = v.trim();
+    if let Some(hex) = v.strip_prefix('#') {
+        let n = |s: &str| u8::from_str_radix(s, 16).ok();
+        return match hex.len() {
+            3 | 4 => {
+                let d = |i: usize| n(&hex[i..=i]).map(|x| x * 17);
+                Some(Color {
+                    r: d(0)?,
+                    g: d(1)?,
+                    b: d(2)?,
+                    a: if hex.len() == 4 {
+                        f32::from(d(3)?) / 255.0
+                    } else {
+                        1.0
+                    },
+                })
+            }
+            6 | 8 => Some(Color {
+                r: n(&hex[0..2])?,
+                g: n(&hex[2..4])?,
+                b: n(&hex[4..6])?,
+                a: if hex.len() == 8 {
+                    f32::from(n(&hex[6..8])?) / 255.0
+                } else {
+                    1.0
+                },
+            }),
+            _ => None,
+        };
+    }
+    if let Some(inner) = v
+        .strip_prefix("rgba(")
+        .or_else(|| v.strip_prefix("rgb("))
+        .and_then(|x| x.strip_suffix(')'))
+    {
+        let cleaned = inner.replace([',', '/'], " ");
+        let p: Vec<&str> = cleaned.split_whitespace().collect();
+        let ch = |s: &str| -> Option<u8> {
+            match s.strip_suffix('%') {
+                Some(pc) => pc.parse::<f32>().ok().map(|x| (x * 2.55).round() as u8),
+                None => s
+                    .parse::<f32>()
+                    .ok()
+                    .map(|x| x.clamp(0.0, 255.0).round() as u8),
+            }
+        };
+        return Some(Color {
+            r: ch(p.first()?)?,
+            g: ch(p.get(1)?)?,
+            b: ch(p.get(2)?)?,
+            a: p.get(3).and_then(|a| number_or_pct(a)).unwrap_or(1.0),
+        });
+    }
+    if let Some(inner) = v
+        .strip_prefix("color-mix(")
+        .and_then(|x| x.strip_suffix(')'))
+    {
+        let parts = split_top(inner, b',');
+        let side = |s: &str| -> Option<(Color, Option<f32>)> {
+            let t = tokens(s);
+            let c = parse_color(t.first()?, current)?;
+            let p = t.get(1).and_then(|x| number_or_pct(x));
+            Some((c, p))
+        };
+        let (a, pa) = side(parts.get(1)?)?;
+        let (b, pb) = side(parts.get(2)?)?;
+        let wa = match (pa, pb) {
+            (Some(x), _) => x,
+            (None, Some(y)) => 1.0 - y,
+            _ => 0.5,
+        };
+        return Some(a.mix(b, 1.0 - wa));
+    }
+    match v {
+        "transparent" => Some(Color::TRANSPARENT),
+        "currentcolor" | "currentColor" => Some(current),
+        "white" => Some(Color::WHITE),
+        "black" => Some(Color::BLACK),
+        "red" => Some(Color::rgb(255, 0, 0)),
+        "gray" | "grey" => Some(Color::rgb(128, 128, 128)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENV: Env = Env {
+        root_font: 15.0,
+        vw: 400.0,
+        vh: 800.0,
+    };
+
+    #[test]
+    fn colors() {
+        let c = parse_color("#5b5bd6", Color::BLACK).unwrap();
+        assert_eq!((c.r, c.g, c.b), (0x5b, 0x5b, 0xd6));
+        let c = parse_color("rgb(0 0 0/.4)", Color::BLACK).unwrap();
+        assert!((c.a - 0.4).abs() < 1e-4);
+        let c = parse_color("color-mix(in srgb, #ffffff 50%, #000000)", Color::BLACK).unwrap();
+        assert_eq!(c.r, 128);
+    }
+
+    #[test]
+    fn lengths_vars_and_shorthands() {
+        assert_eq!(parse_len("2rem", 10.0, ENV).resolve(0.0), Some(30.0));
+        assert_eq!(
+            parse_len("calc(100% - 20px)", 10.0, ENV).resolve(200.0),
+            Some(180.0)
+        );
+        let mut vars = HashMap::new();
+        vars.insert("--a".to_owned(), "4px".to_owned());
+        assert_eq!(substitute("var(--a) var(--b, 2px)", &vars), "4px 2px");
+        let parent = Style::initial();
+        let decls = vec![
+            Decl {
+                name: "padding".into(),
+                value: "0 20px".into(),
+                important: false,
+            },
+            Decl {
+                name: "flex".into(),
+                value: "1".into(),
+                important: false,
+            },
+            Decl {
+                name: "font".into(),
+                value: "15px/1.5 sans".into(),
+                important: false,
+            },
+            Decl {
+                name: "background".into(),
+                value: "transparent center/14px no-repeat".into(),
+                important: false,
+            },
+        ];
+        let s = compute("div", &decls, &[], &parent, ENV);
+        assert_eq!(s.padding[1].resolve(0.0), Some(20.0));
+        assert_eq!(s.grow, 1.0);
+        assert_eq!(s.basis, Len::ZERO);
+        assert_eq!(s.line_height, 22.5);
+        assert_eq!(s.bg_size, Some((14.0, 14.0)));
+    }
+
+    #[test]
+    fn svg_data_url_icon() {
+        let img = parse_image("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.4'/%3E%3C/svg%3E\")").unwrap();
+        match img {
+            Image::Svg {
+                path,
+                view,
+                stroke,
+                fill,
+            } => {
+                assert_eq!(path, "M3.5 8.5l3 3 6-7");
+                assert_eq!(view, 16.0);
+                assert_eq!(stroke.map(|s| s.1), Some(2.4));
+                assert!(fill.is_none());
+            }
+            Image::Dot { .. } => panic!(),
+        }
+    }
+}

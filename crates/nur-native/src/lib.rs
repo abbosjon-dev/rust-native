@@ -1,0 +1,1412 @@
+//! # Nur native — brauzersiz ishlaydigan backend (prototip)
+//!
+//! Nur ilovasi kodi o'zgarmaydi: widgetlar xuddi web'dagidek element daraxtini
+//! quradi va mavzu CSS'ini beradi. Farqi — bu yerda brauzer yo'q:
+//!
+//! ```text
+//!   nur (widgetlar, reaktivlik)
+//!        │  Backend trait
+//!   NativeBackend ── dom ── css (kaskad) ── style ── layout ── render ── raster
+//!        │                                                      │
+//!   kiritish (x11) ◄──────── oyna ◄──── PutImage ◄──────── Canvas (piksellar)
+//! ```
+//!
+//! Hammasi o'zimizniki: CSS dvigateli, flex layout, TrueType shrift o'quvchi va
+//! rasterizer, SVG yo'llar, PNG yozuvchi, X11 protokoli. Tashqi crate yo'q.
+//!
+//! - [`run`] — oynada ishga tushirish (Linux, X11);
+//! - [`Headless`] — oynasiz: testlar va skrinshotlar uchun.
+
+pub mod css;
+pub mod dom;
+pub mod font;
+pub mod layout;
+pub mod png;
+pub mod raster;
+pub mod render;
+pub mod style;
+pub mod svg;
+pub mod x11;
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use nur::backend::{self, Backend, LogLevel, NodeId};
+use nur::events::{self, Event};
+use nur::{Theme, Widget};
+
+use crate::css::{Media, Sheet, State};
+use crate::dom::{Dom, Kind};
+use crate::font::Fonts;
+use crate::layout::Rect;
+use crate::raster::{Canvas, Color};
+use crate::render::{Builder, Hit};
+use crate::style::Env;
+
+/// Ishga tushirish sozlamalari.
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub title: String,
+    /// Oyna o'lchami (CSS px).
+    pub width: u32,
+    pub height: u32,
+    /// Ekran zichligi: 2.0 — HiDPI. `NUR_SCALE` muhit o'zgaruvchisi bilan ham.
+    pub scale: f32,
+    /// Tizim mavzusi qorong'imi (`prefers-color-scheme`). `NUR_DARK=1` bilan ham.
+    pub dark: bool,
+    /// Ma'lumotlar papkasi nomi (`~/.local/share/nur/<app_id>`); `None` — faqat xotirada.
+    pub app_id: Option<String>,
+}
+
+impl Options {
+    pub fn new(title: &str) -> Self {
+        let env_scale = std::env::var("NUR_SCALE").ok().and_then(|s| s.parse().ok());
+        Self {
+            title: title.to_owned(),
+            width: 420,
+            height: 760,
+            scale: env_scale.unwrap_or(1.0),
+            dark: std::env::var("NUR_DARK").is_ok_and(|v| v == "1"),
+            app_id: Some(title.to_lowercase().replace(' ', "-")),
+        }
+    }
+
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        self.width = width;
+        self.height = height;
+        self
+    }
+
+    pub fn scale(mut self, k: f32) -> Self {
+        self.scale = k;
+        self
+    }
+
+    pub fn dark(mut self, on: bool) -> Self {
+        self.dark = on;
+        self
+    }
+
+    /// Saqlangan ma'lumotlarsiz (har safar toza holat).
+    pub fn ephemeral(mut self) -> Self {
+        self.app_id = None;
+        self
+    }
+}
+
+struct St {
+    dom: Dom,
+    css: Vec<String>,
+    sheet: Sheet,
+    sheet_media: Option<(bool, u32)>,
+    html: NodeId,
+    body: NodeId,
+    focus: Option<NodeId>,
+    focus_visible: bool,
+    focus_events: Vec<(Option<NodeId>, Option<NodeId>)>,
+    hover: Vec<NodeId>,
+    active: Option<NodeId>,
+    pressed: Option<NodeId>,
+    capture: Option<NodeId>,
+    last_click: Option<(NodeId, u64)>,
+    now: u64,
+    timers: Vec<(u64, u32, Event)>,
+    history: Vec<(String, u32)>,
+    history_index: usize,
+    history_callback: u32,
+    storage: BTreeMap<String, String>,
+    storage_dir: Option<PathBuf>,
+    viewport: (f32, f32),
+    k: f32,
+    dark: bool,
+    scroll: HashMap<NodeId, f32>,
+    hits: Vec<Hit>,
+    extents: HashMap<NodeId, (f32, f32)>,
+    dirty: bool,
+    logs: Vec<(LogLevel, String)>,
+    saved: Vec<(String, String)>,
+    today: Option<String>,
+}
+
+pub struct NativeBackend {
+    st: RefCell<St>,
+}
+
+impl NativeBackend {
+    pub fn new(opts: &Options) -> Rc<Self> {
+        let mut dom = Dom::default();
+        let mk = |dom: &mut Dom, tag: &str| {
+            dom.push(Kind::Element {
+                tag: tag.to_owned(),
+                attrs: BTreeMap::new(),
+                props: BTreeMap::new(),
+                styles: BTreeMap::new(),
+            })
+        };
+        let html = mk(&mut dom, "html");
+        let body = mk(&mut dom, "body");
+        let app = mk(&mut dom, "div");
+        if let Kind::Element { attrs, .. } = &mut dom.node_mut(app).kind {
+            attrs.insert("id".into(), "app".into());
+        }
+        for (parent, child) in [(html, body), (body, app)] {
+            dom.node_mut(child).parent = Some(parent);
+            dom.node_mut(parent).children.push(child);
+        }
+        let storage_dir = opts.app_id.as_ref().and_then(|id| {
+            let base = std::env::var("XDG_DATA_HOME")
+                .ok()
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var("HOME")
+                        .ok()
+                        .map(|h| PathBuf::from(h).join(".local/share"))
+                })?;
+            Some(base.join("nur").join(id))
+        });
+        Rc::new(Self {
+            st: RefCell::new(St {
+                dom,
+                css: Vec::new(),
+                sheet: Sheet::default(),
+                sheet_media: None,
+                html,
+                body,
+                focus: None,
+                focus_visible: false,
+                focus_events: Vec::new(),
+                hover: Vec::new(),
+                active: None,
+                pressed: None,
+                capture: None,
+                last_click: None,
+                now: 0,
+                timers: Vec::new(),
+                history: vec![(String::new(), 0)],
+                history_index: 0,
+                history_callback: 0,
+                storage: BTreeMap::new(),
+                storage_dir,
+                viewport: (opts.width as f32, opts.height as f32),
+                k: opts.scale.max(0.5),
+                dark: opts.dark,
+                scroll: HashMap::new(),
+                hits: Vec::new(),
+                extents: HashMap::new(),
+                dirty: true,
+                logs: Vec::new(),
+                saved: Vec::new(),
+                today: None,
+            }),
+        })
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.st.borrow().dirty
+    }
+
+    pub fn logs(&self) -> Vec<(LogLevel, String)> {
+        self.st.borrow().logs.clone()
+    }
+
+    pub fn saved_files(&self) -> Vec<(String, String)> {
+        self.st.borrow().saved.clone()
+    }
+
+    pub fn set_today(&self, date: &str) {
+        self.st.borrow_mut().today = Some(date.to_owned());
+    }
+
+    pub fn set_viewport(&self, w: f32, h: f32) {
+        let mut st = self.st.borrow_mut();
+        st.viewport = (w, h);
+        st.dirty = true;
+    }
+
+    pub fn set_dark(&self, dark: bool) {
+        let mut st = self.st.borrow_mut();
+        st.dark = dark;
+        st.dirty = true;
+    }
+
+    pub fn scale(&self) -> f32 {
+        self.st.borrow().k
+    }
+
+    /// Bitta kadr: uslub → layout → chizish. Bosish maydonlari saqlanadi.
+    pub fn render(&self, fonts: &Fonts) -> Canvas {
+        let mut st = self.st.borrow_mut();
+        let st = &mut *st;
+        let (vw, vh) = st.viewport;
+        let media = (st.dark, vw as u32);
+        if st.sheet_media != Some(media) {
+            let mut sheet = Sheet::default();
+            for css in &st.css {
+                sheet.add(
+                    css,
+                    Media {
+                        dark: st.dark,
+                        width: vw,
+                    },
+                );
+            }
+            st.sheet = sheet;
+            st.sheet_media = Some(media);
+        }
+        let state = State {
+            dom: &st.dom,
+            hover: &st.hover,
+            active: st.active,
+            focus: st.focus,
+            focus_visible: st.focus_visible,
+            root: st.html,
+        };
+        let env = Env {
+            root_font: 16.0,
+            vw,
+            vh,
+        };
+        // `rem` — html elementining shrift o'lchami.
+        let root_font = {
+            let b = Builder {
+                dom: &st.dom,
+                sheet: &st.sheet,
+                state: &state,
+                env,
+            };
+            let mut base = style::Style::initial();
+            base.font_size = 16.0;
+            b.style_of(st.html, &base).font_size
+        };
+        let env = Env { root_font, ..env };
+        let builder = Builder {
+            dom: &st.dom,
+            sheet: &st.sheet,
+            state: &state,
+            env,
+        };
+        let mut root = builder.build_root(st.html);
+        let viewport = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: vw,
+            h: vh,
+        };
+        render::layout_root(&mut root, fonts, viewport);
+        if std::env::var("NUR_DUMP").is_ok() {
+            let mut out = String::new();
+            render::dump(&root, &st.dom, 0, &mut out);
+            eprintln!("{out}");
+        }
+        // Aylantirish chegaralari: hujjat va har bir aylanuvchi element.
+        let mut extents = HashMap::new();
+        collect_extents(&root, &mut extents);
+        extents.insert(st.html, (root.content_bottom.max(root.h), vh));
+        let doc_max = (doc_height(&root) - vh).max(0.0);
+        extents.insert(st.html, (doc_max + vh, vh));
+        for (node, off) in st.scroll.iter_mut() {
+            if let Some((content, view)) = extents.get(node) {
+                *off = off.clamp(0.0, (content - view).max(0.0));
+            }
+        }
+        st.extents = extents;
+        let bg = page_background(&root);
+        let k = st.k;
+        let mut canvas = Canvas::new((vw * k).round() as usize, (vh * k).round() as usize, bg);
+        let hits = render::paint(&root, fonts, &mut canvas, k, viewport, st.focus, &st.scroll);
+        st.hits = hits;
+        st.dirty = false;
+        canvas
+    }
+
+    // ───────────────────────── Kiritish ─────────────────────────
+
+    /// Nuqta ostidagi eng ustki element (inert qismlar hisobga olinmaydi).
+    pub fn hit(&self, x: f32, y: f32) -> Option<NodeId> {
+        let st = self.st.borrow();
+        let (px, py) = ((x * st.k) as i32, (y * st.k) as i32);
+        st.hits.iter().rev().find_map(|h| {
+            let inside = x >= h.rect.x
+                && y >= h.rect.y
+                && x < h.rect.x + h.rect.w
+                && y < h.rect.y + h.rect.h;
+            let clipped = px >= h.clip.x0 && py >= h.clip.y0 && px < h.clip.x1 && py < h.clip.y1;
+            (inside && clipped && !is_inert(&st.dom, h.node)).then_some(h.node)
+        })
+    }
+
+    pub fn pointer_move(&self, x: f32, y: f32) {
+        let target = self.hit(x, y);
+        let capture = {
+            let mut st = self.st.borrow_mut();
+            let chain = target.map(|t| ancestors(&st.dom, t)).unwrap_or_default();
+            if chain != st.hover {
+                st.hover = chain;
+                st.dirty = true;
+            }
+            st.capture
+        };
+        if let Some(el) = capture {
+            self.pointer_event(el, "pointermove", target);
+        }
+    }
+
+    pub fn pointer_leave(&self) {
+        let mut st = self.st.borrow_mut();
+        if !st.hover.is_empty() {
+            st.hover.clear();
+            st.dirty = true;
+        }
+    }
+
+    pub fn pointer_down(&self, x: f32, y: f32) {
+        let target = self.hit(x, y);
+        {
+            let mut st = self.st.borrow_mut();
+            st.active = target;
+            st.pressed = target;
+            st.dirty = true;
+        }
+        let Some(target) = target else {
+            self.set_focus(None, false);
+            return;
+        };
+        // Fokus: bosilgan joydagi eng yaqin fokuslanadigan element.
+        let focusable = {
+            let st = self.st.borrow();
+            st.dom.closest(target, |n| st.dom.is_focusable(n))
+        };
+        self.set_focus(focusable, false);
+        // Sudrash: dastakdan boshlansa, tinglovchi element "ushlaydi" (pointer capture).
+        let (handle, listeners) = {
+            let st = self.st.borrow();
+            let handle = st
+                .dom
+                .closest(target, |n| st.dom.attr(n, "data-drag-handle").is_some());
+            let listeners: Vec<NodeId> = ancestors(&st.dom, target)
+                .into_iter()
+                .filter(|n| {
+                    st.dom
+                        .node(*n)
+                        .listeners
+                        .iter()
+                        .any(|(e, _)| e == "pointerdown")
+                })
+                .collect();
+            (handle, listeners)
+        };
+        if let Some(handle) = handle {
+            for el in listeners {
+                let inside = self.st.borrow().dom.is_ancestor(el, handle);
+                if inside {
+                    self.st.borrow_mut().capture = Some(el);
+                    self.pointer_event(el, "pointerdown", Some(target));
+                }
+            }
+        }
+    }
+
+    pub fn pointer_up(&self, x: f32, y: f32) {
+        let target = self.hit(x, y);
+        let (pressed, capture) = {
+            let mut st = self.st.borrow_mut();
+            st.active = None;
+            st.dirty = true;
+            (st.pressed.take(), st.capture.take())
+        };
+        if let Some(el) = capture {
+            self.pointer_event(el, "pointerup", target);
+            return;
+        }
+        let (Some(down), Some(up)) = (pressed, target) else {
+            return;
+        };
+        // Bosish: tugma bosilgan va qo'yilgan joylarning umumiy ajdodiga.
+        let common = {
+            let st = self.st.borrow();
+            ancestors(&st.dom, up)
+                .into_iter()
+                .find(|a| st.dom.is_ancestor(*a, down))
+        };
+        if let Some(t) = common {
+            self.activate(t);
+        }
+    }
+
+    pub fn wheel(&self, x: f32, y: f32, dy: f32) {
+        let target = self.hit(x, y);
+        let mut st = self.st.borrow_mut();
+        let scrollable = target.and_then(|t| {
+            ancestors(&st.dom, t).into_iter().find(|n| {
+                st.extents
+                    .get(n)
+                    .is_some_and(|(c, v)| *c > *v + 0.5 && *n != st.html)
+            })
+        });
+        let node = scrollable.unwrap_or(st.html);
+        let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
+        let off = st.scroll.entry(node).or_insert(0.0);
+        *off = (*off + dy).clamp(0.0, max);
+        st.dirty = true;
+    }
+
+    /// Bosish + brauzerning standart harakati (label → boshqaruv elementi, checkbox).
+    fn activate(&self, target: NodeId) {
+        let (disabled, control, dbl) = {
+            let mut st = self.st.borrow_mut();
+            let dom = &st.dom;
+            let disabled = dom
+                .closest(target, |n| {
+                    matches!(dom.tag(n), "button" | "input" | "select" | "textarea")
+                })
+                .is_some_and(|n| dom.flag(n, "disabled"));
+            let control = if matches!(dom.tag(target), "input" | "select" | "textarea") {
+                Some(target)
+            } else {
+                dom.closest(target, |n| dom.tag(n) == "label")
+                    .and_then(|label| {
+                        let mut all = Vec::new();
+                        dom.walk(label, &mut all);
+                        all.into_iter()
+                            .find(|n| matches!(dom.tag(*n), "input" | "select" | "textarea"))
+                    })
+            };
+            let now = st.now;
+            let dbl = matches!(st.last_click, Some((t, at)) if t == target && now - at < 450);
+            st.last_click = Some((target, now));
+            (disabled, control, dbl)
+        };
+        if disabled {
+            return;
+        }
+        self.fire(target, "click", Event::default());
+        if dbl {
+            self.fire(target, "dblclick", Event::default());
+        }
+        let Some(control) = control else { return };
+        let (ty, tag, disabled) = {
+            let st = self.st.borrow();
+            (
+                st.dom.attr(control, "type").unwrap_or("text").to_owned(),
+                st.dom.tag(control).to_owned(),
+                st.dom.flag(control, "disabled"),
+            )
+        };
+        if disabled {
+            return;
+        }
+        if tag == "input" && (ty == "checkbox" || ty == "radio") {
+            if control != target {
+                self.fire(control, "click", Event::default());
+            }
+            self.toggle(control);
+        } else if tag == "select" {
+            self.select_step(control, 1);
+        } else if control != target {
+            self.set_focus(Some(control), false);
+        }
+    }
+
+    fn toggle(&self, control: NodeId) {
+        let checked = {
+            let mut st = self.st.borrow_mut();
+            let now = st.dom.prop(control, "checked") != Some("true");
+            if let Kind::Element { props, .. } = &mut st.dom.node_mut(control).kind {
+                props.insert("checked".into(), now.to_string());
+            }
+            st.dirty = true;
+            now
+        };
+        let e = Event {
+            checked,
+            ..Event::default()
+        };
+        self.fire(control, "input", e.clone());
+        self.fire(control, "change", e);
+    }
+
+    /// `<select>`: keyingi/oldingi variant (prototipda ochiladigan ro'yxat o'rniga).
+    fn select_step(&self, select: NodeId, delta: i32) {
+        let index = {
+            let st = self.st.borrow();
+            let mut all = Vec::new();
+            st.dom.walk(select, &mut all);
+            let options: Vec<NodeId> = all
+                .into_iter()
+                .filter(|n| st.dom.tag(*n) == "option")
+                .collect();
+            if options.is_empty() {
+                return;
+            }
+            let cur = options
+                .iter()
+                .position(|o| st.dom.prop(*o, "selected") == Some("true"))
+                .unwrap_or(0) as i32;
+            (cur + delta).rem_euclid(options.len() as i32)
+        };
+        self.fire(
+            select,
+            "change",
+            Event {
+                value: index.to_string(),
+                ..Event::default()
+            },
+        );
+        self.st.borrow_mut().dirty = true;
+    }
+
+    /// Klaviatura: `key` — brauzerdagi nom (`"Enter"`, `"a"`, ...), `text` — kiritiladigan belgi.
+    pub fn key(&self, key: &str, text: Option<char>, shift: bool, ctrl: bool) {
+        let (target, value, kind) = {
+            let st = self.st.borrow();
+            let target = st.focus.unwrap_or(st.body);
+            let value = st.dom.prop(target, "value").unwrap_or("").to_owned();
+            let kind = match st.dom.tag(target) {
+                "input" => st.dom.attr(target, "type").unwrap_or("text").to_owned(),
+                "textarea" => "text".to_owned(),
+                t => t.to_owned(),
+            };
+            (target, value, kind)
+        };
+        self.fire(
+            target,
+            "keydown",
+            Event {
+                value: value.clone(),
+                key: key.to_owned(),
+                ..Event::default()
+            },
+        );
+        let editable = matches!(
+            kind.as_str(),
+            "text" | "search" | "email" | "password" | "number" | "url" | "tel" | "date"
+        );
+        match key {
+            "Tab" => self.move_focus(!shift),
+            "Backspace" if editable => {
+                let mut v = value;
+                v.pop();
+                self.input_value(target, v);
+            }
+            "Enter" | " "
+                if matches!(kind.as_str(), "button" | "a") || self.role_button(target) =>
+            {
+                if key == "Enter" || kind == "button" {
+                    self.activate(target);
+                }
+            }
+            " " if kind == "checkbox" => self.activate(target),
+            "ArrowDown" | "ArrowUp" if kind == "select" => {
+                self.select_step(target, if key == "ArrowDown" { 1 } else { -1 });
+            }
+            "PageDown" | "PageUp" if !editable => {
+                let vh = self.st.borrow().viewport.1;
+                let (x, y) = (0.0, 0.0);
+                self.wheel(
+                    x,
+                    y,
+                    if key == "PageDown" {
+                        vh * 0.9
+                    } else {
+                        -vh * 0.9
+                    },
+                );
+            }
+            _ => {
+                if editable
+                    && !ctrl
+                    && let Some(c) = text
+                {
+                    let mut v = value;
+                    v.push(c);
+                    self.input_value(target, v);
+                }
+            }
+        }
+    }
+
+    /// Bir nechta belgini ketma-ket yozadi (sinovlar uchun qulay).
+    pub fn type_text(&self, text: &str) {
+        for c in text.chars() {
+            self.key(&c.to_string(), Some(c), c.is_uppercase(), false);
+        }
+    }
+
+    fn role_button(&self, id: NodeId) -> bool {
+        let st = self.st.borrow();
+        matches!(
+            st.dom.attr(id, "role"),
+            Some("button" | "tab" | "menuitem" | "switch" | "link")
+        )
+    }
+
+    fn input_value(&self, target: NodeId, value: String) {
+        {
+            let mut st = self.st.borrow_mut();
+            if let Kind::Element { props, .. } = &mut st.dom.node_mut(target).kind {
+                props.insert("value".into(), value.clone());
+            }
+            st.dirty = true;
+        }
+        self.fire(
+            target,
+            "input",
+            Event {
+                value,
+                ..Event::default()
+            },
+        );
+    }
+
+    fn move_focus(&self, forward: bool) {
+        let next = {
+            let st = self.st.borrow();
+            let rendered: std::collections::HashSet<NodeId> =
+                st.hits.iter().map(|h| h.node).collect();
+            let mut all = Vec::new();
+            st.dom.walk(st.html, &mut all);
+            let order: Vec<NodeId> = all
+                .into_iter()
+                .filter(|n| {
+                    st.dom.is_focusable(*n) && rendered.contains(n) && !is_inert(&st.dom, *n)
+                })
+                .collect();
+            if order.is_empty() {
+                return;
+            }
+            let pos = st.focus.and_then(|f| order.iter().position(|n| *n == f));
+            let i = match (pos, forward) {
+                (Some(p), true) => (p + 1) % order.len(),
+                (Some(p), false) => (p + order.len() - 1) % order.len(),
+                (None, true) => 0,
+                (None, false) => order.len() - 1,
+            };
+            order[i]
+        };
+        self.set_focus(Some(next), true);
+    }
+
+    fn set_focus(&self, node: Option<NodeId>, visible: bool) {
+        let old = {
+            let mut st = self.st.borrow_mut();
+            st.focus_visible = visible;
+            st.dirty = true;
+            if st.focus == node {
+                return;
+            }
+            std::mem::replace(&mut st.focus, node)
+        };
+        if let Some(o) = old {
+            self.fire_at(o, "blur", Event::default());
+        }
+        if let Some(n) = node {
+            self.fire_at(n, "focus", Event::default());
+        }
+    }
+
+    fn pointer_event(&self, el: NodeId, name: &str, under: Option<NodeId>) {
+        let (value, key, cbs) = {
+            let st = self.st.borrow();
+            let dom = &st.dom;
+            let row = under
+                .and_then(|u| dom.closest(u, |n| dom.attr(n, "data-key").is_some()))
+                .filter(|r| dom.is_ancestor(el, *r));
+            let value = row
+                .and_then(|r| dom.attr(r, "data-key"))
+                .unwrap_or("")
+                .to_owned();
+            let cbs: Vec<u32> = dom
+                .node(el)
+                .listeners
+                .iter()
+                .filter(|(e, _)| e == name)
+                .map(|(_, c)| *c)
+                .collect();
+            (value, "handle".to_owned(), cbs)
+        };
+        for cb in cbs {
+            events::dispatch(
+                cb,
+                &Event {
+                    value: value.clone(),
+                    key: key.clone(),
+                    ..Event::default()
+                },
+            );
+        }
+        self.st.borrow_mut().dirty = true;
+    }
+
+    /// Faqat shu elementning o'ziga (ko'tarilmaydigan voqealar: focus, blur).
+    fn fire_at(&self, id: NodeId, name: &str, data: Event) {
+        let cbs: Vec<u32> = {
+            let st = self.st.borrow();
+            st.dom
+                .node(id)
+                .listeners
+                .iter()
+                .filter(|(e, _)| e == name)
+                .map(|(_, c)| *c)
+                .collect()
+        };
+        for cb in cbs {
+            events::dispatch(cb, &data);
+        }
+        self.st.borrow_mut().dirty = true;
+    }
+
+    /// Voqeani nishondan yuqoriga (bubbling) yuboradi. `claimed` — brauzer
+    /// ko'prigidagidek: nishon bilan tinglovchi orasida boshqa boshqaruv elementi bor.
+    pub fn fire(&self, target: NodeId, name: &str, data: Event) {
+        let calls: Vec<(u32, bool, bool)> = {
+            let st = self.st.borrow();
+            let dom = &st.dom;
+            let owner = dom.closest(target, |n| interactive(dom, n));
+            let checked = dom.prop(target, "checked") == Some("true");
+            let mut out = Vec::new();
+            for el in ancestors(dom, target) {
+                let claimed = owner.is_some_and(|o| o != el && dom.is_ancestor(el, o));
+                out.extend(
+                    dom.node(el)
+                        .listeners
+                        .iter()
+                        .filter(|(e, _)| e == name)
+                        .map(|(_, c)| (*c, claimed, checked)),
+                );
+            }
+            out
+        };
+        for (cb, claimed, checked) in calls {
+            let e = Event {
+                claimed: data.claimed || claimed,
+                checked: data.checked || checked,
+                ..data.clone()
+            };
+            events::dispatch(cb, &e);
+        }
+        self.st.borrow_mut().dirty = true;
+    }
+
+    /// Vaqtni `now` ga suradi va muddati kelgan taymerlarni bajaradi.
+    pub fn run_timers(&self, now: u64) {
+        loop {
+            let due = {
+                let mut st = self.st.borrow_mut();
+                st.now = st.now.max(now);
+                st.timers.sort_by_key(|t| t.0);
+                match st.timers.first() {
+                    Some(&(at, ..)) if at <= st.now => Some(st.timers.remove(0)),
+                    _ => None,
+                }
+            };
+            match due {
+                Some((_, cb, event)) => {
+                    events::dispatch(cb, &event);
+                    self.st.borrow_mut().dirty = true;
+                }
+                None => break,
+            }
+        }
+        self.flush_focus();
+    }
+
+    fn flush_focus(&self) {
+        let pending: Vec<_> = std::mem::take(&mut self.st.borrow_mut().focus_events);
+        for (old, new) in pending {
+            if let Some(o) = old {
+                self.fire_at(o, "blur", Event::default());
+            }
+            if let Some(n) = new {
+                self.fire_at(n, "focus", Event::default());
+            }
+        }
+    }
+
+    /// Keyingi taymergacha qolgan vaqt (ms).
+    pub fn next_timer(&self) -> Option<u64> {
+        let st = self.st.borrow();
+        st.timers.iter().map(|t| t.0.saturating_sub(st.now)).min()
+    }
+
+    pub fn now(&self) -> u64 {
+        self.st.borrow().now
+    }
+
+    /// Element matni bo'yicha qidirish (sinovlar uchun).
+    pub fn find_text(&self, text: &str) -> Option<NodeId> {
+        let st = self.st.borrow();
+        let mut all = Vec::new();
+        st.dom.walk(st.html, &mut all);
+        all.into_iter()
+            .filter(|n| st.dom.text(*n).is_some_and(|t| t.trim() == text))
+            .find_map(|n| st.dom.node(n).parent)
+    }
+
+    /// Element chizilgan joy (CSS px), agar ko'rinsa. Paragraf ichidagi inline
+    /// element (masalan, `span`) uchun — uni o'z ichiga olgan eng yaqin quti.
+    pub fn rect_of(&self, id: NodeId) -> Option<Rect> {
+        let st = self.st.borrow();
+        ancestors(&st.dom, id)
+            .into_iter()
+            .find_map(|n| st.hits.iter().rev().find(|h| h.node == n).map(|h| h.rect))
+    }
+
+    /// `aria-label` bo'yicha element (sinovlar uchun).
+    pub fn find_by_label(&self, label: &str) -> Option<NodeId> {
+        let st = self.st.borrow();
+        let mut all = Vec::new();
+        st.dom.walk(st.html, &mut all);
+        let rendered: std::collections::HashSet<NodeId> = st.hits.iter().map(|h| h.node).collect();
+        all.into_iter()
+            .filter(|n| st.dom.attr(*n, "aria-label") == Some(label))
+            .find(|n| rendered.contains(n))
+    }
+
+    /// Brauzerdagi "Orqaga" tugmasi (tizim tugmasi) — sinovlar uchun.
+    pub fn history_back_for_test(&self) {
+        Backend::history_back(self, 1);
+    }
+
+    pub fn focused(&self) -> Option<NodeId> {
+        self.st.borrow().focus
+    }
+
+    pub fn class_of(&self, id: NodeId) -> String {
+        self.st
+            .borrow()
+            .dom
+            .attr(id, "class")
+            .unwrap_or("")
+            .to_owned()
+    }
+
+    pub fn value_of(&self, id: NodeId) -> String {
+        self.st
+            .borrow()
+            .dom
+            .prop(id, "value")
+            .unwrap_or("")
+            .to_owned()
+    }
+
+    fn load_storage(&self, key: &str) -> Option<String> {
+        let path = self.st.borrow().storage_dir.clone()?.join(file_key(key));
+        std::fs::read_to_string(path).ok()
+    }
+}
+
+fn file_key(key: &str) -> String {
+    key.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn interactive(dom: &Dom, n: NodeId) -> bool {
+    match dom.tag(n) {
+        "button" | "input" | "select" | "textarea" | "label" => true,
+        "a" => dom.attr(n, "href").is_some(),
+        _ => matches!(dom.attr(n, "role"), Some("button" | "switch")),
+    }
+}
+
+fn ancestors(dom: &Dom, id: NodeId) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    let mut cur = Some(id);
+    while let Some(n) = cur {
+        if dom.is_element(n) {
+            out.push(n);
+        }
+        cur = dom.node(n).parent;
+    }
+    out
+}
+
+fn is_inert(dom: &Dom, id: NodeId) -> bool {
+    ancestors(dom, id).into_iter().any(|n| dom.flag(n, "inert"))
+}
+
+fn collect_extents(b: &layout::LBox, out: &mut HashMap<NodeId, (f32, f32)>) {
+    if b.style.scroll
+        && let Some(n) = b.node
+    {
+        out.insert(n, (b.content_bottom + b.style.padding[2].or0(0.0), b.h));
+    }
+    for c in &b.children {
+        collect_extents(c, out);
+    }
+}
+
+/// Hujjat balandligi: oqimdagi eng pastki quti (fixed elementlarsiz).
+fn doc_height(b: &layout::LBox) -> f32 {
+    fn walk(b: &layout::LBox, y: f32, max: &mut f32) {
+        *max = max.max(y + b.h);
+        if b.style.overflow_clip {
+            return;
+        }
+        for c in &b.children {
+            if c.style.position != style::Position::Fixed {
+                walk(c, y + c.y, max);
+            }
+        }
+    }
+    let mut max = 0.0;
+    walk(b, 0.0, &mut max);
+    max
+}
+
+/// Sahifa foni: html yoki body foni (brauzerdagidek butun oynaga yoyiladi).
+fn page_background(root: &layout::LBox) -> Color {
+    if root.style.bg.is_visible() {
+        return root.style.bg;
+    }
+    root.children
+        .iter()
+        .find(|c| c.style.bg.is_visible())
+        .map_or(Color::WHITE, |c| c.style.bg)
+}
+
+/// UTC sana (`YYYY-MM-DD`) — kunlar sonidan fuqarolik sanasiga.
+fn civil_today() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs()) as i64;
+    let offset: i64 = std::env::var("NUR_UTC_OFFSET")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let days = (secs + offset * 3600).div_euclid(86_400);
+    // Howard Hinnant algoritmi.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+impl Backend for NativeBackend {
+    fn create_element(&self, tag: &str) -> NodeId {
+        self.st.borrow_mut().dom.push(Kind::Element {
+            tag: tag.to_owned(),
+            attrs: BTreeMap::new(),
+            props: BTreeMap::new(),
+            styles: BTreeMap::new(),
+        })
+    }
+
+    fn create_text(&self, text: &str) -> NodeId {
+        self.st.borrow_mut().dom.push(Kind::Text(text.to_owned()))
+    }
+
+    fn set_text(&self, node: NodeId, text: &str) {
+        let mut st = self.st.borrow_mut();
+        if let Kind::Text(t) = &mut st.dom.node_mut(node).kind {
+            *t = text.to_owned();
+        }
+        st.dirty = true;
+    }
+
+    fn set_attribute(&self, node: NodeId, name: &str, value: &str) {
+        let mut st = self.st.borrow_mut();
+        if let Kind::Element { attrs, .. } = &mut st.dom.node_mut(node).kind {
+            attrs.insert(name.into(), value.into());
+        }
+        st.dirty = true;
+    }
+
+    fn remove_attribute(&self, node: NodeId, name: &str) {
+        let mut st = self.st.borrow_mut();
+        if let Kind::Element { attrs, .. } = &mut st.dom.node_mut(node).kind {
+            attrs.remove(name);
+        }
+        st.dirty = true;
+    }
+
+    fn set_property(&self, node: NodeId, name: &str, value: &str) {
+        let mut st = self.st.borrow_mut();
+        if let Kind::Element { props, .. } = &mut st.dom.node_mut(node).kind {
+            props.insert(name.into(), value.into());
+        }
+        st.dirty = true;
+    }
+
+    fn set_bool_property(&self, node: NodeId, name: &str, value: bool) {
+        self.set_property(node, name, if value { "true" } else { "false" });
+        // Brauzerdagidek: bu xossalar atributga ham aks etadi (`[hidden]` selektori uchun).
+        if matches!(
+            name,
+            "hidden" | "disabled" | "inert" | "open" | "readOnly" | "required"
+        ) {
+            let attr = name.to_ascii_lowercase();
+            if value {
+                self.set_attribute(node, &attr, "");
+            } else {
+                self.remove_attribute(node, &attr);
+            }
+        }
+    }
+
+    fn set_style(&self, node: NodeId, name: &str, value: &str) {
+        let mut st = self.st.borrow_mut();
+        if let Kind::Element { styles, .. } = &mut st.dom.node_mut(node).kind {
+            styles.insert(name.into(), value.into());
+        }
+        st.dirty = true;
+    }
+
+    fn append_child(&self, parent: NodeId, child: NodeId) {
+        let mut st = self.st.borrow_mut();
+        st.dom.detach(child);
+        st.dom.node_mut(child).parent = Some(parent);
+        st.dom.node_mut(parent).children.push(child);
+        st.dirty = true;
+    }
+
+    fn insert_before(&self, parent: NodeId, child: NodeId, before: NodeId) {
+        let mut st = self.st.borrow_mut();
+        st.dom.detach(child);
+        let pos = st
+            .dom
+            .node(parent)
+            .children
+            .iter()
+            .position(|c| *c == before)
+            .unwrap_or(st.dom.node(parent).children.len());
+        st.dom.node_mut(child).parent = Some(parent);
+        st.dom.node_mut(parent).children.insert(pos, child);
+        st.dirty = true;
+    }
+
+    fn remove(&self, node: NodeId) {
+        let mut st = self.st.borrow_mut();
+        st.dom.detach(node);
+        // Olib tashlangan qismdagi fokus va ko'rsatkich holati ham tozalanadi.
+        if let Some(f) = st.focus
+            && st.dom.is_ancestor(node, f)
+        {
+            st.focus = None;
+        }
+        st.hover.retain(|h| *h != node);
+        st.dirty = true;
+    }
+
+    fn listen(&self, node: NodeId, event: &str, callback: u32) {
+        self.st
+            .borrow_mut()
+            .dom
+            .node_mut(node)
+            .listeners
+            .push((event.to_owned(), callback));
+    }
+
+    fn focus(&self, node: NodeId) {
+        let mut st = self.st.borrow_mut();
+        if st.focus != Some(node) {
+            let old = st.focus.replace(node);
+            st.focus_events.push((old, Some(node)));
+            st.dirty = true;
+        }
+    }
+
+    fn release(&self, node: NodeId) {
+        let mut st = self.st.borrow_mut();
+        let n = st.dom.node_mut(node);
+        n.released = true;
+        n.listeners.clear();
+        n.children.clear();
+        // Xotira: matn/atributlar ham bo'shatiladi (ID qayta ishlatilmaydi).
+        n.kind = Kind::Text(String::new());
+    }
+
+    fn set_timeout(&self, ms: u32, callback: u32) {
+        let mut st = self.st.borrow_mut();
+        let at = st.now + u64::from(ms);
+        st.timers.push((at, callback, Event::default()));
+    }
+
+    fn query(&self, selector: &str) -> Option<NodeId> {
+        let id = selector.strip_prefix('#')?;
+        let st = self.st.borrow();
+        let mut all = Vec::new();
+        st.dom.walk(st.html, &mut all);
+        all.into_iter().find(|n| st.dom.attr(*n, "id") == Some(id))
+    }
+
+    fn add_stylesheet(&self, css: &str) {
+        let mut st = self.st.borrow_mut();
+        st.css.push(css.to_owned());
+        st.sheet_media = None;
+        st.dirty = true;
+    }
+
+    fn storage_get(&self, key: &str) -> Option<String> {
+        if let Some(v) = self.st.borrow().storage.get(key) {
+            return Some(v.clone());
+        }
+        let v = self.load_storage(key)?;
+        self.st
+            .borrow_mut()
+            .storage
+            .insert(key.to_owned(), v.clone());
+        Some(v)
+    }
+
+    fn storage_set(&self, key: &str, value: &str) {
+        let dir = {
+            let mut st = self.st.borrow_mut();
+            st.storage.insert(key.to_owned(), value.to_owned());
+            st.storage_dir.clone()
+        };
+        if let Some(dir) = dir {
+            let ok = std::fs::create_dir_all(&dir)
+                .and_then(|()| std::fs::write(dir.join(file_key(key)), value));
+            if let Err(e) = ok {
+                eprintln!("nur-native: saqlab bo'lmadi: {e}");
+            }
+        }
+    }
+
+    fn log(&self, level: LogLevel, message: &str) {
+        let tag = match level {
+            LogLevel::Info => "info",
+            LogLevel::Warn => "ogohlantirish",
+            LogLevel::Error => "xato",
+        };
+        if !matches!(level, LogLevel::Info) {
+            eprintln!("nur [{tag}]: {message}");
+        }
+        self.st.borrow_mut().logs.push((level, message.to_owned()));
+    }
+
+    fn today(&self) -> String {
+        self.st.borrow().today.clone().unwrap_or_else(civil_today)
+    }
+
+    fn save_file(&self, name: &str, _mime: &str, content: &str) {
+        let has_dir = self.st.borrow().storage_dir.is_some();
+        if has_dir {
+            let dir = std::env::var("HOME")
+                .map(|h| PathBuf::from(h).join("Downloads"))
+                .ok()
+                .filter(|d| d.is_dir())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let path = dir.join(name);
+            match std::fs::write(&path, content) {
+                Ok(()) => eprintln!("nur-native: fayl saqlandi: {}", path.display()),
+                Err(e) => eprintln!("nur-native: faylni saqlab bo'lmadi: {e}"),
+            }
+        }
+        self.st
+            .borrow_mut()
+            .saved
+            .push((name.to_owned(), content.to_owned()));
+    }
+
+    fn history_push(&self, url: &str, state: u32, replace: bool) {
+        let mut st = self.st.borrow_mut();
+        let entry = (url.to_owned(), state);
+        if replace {
+            let i = st.history_index;
+            st.history[i] = entry;
+        } else {
+            let at = st.history_index + 1;
+            st.history.truncate(at);
+            st.history.push(entry);
+            st.history_index = at;
+            let html = st.html;
+            st.scroll.insert(html, 0.0);
+        }
+    }
+
+    fn history_back(&self, steps: u32) {
+        let mut st = self.st.borrow_mut();
+        let target = st.history_index.saturating_sub(steps as usize);
+        if target == st.history_index {
+            return;
+        }
+        st.history_index = target;
+        let (url, state) = st.history[target].clone();
+        let cb = st.history_callback;
+        if cb != 0 {
+            let now = st.now;
+            st.timers.push((
+                now,
+                cb,
+                Event {
+                    value: if state == 0 {
+                        String::new()
+                    } else {
+                        state.to_string()
+                    },
+                    key: url,
+                    ..Event::default()
+                },
+            ));
+        }
+    }
+
+    fn location(&self) -> String {
+        let st = self.st.borrow();
+        st.history[st.history_index].0.clone()
+    }
+
+    fn history_listen(&self, callback: u32) {
+        self.st.borrow_mut().history_callback = callback;
+    }
+}
+
+/// Ilovani o'rnatadi (oynasiz). Ko'p ishlatiladigan qism: [`run`] va [`Headless`].
+fn mount<V: Widget>(backend: &Rc<NativeBackend>, app: impl FnOnce() -> V) {
+    backend::install(backend.clone());
+    nur::mount_with_theme("#app", &Theme::default(), app);
+    backend.run_timers(0);
+}
+
+/// Oynasiz ishlatish: testlar, skrinshotlar, server tomonda rasm chizish.
+pub struct Headless {
+    pub backend: Rc<NativeBackend>,
+    pub fonts: Fonts,
+}
+
+impl Headless {
+    pub fn new<V: Widget>(opts: &Options, app: impl FnOnce() -> V) -> Option<Self> {
+        let fonts = Fonts::system()?;
+        let backend = NativeBackend::new(opts);
+        mount(&backend, app);
+        Some(Self { backend, fonts })
+    }
+
+    pub fn render(&self) -> Canvas {
+        self.backend.render(&self.fonts)
+    }
+
+    pub fn save_png(&self, path: &str) -> std::io::Result<()> {
+        let c = self.render();
+        std::fs::write(path, png::encode(c.w, c.h, &c.rgb()))
+    }
+
+    /// Element markaziga bosish (avval kadr chiziladi — joylar yangilanadi).
+    pub fn click(&self, id: NodeId) -> bool {
+        self.render();
+        let Some(r) = self.backend.rect_of(id) else {
+            return false;
+        };
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        self.click_at(x, y);
+        true
+    }
+
+    pub fn click_at(&self, x: f32, y: f32) {
+        self.backend.pointer_move(x, y);
+        self.backend.pointer_down(x, y);
+        self.backend.pointer_up(x, y);
+        self.advance(0);
+    }
+
+    pub fn click_text(&self, text: &str) -> bool {
+        self.backend.find_text(text).is_some_and(|n| self.click(n))
+    }
+
+    pub fn advance(&self, ms: u64) {
+        let now = self.backend.now() + ms;
+        self.backend.run_timers(now);
+    }
+}
+
+/// Ilovani native oynada ishga tushiradi (Linux, X11). Oyna yopilguncha qaytmaydi.
+pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result<()> {
+    let fonts = Fonts::system().ok_or_else(|| {
+        std::io::Error::other(
+            "TrueType shrift topilmadi (NUR_FONT=/yo'l/shrift.ttf bilan ko'rsating)",
+        )
+    })?;
+    let backend = NativeBackend::new(&opts);
+    mount(&backend, app);
+    let k = backend.scale();
+    let (mut w, mut h) = (
+        (opts.width as f32 * k).round() as u16,
+        (opts.height as f32 * k).round() as u16,
+    );
+    let mut conn = x11::Conn::connect(&opts.title, w, h)?;
+    let start = Instant::now();
+    let mut frame: Option<Canvas> = None;
+    loop {
+        let wait = backend
+            .next_timer()
+            .map_or(Duration::from_millis(500), |ms| {
+                Duration::from_millis(ms.clamp(1, 500))
+            });
+        let events = conn.poll(if backend.is_dirty() {
+            Duration::from_millis(1)
+        } else {
+            wait
+        })?;
+        let mut expose = false;
+        let debug = std::env::var("NUR_DEBUG").is_ok();
+        for e in events {
+            if debug {
+                eprintln!("[{} ms] {e:?}", start.elapsed().as_millis());
+            }
+            match e {
+                x11::XEvent::Close => return Ok(()),
+                x11::XEvent::Expose => expose = true,
+                x11::XEvent::Resize(nw, nh) if (nw, nh) != (w, h) => {
+                    (w, h) = (nw, nh);
+                    backend.set_viewport(f32::from(w) / k, f32::from(h) / k);
+                }
+                x11::XEvent::Resize(..) => {}
+                x11::XEvent::Motion(x, y) => {
+                    backend.pointer_move(f32::from(x) / k, f32::from(y) / k)
+                }
+                x11::XEvent::Leave => backend.pointer_leave(),
+                x11::XEvent::Press(b, x, y) => {
+                    let (x, y) = (f32::from(x) / k, f32::from(y) / k);
+                    match b {
+                        1 => backend.pointer_down(x, y),
+                        4 => backend.wheel(x, y, -60.0),
+                        5 => backend.wheel(x, y, 60.0),
+                        _ => {}
+                    }
+                }
+                x11::XEvent::Release(1, x, y) => {
+                    backend.pointer_up(f32::from(x) / k, f32::from(y) / k)
+                }
+                x11::XEvent::Release(..) => {}
+                x11::XEvent::Key { keysym, state } => {
+                    let shift = state & 1 != 0;
+                    let ctrl = state & 4 != 0;
+                    if let Some(name) = x11::key_name(keysym) {
+                        let text = (name == " ").then_some(' ');
+                        backend.key(name, text, shift, ctrl);
+                    } else if let Some(c) = x11::keysym_char(keysym) {
+                        backend.key(&c.to_string(), Some(c), shift, ctrl);
+                    }
+                }
+            }
+        }
+        backend.run_timers(start.elapsed().as_millis() as u64);
+        if backend.is_dirty() || frame.is_none() {
+            frame = Some(backend.render(&fonts));
+            expose = true;
+        }
+        if expose && let Some(c) = &frame {
+            if debug {
+                eprintln!("[{} ms] kadr {}x{}", start.elapsed().as_millis(), c.w, c.h);
+            }
+            conn.put_image(c.w, c.h, &c.px)?;
+        }
+    }
+}

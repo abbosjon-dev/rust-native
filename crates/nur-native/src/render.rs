@@ -1,0 +1,838 @@
+//! # Sahna: DOM + CSS → quti daraxti → piksellar
+//!
+//! 1. [`build`] — har bir element uchun uslub hisoblanadi, matnlar paragraflarga
+//!    yig'iladi, `display: contents` (`nur-r`) olib tashlanadi.
+//! 2. [`crate::layout`] — o'lchamlar va joylar.
+//! 3. [`Painter`] — chizish (CSS tartibida: fon → chegara → kontent → bolalar,
+//!    joylashgan elementlar `z-index` bo'yicha keyin) va bosish maydonlari.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use nur::backend::NodeId;
+
+use crate::css::{Sheet, State};
+use crate::dom::Dom;
+use crate::font::Fonts;
+use crate::layout::{Control, Ctx, Kind, LBox, Rect, Run, kind_for};
+use crate::raster::{Canvas, Clip, Color, Path, Point, pt, stroke};
+use crate::style::{Display, Env, Image, Position, Style, compute};
+use crate::svg;
+
+// ───────────────────────────── Qurish ─────────────────────────────
+
+pub struct Builder<'a> {
+    pub dom: &'a Dom,
+    pub sheet: &'a Sheet,
+    pub state: &'a State<'a>,
+    pub env: Env,
+}
+
+enum Item {
+    Box(LBox),
+    Text(Run),
+}
+
+/// Anonim quti uslubi: faqat meros qilinadigan xossalar.
+fn anonymous(parent: &Style) -> Style {
+    Style {
+        display: Display::Block,
+        color: parent.color,
+        font_size: parent.font_size,
+        weight: parent.weight,
+        line_height: parent.line_height,
+        letter_spacing: parent.letter_spacing,
+        text_align: parent.text_align,
+        nowrap: parent.nowrap,
+        ellipsis: parent.ellipsis,
+        strike: parent.strike,
+        upper: parent.upper,
+        visible: parent.visible,
+        pointer_events: parent.pointer_events,
+        vars: parent.vars.clone(),
+        ..Style::initial()
+    }
+}
+
+impl Builder<'_> {
+    pub fn style_of(&self, id: NodeId, parent: &Style) -> Style {
+        let dom = self.dom;
+        let decls = self.sheet.matching(self.state, id, None);
+        let inline: Vec<(String, String)> = dom
+            .inline_styles(id)
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        let mut s = compute(dom.tag(id), &decls, &inline, parent, self.env);
+        // UA qoidasi: `[hidden] { display: none }` (agar CSS boshqacha demasa).
+        if dom.flag(id, "hidden") && !decls.iter().any(|d| d.name == "display") {
+            s.display = Display::None;
+        }
+        s
+    }
+
+    /// Hujjat ildizidan (html) quti daraxti.
+    pub fn build_root(&self, root: NodeId) -> LBox {
+        let mut base = Style::initial();
+        base.font_size = self.env.root_font;
+        let style = Rc::new({
+            let mut s = self.style_of(root, &base);
+            s.display = Display::Block;
+            s
+        });
+        let mut b = LBox::new(Some(root), style.clone(), Kind::Block);
+        b.children = self.children(root, &style, false);
+        b
+    }
+
+    fn element(&self, id: NodeId, parent: &Rc<Style>) -> Vec<Item> {
+        let style = self.style_of(id, parent);
+        match style.display {
+            Display::None => Vec::new(),
+            Display::Contents => {
+                let style = Rc::new(style);
+                self.items(id, &style)
+            }
+            _ => {
+                let style = Rc::new(style);
+                vec![Item::Box(self.element_box(id, style))]
+            }
+        }
+    }
+
+    fn element_box(&self, id: NodeId, style: Rc<Style>) -> LBox {
+        let dom = self.dom;
+        let tag = dom.tag(id);
+        let control = match tag {
+            "input" => {
+                let ty = dom.attr(id, "type").unwrap_or("text");
+                Some(match ty {
+                    "checkbox" | "radio" | "range" | "file" | "color" => Control::Plain,
+                    _ => self.text_control(id, &style),
+                })
+            }
+            "textarea" => Some(self.text_control(id, &style)),
+            "select" => {
+                let options: Vec<NodeId> = {
+                    let mut all = Vec::new();
+                    dom.walk(id, &mut all);
+                    all.into_iter()
+                        .filter(|n| dom.tag(*n) == "option")
+                        .collect()
+                };
+                let chosen = options
+                    .iter()
+                    .find(|o| dom.prop(**o, "selected") == Some("true"))
+                    .or(options.first());
+                Some(Control::Select(
+                    chosen.map(|o| dom.text_content(*o)).unwrap_or_default(),
+                ))
+            }
+            _ => None,
+        };
+        if let Some(c) = control {
+            return LBox::new(Some(id), style, Kind::Control(c));
+        }
+        let is_flex = style.display == Display::Flex;
+        let mut b = LBox::new(Some(id), style.clone(), kind_for(&style));
+        b.children = self.children(id, &style, is_flex);
+        b
+    }
+
+    fn text_control(&self, id: NodeId, style: &Style) -> Control {
+        let dom = self.dom;
+        let value = dom
+            .prop(id, "value")
+            .or_else(|| dom.attr(id, "value"))
+            .unwrap_or("")
+            .to_owned();
+        let ph = self.sheet.matching(self.state, id, Some("placeholder"));
+        let placeholder_color = ph
+            .iter()
+            .rev()
+            .find(|d| d.name == "color")
+            .and_then(|d| {
+                crate::style::parse_color(
+                    &crate::style::substitute(&d.value, &style.vars),
+                    style.color,
+                )
+            })
+            .unwrap_or(style.color.with_alpha(0.5));
+        Control::Text {
+            value,
+            placeholder: dom.attr(id, "placeholder").unwrap_or("").to_owned(),
+            placeholder_color,
+        }
+    }
+
+    /// Bolalarning "elementlari": qutilar va matn bo'laklari (contents ochilgan).
+    fn items(&self, id: NodeId, style: &Rc<Style>) -> Vec<Item> {
+        let mut out = Vec::new();
+        for &c in &self.dom.node(id).children {
+            if let Some(t) = self.dom.text(c) {
+                let text = if style.upper {
+                    t.to_uppercase()
+                } else {
+                    t.to_owned()
+                };
+                out.push(Item::Text(Run {
+                    text,
+                    style: style.clone(),
+                }));
+            } else {
+                out.extend(self.element(c, style));
+            }
+        }
+        out
+    }
+
+    /// Bolalar qutilari: flex ichida har bir matn/inline — alohida element,
+    /// blok ichida ketma-ket matn va inline elementlar bitta paragrafga yig'iladi.
+    fn children(&self, id: NodeId, style: &Rc<Style>, flex: bool) -> Vec<LBox> {
+        let items = self.items(id, style);
+        let mut out = Vec::new();
+        let mut runs: Vec<Run> = Vec::new();
+        let flush = |runs: &mut Vec<Run>, out: &mut Vec<LBox>| {
+            if runs.iter().all(|r| r.text.trim().is_empty()) {
+                runs.clear();
+                return;
+            }
+            let anon = Rc::new(anonymous(style));
+            out.push(LBox::new(
+                None,
+                anon,
+                Kind::Para {
+                    runs: std::mem::take(runs),
+                    lines: Vec::new(),
+                },
+            ));
+        };
+        for item in items {
+            match item {
+                Item::Text(run) => {
+                    runs.push(run);
+                    if flex {
+                        flush(&mut runs, &mut out);
+                    }
+                }
+                Item::Box(b) if b.style.display == Display::Inline && !flex => {
+                    // Inline element (span): matni paragrafga qo'shiladi.
+                    collect_runs(b, &mut runs, &mut out);
+                }
+                Item::Box(mut b) => {
+                    flush(&mut runs, &mut out);
+                    if b.style.display == Display::Inline {
+                        // Flex ichida inline element bloklashadi: matni — paragraf.
+                        let mut inner = Vec::new();
+                        let style = b.style.clone();
+                        let mut kids = Vec::new();
+                        for k in std::mem::take(&mut b.children) {
+                            collect_runs(k, &mut inner, &mut kids);
+                        }
+                        if !inner.iter().all(|r| r.text.trim().is_empty()) {
+                            kids.insert(
+                                0,
+                                LBox::new(
+                                    None,
+                                    Rc::new(anonymous(&style)),
+                                    Kind::Para {
+                                        runs: inner,
+                                        lines: Vec::new(),
+                                    },
+                                ),
+                            );
+                        }
+                        b.children = kids;
+                        b.kind = Kind::Block;
+                    }
+                    out.push(b);
+                }
+            }
+        }
+        flush(&mut runs, &mut out);
+        out
+    }
+}
+
+/// Inline qutini matn bo'laklariga yoyadi; inline bo'lmagan ichki qutilar alohida qoladi.
+fn collect_runs(b: LBox, runs: &mut Vec<Run>, boxes: &mut Vec<LBox>) {
+    match b.kind {
+        Kind::Para { runs: r, .. } => runs.extend(r),
+        _ if b.style.display == Display::Inline => {
+            for c in b.children {
+                collect_runs(c, runs, boxes);
+            }
+        }
+        _ => boxes.push(b),
+    }
+}
+
+// ───────────────────────────── Chizish ─────────────────────────────
+
+/// Bosish maydoni (CSS px, oyna koordinatalari).
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub node: NodeId,
+    pub rect: Rect,
+    pub clip: Clip,
+    pub scroll: bool,
+}
+
+pub struct Painter<'a> {
+    pub canvas: &'a mut Canvas,
+    pub fonts: &'a Fonts,
+    /// Ekran zichligi: 1 CSS px = `k` piksel.
+    pub k: f32,
+    pub hits: Vec<Hit>,
+    pub focus: Option<NodeId>,
+    pub scroll: &'a HashMap<NodeId, f32>,
+}
+
+struct Layer<'b> {
+    z: i32,
+    order: usize,
+    b: &'b LBox,
+    lx: f32,
+    ly: f32,
+    px: f32,
+    py: f32,
+    clip: Clip,
+    opacity: f32,
+}
+
+impl Painter<'_> {
+    fn clip_of(&self, x: f32, y: f32, w: f32, h: f32) -> Clip {
+        let k = self.k;
+        Clip {
+            x0: (x * k).floor() as i32,
+            y0: (y * k).floor() as i32,
+            x1: ((x + w) * k).ceil() as i32,
+            y1: ((y + h) * k).ceil() as i32,
+        }
+    }
+
+    pub fn paint_root(&mut self, root: &LBox, viewport: Rect) {
+        let clip = self.clip_of(0.0, 0.0, viewport.w, viewport.h);
+        self.paint_stack(root, 0.0, 0.0, 0.0, 0.0, clip, 1.0);
+    }
+
+    /// Bitta "qatlam" (stacking context): o'zi va oqimdagi avlodlari, keyin
+    /// joylashgan avlodlar `z-index` tartibida.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_stack(
+        &mut self,
+        b: &LBox,
+        lx: f32,
+        ly: f32,
+        px: f32,
+        py: f32,
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let mut layers = Vec::new();
+        self.paint_tree(b, lx, ly, px, py, clip, opacity, &mut layers, true);
+        layers.sort_by_key(|l| (l.z, l.order));
+        for l in layers {
+            self.paint_stack(l.b, l.lx, l.ly, l.px, l.py, l.clip, l.opacity);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_tree<'b>(
+        &mut self,
+        b: &'b LBox,
+        lx: f32,
+        ly: f32,
+        px: f32,
+        py: f32,
+        clip: Clip,
+        opacity: f32,
+        layers: &mut Vec<Layer<'b>>,
+        is_root: bool,
+    ) {
+        let s = &b.style;
+        if !is_root && s.position != Position::Static {
+            let order = layers.len();
+            layers.push(Layer {
+                z: s.z,
+                order,
+                b,
+                lx,
+                ly,
+                px,
+                py,
+                clip,
+                opacity,
+            });
+            return;
+        }
+        let opacity = opacity * s.opacity;
+        if opacity <= 0.003 {
+            return;
+        }
+        // `transform: translate()` — faqat chizish va bosish joyini suradi.
+        let (px, py) = (px + s.translate.0.or0(b.w), py + s.translate.1.or0(b.h));
+        if s.visible
+            && s.pointer_events
+            && let Some(node) = b.node
+        {
+            self.hits.push(Hit {
+                node,
+                rect: Rect {
+                    x: px,
+                    y: py,
+                    w: b.w,
+                    h: b.h,
+                },
+                clip,
+                scroll: s.scroll && b.content_bottom > b.h + 0.5,
+            });
+        }
+        if s.visible {
+            self.paint_box(b, px, py, clip, opacity);
+        }
+        let mut child_clip = clip;
+        if s.overflow_clip {
+            let bw = s.border;
+            child_clip = clip.intersect(self.clip_of(
+                px + bw[3],
+                py + bw[0],
+                b.w - bw[1] - bw[3],
+                b.h - bw[0] - bw[2],
+            ));
+        }
+        // Aylantirish (hujjatniki ham — ildiz tugun kaliti bilan).
+        let scroll = b
+            .node
+            .and_then(|n| self.scroll.get(&n))
+            .copied()
+            .unwrap_or(0.0);
+        if child_clip.is_empty() && s.overflow_clip {
+            return;
+        }
+        // Yumaloq burchakli kesish: bolalar ham burchakdan chiqmaydi.
+        let saved_mask = self.canvas.clip_mask.clone();
+        if s.overflow_clip && s.radius.iter().any(|r| *r > 0.0) {
+            let bw = s.border;
+            let mut p = Path::new();
+            let inner_r = s.radius.map(|r| (r - bw[0].max(bw[3])).max(0.0));
+            self.rrect(
+                &mut p,
+                px + bw[3],
+                py + bw[0],
+                b.w - bw[1] - bw[3],
+                b.h - bw[0] - bw[2],
+                inner_r,
+                false,
+            );
+            if let Some(m) = crate::raster::rasterize(&p, child_clip) {
+                let m = match &saved_mask {
+                    Some(outer) => m.intersect(outer),
+                    None => m,
+                };
+                self.canvas.clip_mask = Some(Rc::new(m));
+            }
+        }
+        for c in &b.children {
+            let (clx, cly) = (lx + c.x, ly + c.y);
+            let (cpx, cpy) = if c.style.position == Position::Fixed {
+                (clx, cly)
+            } else {
+                (px + c.x, py + c.y - scroll)
+            };
+            let cclip = if c.style.position == Position::Fixed {
+                self.clip_of(0.0, 0.0, 1e5, 1e5)
+            } else {
+                child_clip
+            };
+            self.paint_tree(c, clx, cly, cpx, cpy, cclip, opacity, layers, false);
+        }
+        self.canvas.clip_mask = saved_mask;
+        if let Some((w, color, off)) = s.outline
+            && w > 0.0
+        {
+            let r = s.radius.map(|r| r + off + w);
+            let mut p = Path::new();
+            let (x, y, ww, hh) = (
+                px - off - w,
+                py - off - w,
+                b.w + 2.0 * (off + w),
+                b.h + 2.0 * (off + w),
+            );
+            self.rrect(&mut p, x, y, ww, hh, r, false);
+            self.rrect(
+                &mut p,
+                x + w,
+                y + w,
+                ww - 2.0 * w,
+                hh - 2.0 * w,
+                r.map(|r| (r - w).max(0.0)),
+                true,
+            );
+            self.canvas.fill_path(&p, color.with_alpha(opacity), clip);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rrect(&self, p: &mut Path, x: f32, y: f32, w: f32, h: f32, r: [f32; 4], ccw: bool) {
+        let k = self.k;
+        p.rounded_rect(x * k, y * k, w * k, h * k, r.map(|v| v * k), ccw);
+    }
+
+    fn paint_box(&mut self, b: &LBox, x: f32, y: f32, clip: Clip, opacity: f32) {
+        let s = &b.style;
+        let (w, h) = (b.w, b.h);
+        // Soyalar (tashqi): yoyiq (spread) aniq, xiralik (blur) — bir necha qatlam bilan.
+        for sh in s.shadows.iter().rev().filter(|sh| !sh.inset) {
+            let grow = sh.spread;
+            let mut p = Path::new();
+            self.rrect(
+                &mut p,
+                x + sh.x - grow,
+                y + sh.y - grow,
+                w + 2.0 * grow,
+                h + 2.0 * grow,
+                s.radius.map(|r| (r + grow).max(0.0)),
+                false,
+            );
+            let color = sh.color.with_alpha(opacity);
+            if sh.blur < 0.5 {
+                self.canvas.fill_path(&p, color, clip);
+                continue;
+            }
+            // CSS: blur radiusi = 2σ. Niqob katta maydonda chiziladi, keyin xiralashadi.
+            let wide = Clip {
+                x0: -100_000,
+                y0: -100_000,
+                x1: 100_000,
+                y1: 100_000,
+            };
+            if let Some(mask) = crate::raster::rasterize(&p, wide) {
+                let blurred = crate::raster::blur(&mask, sh.blur / 2.0 * self.k);
+                self.canvas.fill_mask_at(&blurred, 0, 0, color, clip);
+            }
+        }
+        // Ikonka (mask): fon rangi bilan SVG chiziladi, to'rtburchak emas.
+        if let Some(img) = &s.mask {
+            let size = w.min(h);
+            let (ix, iy) = (x + (w - size) / 2.0, y + (h - size) / 2.0);
+            self.paint_image(img, ix, iy, size, size, Some(s.bg), opacity, clip);
+        } else if let Some((angle, a, c)) = s.gradient {
+            let mut p = Path::new();
+            self.rrect(&mut p, x, y, w, h, s.radius, false);
+            // CSS burchagi: 0deg — yuqoriga, 90deg — o'ngga.
+            let rad = angle.to_radians();
+            let (dx, dy) = (rad.sin(), -rad.cos());
+            let half = (w * dx.abs() + h * dy.abs()) / 2.0;
+            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+            let k = self.k;
+            let p0 = pt((cx - dx * half) * k, (cy - dy * half) * k);
+            let p1 = pt((cx + dx * half) * k, (cy + dy * half) * k);
+            let alpha = opacity;
+            self.canvas.fill_path_gradient(
+                &p,
+                (p0, p1, a.with_alpha(a.a * alpha), c.with_alpha(c.a * alpha)),
+                clip,
+            );
+        } else if s.bg.is_visible() {
+            let mut p = Path::new();
+            self.rrect(&mut p, x, y, w, h, s.radius, false);
+            self.canvas.fill_path(&p, s.bg.with_alpha(opacity), clip);
+        }
+        if let Some(img) = &s.bg_image {
+            let (iw, ih) = s.bg_size.unwrap_or((w, h));
+            let ix = x + s.bg_pos.0.or0(w - iw);
+            let iy = y + s.bg_pos.1.or0(h - ih);
+            let mut inner = clip;
+            if s.radius.iter().any(|r| *r > 0.0) {
+                inner = clip.intersect(self.clip_of(x, y, w, h));
+            }
+            self.paint_image(img, ix, iy, iw, ih, None, opacity, inner);
+        }
+        // Chegara: tashqi va ichki yumaloq to'rtburchak orasi.
+        let bw = s.border;
+        if bw.iter().any(|v| *v > 0.0) && s.border_color.is_visible() {
+            let mut p = Path::new();
+            self.rrect(&mut p, x, y, w, h, s.radius, false);
+            let inner_r = [
+                (s.radius[0] - bw[3].max(bw[0])).max(0.0),
+                (s.radius[1] - bw[1].max(bw[0])).max(0.0),
+                (s.radius[2] - bw[1].max(bw[2])).max(0.0),
+                (s.radius[3] - bw[3].max(bw[2])).max(0.0),
+            ];
+            self.rrect(
+                &mut p,
+                x + bw[3],
+                y + bw[0],
+                (w - bw[1] - bw[3]).max(0.0),
+                (h - bw[0] - bw[2]).max(0.0),
+                inner_r,
+                true,
+            );
+            self.canvas
+                .fill_path(&p, s.border_color.with_alpha(opacity), clip);
+        }
+        match &b.kind {
+            Kind::Para { runs, lines } => {
+                for line in lines {
+                    for f in &line.frags {
+                        let rs = &runs[f.run].style;
+                        self.text(
+                            &f.text,
+                            x + f.x,
+                            y + line.y + line.baseline,
+                            rs,
+                            opacity,
+                            clip,
+                        );
+                        if rs.strike {
+                            let ly = y + line.y + line.baseline - rs.font_size * 0.3;
+                            let mut p = Path::new();
+                            self.rrect(&mut p, x + f.x, ly - 0.75, f.w, 1.5, [0.0; 4], false);
+                            self.canvas
+                                .fill_path(&p, rs.color.with_alpha(opacity), clip);
+                        }
+                    }
+                }
+            }
+            Kind::Control(c) => self.paint_control(b, c, x, y, clip, opacity),
+            _ => {}
+        }
+    }
+
+    fn paint_control(&mut self, b: &LBox, c: &Control, x: f32, y: f32, clip: Clip, opacity: f32) {
+        let s = &b.style;
+        let p = s.padding.map(|v| v.or0(b.w));
+        let bw = s.border;
+        let cx = x + p[3] + bw[3];
+        let cy = y + p[0] + bw[0];
+        let cw = b.w - p[1] - p[3] - bw[1] - bw[3];
+        let ch = b.h - p[0] - p[2] - bw[0] - bw[2];
+        let inner = clip.intersect(self.clip_of(cx, y, cw.max(0.0), b.h));
+        let f = self.fonts.face(s.bold());
+        let asc = f.ascender * s.font_size;
+        let desc = -f.descender * s.font_size;
+        let baseline = cy + (ch - (asc + desc)) / 2.0 + asc;
+        let (text, color, caret) = match c {
+            Control::Text {
+                value,
+                placeholder,
+                placeholder_color,
+            } => {
+                let focused = b.node.is_some() && self.focus == b.node;
+                if value.is_empty() {
+                    (placeholder.clone(), *placeholder_color, focused)
+                } else {
+                    (value.clone(), s.color, focused)
+                }
+            }
+            Control::Select(label) => (label.clone(), s.color, false),
+            Control::Plain => return,
+        };
+        let is_value = matches!(c, Control::Text { value, .. } if !value.is_empty());
+        let tw = self
+            .fonts
+            .measure(&text, s.font_size, s.bold(), s.letter_spacing);
+        // Matn sig'masa — oxiri (kursor) ko'rinsin.
+        let shift = if is_value && tw > cw {
+            tw - cw + 2.0
+        } else {
+            0.0
+        };
+        self.text(
+            &text,
+            cx - shift,
+            baseline,
+            &Style {
+                color,
+                ..s.as_ref().clone()
+            },
+            opacity,
+            inner,
+        );
+        if caret {
+            let caret_x = if is_value { cx - shift + tw } else { cx };
+            let mut path = Path::new();
+            self.rrect(
+                &mut path,
+                caret_x,
+                baseline - asc * 0.95,
+                1.5,
+                (asc + desc) * 0.95,
+                [0.0; 4],
+                false,
+            );
+            self.canvas
+                .fill_path(&path, s.color.with_alpha(opacity), clip);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// `tint` — ikonka (mask) rangi; `None` bo'lsa SVG'ning o'z ranglari.
+    fn paint_image(
+        &mut self,
+        img: &Image,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        tint: Option<Color>,
+        opacity: f32,
+        clip: Clip,
+    ) {
+        let k = self.k;
+        match img {
+            Image::Dot { color: dot, r } => {
+                let mut p = Path::new();
+                p.circle((x + w / 2.0) * k, (y + h / 2.0) * k, r * k);
+                self.canvas
+                    .fill_path(&p, tint.unwrap_or(*dot).with_alpha(opacity), clip);
+            }
+            Image::Svg {
+                path,
+                view,
+                stroke: st,
+                fill,
+            } => {
+                let scale = w.min(h) / view * k;
+                let (ox, oy) = (x * k, y * k);
+                let parts = svg::parse(path, scale, ox, oy);
+                if let Some(fill) = fill {
+                    let mut p = Path::new();
+                    for (pts, _) in &parts {
+                        p.contours.push(pts.clone());
+                    }
+                    self.canvas
+                        .fill_path(&p, tint.unwrap_or(*fill).with_alpha(opacity), clip);
+                }
+                if let Some((sc, sw)) = st {
+                    let lines: Vec<Vec<Point>> = parts
+                        .iter()
+                        .map(|(pts, closed)| {
+                            let mut v = pts.clone();
+                            if *closed && let Some(first) = pts.first() {
+                                v.push(*first);
+                            }
+                            v
+                        })
+                        .collect();
+                    let p = stroke(&lines, sw * scale);
+                    self.canvas
+                        .fill_path(&p, tint.unwrap_or(*sc).with_alpha(opacity), clip);
+                }
+            }
+        }
+    }
+
+    fn text(&mut self, text: &str, x: f32, baseline: f32, s: &Style, opacity: f32, clip: Clip) {
+        let k = self.k;
+        let size = s.font_size * k;
+        let bold = s.bold();
+        let face = self.fonts.face(bold);
+        let color = s.color.with_alpha(opacity);
+        if !color.is_visible() {
+            return;
+        }
+        let mut pen = x * k;
+        let by = (baseline * k).round() as i32;
+        for ch in text.chars() {
+            let gid = face.glyph_id(ch);
+            let adv = face.advance(gid) * size + s.letter_spacing * k;
+            let gx = pen.round() as i32;
+            let canvas = &mut *self.canvas;
+            self.fonts.glyph_mask(bold, gid, size, |m| {
+                if let Some(m) = m {
+                    canvas.fill_mask_at(m, gx, by, color, clip);
+                }
+            });
+            pen += adv;
+        }
+    }
+}
+
+/// Ko'rinishni bitta rasmga chizadi.
+#[allow(clippy::too_many_arguments)]
+pub fn paint(
+    root: &LBox,
+    fonts: &Fonts,
+    canvas: &mut Canvas,
+    k: f32,
+    viewport: Rect,
+    focus: Option<NodeId>,
+    scroll: &HashMap<NodeId, f32>,
+) -> Vec<Hit> {
+    let mut p = Painter {
+        canvas,
+        fonts,
+        k,
+        hits: Vec::new(),
+        focus,
+        scroll,
+    };
+    p.paint_root(root, viewport);
+    p.hits
+}
+
+/// Joylash: oqim + absolute/fixed.
+pub fn layout_root(root: &mut LBox, fonts: &Fonts, viewport: Rect) {
+    let ctx = Ctx { fonts };
+    crate::layout::layout(
+        &ctx,
+        root,
+        viewport.w,
+        Some(viewport.w),
+        None,
+        Some(viewport.h),
+    );
+    if root.h < viewport.h {
+        root.h = viewport.h;
+    }
+    crate::layout::place_out_of_flow(&ctx, root, 0.0, 0.0, viewport, viewport);
+}
+
+pub fn point(x: f32, y: f32) -> Point {
+    pt(x, y)
+}
+
+/// Quti daraxtini matn ko'rinishida (sozlash uchun).
+pub fn dump(b: &LBox, dom: &Dom, depth: usize, out: &mut String) {
+    use std::fmt::Write;
+    let name = match (b.node, &b.kind) {
+        (_, Kind::Para { runs, .. }) => format!(
+            "\"{}\"",
+            runs.iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>()
+                .trim()
+        ),
+        (Some(n), _) => format!(
+            "{}.{}",
+            dom.tag(n),
+            dom.attr(n, "class").unwrap_or("").replace(' ', ".")
+        ),
+        (None, _) => "anon".into(),
+    };
+    let kind = match b.kind {
+        Kind::Block => "B",
+        Kind::Flex => {
+            if b.style.row {
+                "R"
+            } else {
+                "C"
+            }
+        }
+        Kind::Para { .. } => "P",
+        Kind::Control(_) => "I",
+    };
+    let _ = writeln!(
+        out,
+        "{}{kind} {name} @{:.0},{:.0} {:.0}x{:.0}",
+        "  ".repeat(depth),
+        b.x,
+        b.y,
+        b.w,
+        b.h
+    );
+    for c in &b.children {
+        dump(c, dom, depth + 1, out);
+    }
+}

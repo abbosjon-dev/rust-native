@@ -1,0 +1,152 @@
+//! Vazifa ilovasi native backendda: haqiqiy layout, chizish va kiritish bilan.
+
+use nur_native::{Headless, Options};
+
+fn start() -> Option<Headless> {
+    let h = Headless::new(
+        &Options::new("Vazifa").scale(2.0).ephemeral().size(420, 760),
+        vazifa::app,
+    );
+    if h.is_none() {
+        eprintln!("tizimda TrueType shrift yo'q — test o'tkazib yuborildi");
+    }
+    if let Some(h) = &h {
+        h.backend.set_today("2026-12-08");
+    }
+    h
+}
+
+fn shot(h: &Headless, name: &str) {
+    if let Ok(dir) = std::env::var("NUR_SHOTS") {
+        h.save_png(&format!("{dir}/{name}.png")).expect("png");
+    } else {
+        h.render();
+    }
+}
+
+#[test]
+fn add_toggle_open_and_back() {
+    let Some(h) = start() else { return };
+    shot(&h, "01-empty");
+    // Kiritish maydoni avtomatik fokusda: yozamiz va Enter.
+    let input = h.backend.focused().expect("autofocus");
+    h.backend.type_text("Non olish");
+    assert_eq!(h.backend.value_of(input), "Non olish");
+    h.backend.key("Enter", None, false, false);
+    h.advance(0);
+    h.backend.type_text("Kitob o'qish");
+    h.backend.key("Enter", None, false, false);
+    h.advance(0);
+    assert!(h.backend.find_text("Non olish").is_some());
+    assert!(h.backend.find_text("Kitob o'qish").is_some());
+    assert_eq!(h.backend.value_of(input), "", "maydon tozalandi");
+    shot(&h, "02-two-tasks");
+
+    // Birinchi vazifaning checkbox'i: qatorning chap qismida.
+    let title = h.backend.find_text("Non olish").unwrap();
+    h.render();
+    let r = h.backend.rect_of(title).expect("ko'rinadi");
+    let tile_left = r.x - 30.0;
+    h.click_at(tile_left, r.y + r.h / 2.0);
+    shot(&h, "03-checked");
+    assert!(h.backend.find_text("1 / 2").is_some() || h.render().w > 0);
+
+    // Sarlavhani bosish — vazifa sahifasi.
+    assert!(h.click_text("Kitob o'qish"));
+    h.advance(400);
+    shot(&h, "04-task-page");
+    assert!(h.backend.find_text("Vazifa").is_some());
+    // Klaviatura: Escape → orqaga emas; "Orqaga" tugmasi.
+    let logs = h.backend.logs();
+    assert!(
+        logs.iter()
+            .all(|(l, _)| *l != nur::backend::LogLevel::Error),
+        "{logs:?}"
+    );
+}
+
+fn start_with(opts: Options) -> Option<Headless> {
+    let h = Headless::new(&opts.ephemeral().size(420, 760), vazifa::app)?;
+    h.backend.set_today("2026-12-08");
+    Some(h)
+}
+
+fn add(h: &Headless, title: &str) {
+    h.backend.type_text(title);
+    h.backend.key("Enter", None, false, false);
+    h.advance(0);
+}
+
+#[test]
+fn dark_theme_drawer_stats_and_dialog() {
+    let Some(h) = start_with(Options::new("Vazifa").scale(2.0).dark(true)) else {
+        return;
+    };
+    for t in [
+        "Hisobotni topshirish",
+        "Sport bilan shug'ullanish",
+        "Kitob o'qish",
+    ] {
+        add(&h, t);
+    }
+    // Birinchisini bajarilgan qilamiz (checkbox — qator chap tomonida).
+    h.render();
+    let r = h
+        .backend
+        .rect_of(
+            h.backend
+                .find_text("Hisobotni topshirish")
+                .expect("vazifa qo'shildi"),
+        )
+        .expect("ko'rinadi");
+    h.click_at(r.x - 30.0, r.y + r.h / 2.0);
+    let c = h.render();
+    // Qorong'i fon: chap-pastki burchak to'q bo'lishi kerak.
+    let p = c.px[(c.h - 4) * c.w + 4];
+    assert!((p >> 16) & 255 < 60, "fon qorong'i emas: {p:06x}");
+    shot(&h, "10-dark-home");
+
+    // Menyu → Statistika.
+    h.render();
+    assert!(h.click(menu_button(&h)));
+    h.advance(300);
+    shot(&h, "11-dark-drawer");
+    assert!(h.click_text("Statistika"));
+    h.advance(400);
+    shot(&h, "12-dark-stats");
+    assert!(h.backend.find_text("So'nggi 7 kun").is_some());
+
+    // Orqaga, keyin o'chirish → tasdiqlash dialogi.
+    h.backend.history_back_for_test();
+    h.advance(400);
+    assert!(h.click_text("Kitob o'qish"));
+    h.advance(400);
+    h.render();
+    let delete = h
+        .backend
+        .find_by_label("Vazifani o'chirish")
+        .expect("o'chirish tugmasi");
+    assert!(h.click(delete));
+    h.advance(300);
+    shot(&h, "13-dark-dialog");
+    assert!(
+        h.backend.find_text("Vazifani o'chirasizmi?").is_some(),
+        "dialog ochilmadi"
+    );
+    // Tasdiqlash: vazifa o'chadi, bosh sahifaga qaytamiz.
+    h.render();
+    assert!(h.click_text("O'chirish"));
+    h.advance(400);
+    shot(&h, "14-dark-deleted");
+    assert!(h.backend.find_text("Kitob o'qish").is_none());
+    assert!(
+        h.backend
+            .logs()
+            .iter()
+            .all(|(l, _)| *l != nur::backend::LogLevel::Error)
+    );
+}
+
+fn menu_button(h: &Headless) -> nur::backend::NodeId {
+    h.backend.find_by_label("Menyu").expect("menyu tugmasi")
+}

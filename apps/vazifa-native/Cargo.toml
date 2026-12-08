@@ -1,0 +1,15 @@
+[package]
+name = "vazifa-native"
+description = "Vazifa ilovasi — native oynada (nur-native orqali)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+nur.workspace = true
+nur-native.workspace = true
+vazifa.workspace = true
+
+[lints]
+workspace = true

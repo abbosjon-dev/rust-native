@@ -4,8 +4,9 @@
 `crates/nur/Cargo.toml` dagi `[dependencies]` bo'limi bo'sh. Reaktivlik, ko'rinish
 qurish, komponentlar, mavzu va platforma qatlami — hammasi shu repoda.
 
-Rust kodi mashina kodiga kompilyatsiya qilinadi. Hozir birinchi platforma — **Web**
-(WebAssembly). Arxitektura boshqa OS'lar uchun ham tayyorlangan (pastda).
+Rust kodi mashina kodiga kompilyatsiya qilinadi. Platformalar: **Web** (WebAssembly) va
+**native Linux oynasi** (prototip, brauzersiz — o'z CSS, layout, shrift va rasterizatori
+bilan, pastda). Ilova kodi ikkalasida ham bir xil.
 
 | Web (yorug') | Web (qorong'i) | Telefon |
 |---|---|---|
@@ -397,7 +398,7 @@ Qatlamlar qat'iy ajratilgan:
                                          │
                                reactive (signal/effect)
                                          │  Backend trait
-  platforma           web.rs (WASM)   mock.rs (test)   …kelajakda native
+  platforma           web.rs (WASM)   mock.rs (test)   nur-native (X11)
 ```
 
 ### Boshqa OS'larga yo'l
@@ -410,8 +411,60 @@ qo'shish uchun shu traitni amalga oshirish kifoya. Ilova kodi va UI tizimi o'zga
 |---|---|---|
 | Web (WASM) | ✅ ishlaydi | — |
 | Test / SSR | ✅ `mock` backend | — |
-| Windows / macOS / Linux | ⏳ | o'z layout + GPU renderer (`wgpu`) yoki tizim webview'i |
+| Linux (X11) | 🧪 prototip — `nur-native` | animatsiyalar, Wayland, GPU |
+| Windows / macOS | ⏳ | `nur-native` renderer + Win32 / Cocoa oynasi |
 | Android / iOS | ⏳ | xuddi shu renderer + platforma oynasi/kiritish |
+
+## Native backend (`crates/nur-native`) — prototip
+
+Brauzer ham, webview ham yo'q. Tashqi kutubxona ham yo'q (faqat `std`). Ilova
+(`vazifa::app`) va butun Nur UI o'zgarmasdan, haqiqiy Linux oynasida ishlaydi:
+
+```bash
+cargo run -p vazifa-native --release              # X11 oyna
+cargo run -p vazifa-native --release -- --png a.png   # bitta kadrni PNG ga
+```
+
+| Yorug' | Qorong'i | Vazifa sahifasi | Statistika | Dialog |
+|---|---|---|---|---|
+| ![](docs/native-light.png) | ![](docs/native-dark.png) | ![](docs/native-task.png) | ![](docs/native-stats.png) | ![](docs/native-dialog.png) |
+
+Barcha rasmlar native rendererda chizilgan (`apps/vazifa-native/tests/native.rs`).
+
+Nur `Backend` traitini amalga oshiradi va brauzerning kerakli qismini o'zi bajaradi:
+
+```
+crates/nur-native/src/
+├── dom.rs      element daraxti (atribut, xossa, inline uslub, tinglovchilar)
+├── css.rs      Nur mavzusining HAQIQIY CSS'ini o'qiydi: selektorlar, specificity,
+│               !important, @media (qorong'i rejim, kenglik), psevdo-klasslar
+├── style.rs    hisoblangan uslub: var(), calc/min/max/clamp, color-mix,
+│               linear-gradient, box-shadow, SVG ikonkalar (data URL)
+├── layout.rs   block, flex (grow/shrink/wrap/align/justify/auto margin), grid
+│               (oddiy), absolute/fixed, matnni qatorlarga bo'lish, ellipsis
+├── font.rs     TrueType o'quvchi (cmap 4/12, glyf, composite) + glif keshi
+├── raster.rs   anti-aliasing'li rasterizator: path, egri chiziqlar, stroke,
+│               yumaloq to'rtburchak, blur soyalar, gradient, kesish maskasi
+├── svg.rs      SVG path (`d`) — ikonkalar uchun, yoylar bilan
+├── render.rs   uslub → layout daraxti → chizish, z-index qatlamlari, hit-test
+├── png.rs      PNG yozuvchi (deflate) — testlar va `--png` uchun
+├── x11.rs      X11 protokoli to'g'ridan-to'g'ri socket orqali (libX11 siz)
+└── lib.rs      NativeBackend: voqealar (bubbling, fokus, Tab, label, checkbox,
+                dblclick, sudrash, g'ildirak), taymerlar, ombor, tarix; Headless
+```
+
+Sozlamalar (muhit o'zgaruvchilari): `NUR_SCALE=2` (HiDPI), `NUR_DARK=1`,
+`NUR_FONT` / `NUR_FONT_BOLD` (shrift fayli), `NUR_UTC_OFFSET` (soat), `NUR_DUMP=1`
+(layout daraxtini chiqarish), `NUR_DEBUG=1` (voqealar va kadr vaqti).
+Ma'lumotlar `~/.local/share/nur/<ilova>/` da, yuklab olingan fayllar `~/Downloads` da.
+
+`Headless` — oynasiz rejim: sinovlarda haqiqiy layout va chizish bilan bosish,
+yozish va skrinshot (`NUR_SHOTS=papka cargo test -p vazifa-native`).
+
+**Hozircha yo'q** (prototip): animatsiya va transition'lar; `::before`/`::after`;
+`<select>` ochiladigan ro'yxat o'rniga variantlarni aylantiradi; slayder tutqichi;
+murakkab matn (RTL, ligatura, emoji); faqat X11 (Wayland — XWayland orqali);
+har kadrda to'liq qayta layout (birinchi kadr ~70 ms, keyingilari tezroq).
 
 ## Sifat
 
