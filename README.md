@@ -563,6 +563,10 @@ o'chiradi). Klaviatura: ↑/↓ — 40 px, Bo'shliq / Shift+Bo'shliq va PageDown
 sahifa, Home/End — boshi/oxiri (fokus matn maydonida emas va element tugmalarni o'zi
 ishlatmasa — masalan, yorliqlar yoki tartiblash tutqichi).
 
+Masshtab brauzerdagidek: Ctrl+= / Ctrl+- / Ctrl+0 (raqamlar paneli ham) va Ctrl+g'ildirak,
+50%–300% bosqichlari; sahifa yangi kenglikka qayta joylashadi, tanlov saqlanib qoladi
+(`nur-zoom`).
+
 Sichqonchaning yon tugmalari (X11 8/9, Wayland `BTN_SIDE`/`BTN_EXTRA`) brauzerdagidek
 tarixda orqaga va oldinga o'tadi: `Navigator` oldinga o'tilgan nomli sahifani qayta quradi.
 

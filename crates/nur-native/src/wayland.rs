@@ -1454,6 +1454,10 @@ impl Window for Wl {
         self.mods & 1 != 0
     }
 
+    fn ctrl_held(&self) -> bool {
+        self.mods & 4 != 0
+    }
+
     fn set_title(&mut self, title: &str) -> io::Result<()> {
         if self.bar.title != title {
             self.send(Msg::new(self.toplevel, 2).s(title))?; // set_title

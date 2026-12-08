@@ -7,6 +7,8 @@
 use std::io;
 use std::time::{Duration, Instant};
 
+use nur::backend::Backend;
+
 use crate::NativeBackend;
 use crate::font::Fonts;
 use crate::raster::Canvas;
@@ -80,6 +82,11 @@ pub trait Window {
         false
     }
 
+    /// Oxirgi sichqoncha tugmasi/g'ildiragida Ctrl bosilganmi (Ctrl+g'ildirak — masshtab).
+    fn ctrl_held(&self) -> bool {
+        false
+    }
+
     fn set_cursor(&mut self, _cursor: Cursor) -> io::Result<()> {
         Ok(())
     }
@@ -99,6 +106,59 @@ fn union(a: Option<Region>, b: Region) -> Region {
     }
 }
 
+/// Brauzerdagi masshtab bosqichlari (Ctrl+= / Ctrl+-).
+const ZOOMS: [f32; 13] = [
+    0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+];
+
+/// Joriy masshtabdan `dir` bosqich (0 — asl holiga).
+fn zoom_step(zoom: f32, dir: i32) -> f32 {
+    let i = ZOOMS
+        .iter()
+        .position(|z| (z - zoom).abs() < 0.001)
+        .unwrap_or(5) as i32;
+    match dir {
+        0 => 1.0,
+        d => ZOOMS[(i + d).clamp(0, ZOOMS.len() as i32 - 1) as usize],
+    }
+}
+
+/// Ctrl bilan bosilgan masshtab tugmasi: +1, -1 yoki 0 (asl holi).
+fn zoom_key(keysym: u32) -> Option<i32> {
+    match keysym {
+        0x3d | 0x2b | 0xffab => Some(1),  // = + KP_Add
+        0x2d | 0x5f | 0xffad => Some(-1), // - _ KP_Subtract
+        0x30 | 0xffb0 => Some(0),         // 0 KP_0
+        _ => None,
+    }
+}
+
+const ZOOM_KEY: &str = "nur-zoom";
+
+/// Masshtabni `to` ga o'zgartiradi: ko'rinish sohasi CSS px da qayta hisoblanadi,
+/// tanlov saqlanadi. Yangi `k` (o'zgarmasa — `None`).
+fn rezoom(
+    backend: &NativeBackend,
+    base: f32,
+    zoom: &mut f32,
+    size: Option<(u32, u32)>,
+    to: f32,
+) -> Option<f32> {
+    if (to - *zoom).abs() < 0.001 {
+        return None;
+    }
+    // Oyna o'lchami (px): oxirgi Resize'dan, bo'lmasa joriy ko'rinishdan.
+    let (vw, vh) = backend.viewport();
+    let old = base * *zoom;
+    let (w, h) = size.map_or((vw * old, vh * old), |(w, h)| (w as f32, h as f32));
+    *zoom = to;
+    let k = base * to;
+    backend.set_scale(k);
+    backend.set_viewport(w / k, h / k);
+    Backend::storage_set(backend, ZOOM_KEY, &to.to_string());
+    Some(k)
+}
+
 /// Keysym → `NativeBackend::key` chaqiruvi.
 fn key(backend: &NativeBackend, keysym: u32, shift: bool, ctrl: bool) {
     if let Some(name) = crate::x11::key_name(keysym) {
@@ -113,7 +173,17 @@ fn key(backend: &NativeBackend, keysym: u32, shift: bool, ctrl: bool) {
 pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) -> io::Result<()> {
     // Ilova masshtabi (`NUR_SCALE`) × ekran zichligi (Wayland xabar qiladi).
     let base = backend.scale();
-    let mut k = base;
+    // Ekran zichligi (kompozitor) va foydalanuvchi masshtabi (Ctrl+= / Ctrl+-).
+    let mut density = 1.0;
+    let mut zoom = Backend::storage_get(backend, ZOOM_KEY)
+        .and_then(|z| z.parse::<f32>().ok())
+        .filter(|z| ZOOMS.iter().any(|x| (x - z).abs() < 0.001))
+        .unwrap_or(1.0);
+    let mut k = base * zoom;
+    if zoom != 1.0 {
+        backend.set_scale(k);
+    }
+
     let start = Instant::now();
     let mut frame: Option<Canvas> = None;
     let mut frame_at = Instant::now();
@@ -177,8 +247,18 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                 WinEvent::Context(x, y) => {
                     backend.context_menu(x / k, y / k);
                 }
+                WinEvent::Wheel(_, _, dy) if win.ctrl_held() => {
+                    let to = zoom_step(zoom, if dy < 0.0 { 1 } else { -1 });
+                    k = rezoom(backend, base * density, &mut zoom, size, to).unwrap_or(k);
+                }
                 WinEvent::Wheel(x, y, dy) => backend.wheel(x / k, y / k, dy),
                 WinEvent::Leave => backend.pointer_leave(),
+                WinEvent::Key {
+                    keysym, ctrl: true, ..
+                } if zoom_key(keysym).is_some() => {
+                    let to = zoom_step(zoom, zoom_key(keysym).unwrap_or(0));
+                    k = rezoom(backend, base * density, &mut zoom, size, to).unwrap_or(k);
+                }
                 WinEvent::Key {
                     keysym,
                     shift,
@@ -186,7 +266,8 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                 } => key(backend, keysym, shift, ctrl),
                 WinEvent::Paste(text) => backend.paste_text(&text),
                 WinEvent::Scale(s) => {
-                    k = base * s;
+                    density = s;
+                    k = base * s * zoom;
                     backend.set_scale(k);
                     size = None;
                 }
@@ -315,5 +396,27 @@ impl Window for crate::x11::Conn {
 
     fn shift_held(&self) -> bool {
         self.button_state & 1 != 0
+    }
+
+    fn ctrl_held(&self) -> bool {
+        self.button_state & 4 != 0
+    }
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::*;
+
+    #[test]
+    fn zoom_levels() {
+        assert_eq!(zoom_step(1.0, 1), 1.1);
+        assert_eq!(zoom_step(1.0, -1), 0.9);
+        assert_eq!(zoom_step(3.0, 1), 3.0, "eng katta");
+        assert_eq!(zoom_step(0.5, -1), 0.5, "eng kichik");
+        assert_eq!(zoom_step(2.5, 0), 1.0);
+        assert_eq!(zoom_key(0x3d), Some(1));
+        assert_eq!(zoom_key(0xffad), Some(-1));
+        assert_eq!(zoom_key(0x30), Some(0));
+        assert_eq!(zoom_key(0x61), None);
     }
 }

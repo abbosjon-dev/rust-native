@@ -386,6 +386,11 @@ impl NativeBackend {
         self.st.borrow_mut().today = Some(date.to_owned());
     }
 
+    /// Ko'rinish sohasi (CSS px).
+    pub fn viewport(&self) -> (f32, f32) {
+        self.st.borrow().viewport
+    }
+
     pub fn set_viewport(&self, w: f32, h: f32) {
         let mut st = self.st.borrow_mut();
         st.viewport = (w, h);
