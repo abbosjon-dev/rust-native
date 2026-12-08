@@ -97,7 +97,17 @@ pub enum Align {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Len {
     Auto,
-    Val { px: f32, pct: f32 },
+    Val {
+        px: f32,
+        pct: f32,
+    },
+    /// `min()`/`max()`/`clamp()` foiz bilan: `max(lo, min(val, hi))` — har biri
+    /// (px, foiz); asos ma'lum bo'lganda hisoblanadi.
+    Clamp {
+        lo: (f32, f32),
+        val: (f32, f32),
+        hi: (f32, f32),
+    },
 }
 
 impl Len {
@@ -108,9 +118,11 @@ impl Len {
     }
 
     pub fn resolve(self, base: f32) -> Option<f32> {
+        let at = |(px, pct): (f32, f32)| px + pct * base / 100.0;
         match self {
             Len::Auto => None,
-            Len::Val { px, pct } => Some(px + pct * base / 100.0),
+            Len::Val { px, pct } => Some(at((px, pct))),
+            Len::Clamp { lo, val, hi } => Some(at(val).min(at(hi)).max(at(lo))),
         }
     }
 
@@ -118,7 +130,10 @@ impl Len {
     pub fn resolve_opt(self, base: Option<f32>) -> Option<f32> {
         match (self, base) {
             (Len::Val { px, pct: 0.0 }, _) => Some(px),
-            (Len::Val { .. }, Some(b)) => self.resolve(b),
+            (Len::Clamp { lo, val, hi }, None) if lo.1 == 0.0 && val.1 == 0.0 && hi.1 == 0.0 => {
+                self.resolve(0.0)
+            }
+            (Len::Val { .. } | Len::Clamp { .. }, Some(b)) => self.resolve(b),
             _ => None,
         }
     }
@@ -324,6 +339,13 @@ fn set_radius(s: &mut Style, i: usize, l: Len) {
             s.radius[i] = px;
             s.radius_px[i] = px;
             s.radius_pct[i] = pct;
+        }
+        // Radiusda `min()/max()` — px qismi (foiz asosi noma'lum).
+        Len::Clamp { .. } => {
+            let px = l.resolve(0.0).unwrap_or(0.0);
+            s.radius[i] = px;
+            s.radius_px[i] = px;
+            s.radius_pct[i] = 0.0;
         }
         Len::Auto => {
             s.radius[i] = 0.0;
@@ -2747,15 +2769,57 @@ pub fn parse_len(v: &str, fs: f32, env: Env) -> Len {
                 .into_iter()
                 .map(|p| parse_len(p, fs, env))
                 .collect();
-            if f == "clamp(" && parts.len() == 3 {
-                return parts[1];
+            let pair = |l: Len| match l {
+                Len::Val { px, pct } => Some((px, pct)),
+                _ => None,
+            };
+            const NONE_LO: (f32, f32) = (f32::MIN, 0.0);
+            const NONE_HI: (f32, f32) = (f32::MAX, 0.0);
+            if f == "clamp(" {
+                return match parts.as_slice() {
+                    [a, b, c] => match (pair(*a), pair(*b), pair(*c)) {
+                        (Some(lo), Some(val), Some(hi)) => Len::Clamp { lo, val, hi },
+                        _ => parts[1],
+                    },
+                    _ => Len::Auto,
+                };
             }
-            // Foizlar bo'lsa birinchisini olamiz (asos hali noma'lum).
+            // Foizlar bo'lsa — kechiktirilgan hisob: px qismlari bittaga yig'iladi.
             if parts
                 .iter()
-                .any(|p| matches!(p, Len::Val { pct, .. } if *pct != 0.0))
+                .any(|p| !matches!(p, Len::Val { pct, .. } if *pct == 0.0))
             {
-                return parts.first().copied().unwrap_or(Len::Auto);
+                let mut fixed: Option<f32> = None;
+                let mut rel: Vec<(f32, f32)> = Vec::new();
+                for p in &parts {
+                    match pair(*p) {
+                        Some((px, 0.0)) => {
+                            fixed = Some(
+                                fixed.map_or(px, |f| if pick_max { f.max(px) } else { f.min(px) }),
+                            );
+                        }
+                        Some(v) => rel.push(v),
+                        None => return parts.first().copied().unwrap_or(Len::Auto),
+                    }
+                }
+                let mut items: Vec<(f32, f32)> = rel;
+                if let Some(f) = fixed {
+                    items.push((f, 0.0));
+                }
+                return match items.as_slice() {
+                    [a] => Len::Val { px: a.0, pct: a.1 },
+                    [a, b] if pick_max => Len::Clamp {
+                        lo: *a,
+                        val: *b,
+                        hi: NONE_HI,
+                    },
+                    [a, b] => Len::Clamp {
+                        lo: NONE_LO,
+                        val: *a,
+                        hi: *b,
+                    },
+                    _ => parts.first().copied().unwrap_or(Len::Auto),
+                };
             }
             let px = parts.iter().filter_map(|p| p.resolve(0.0));
             let r = if pick_max {
