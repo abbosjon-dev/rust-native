@@ -4,8 +4,13 @@ use nur::el;
 use nur_native::{Headless, Options};
 
 fn start() -> Option<Headless> {
-    let h = Headless::new(&Options::new("t").ephemeral().size(300, 200), || {
+    start_with(false)
+}
+
+fn start_with(no_bar: bool) -> Option<Headless> {
+    let h = Headless::new(&Options::new("t").ephemeral().size(300, 200), move || {
         let mut row = el("div")
+            .style("scrollbar-width", if no_bar { "none" } else { "auto" })
             .attr("id", "row")
             .style("display", "flex")
             .style("overflow-x", "auto")
@@ -76,4 +81,42 @@ fn tab_focus_reveals_hidden_button() {
         h.render();
     }
     assert_eq!(b.scroll_x_of(row), 0.0);
+}
+
+#[test]
+fn horizontal_scrollbar_drag_and_hidden() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    let row = b.find_by_attr("id", "row").expect("qator");
+    let v = b.rect_of(row).expect("qator");
+    let (x, y) = (v.x + 10.0, v.y + v.h - 4.0);
+    b.pointer_down(x, y);
+    b.pointer_move(x + 50.0, y);
+    b.pointer_up(x + 50.0, y);
+    h.render();
+    // Trek 200-14=186, tutqich 186·200/540 ≈ 69 → nisbat 340/117 ≈ 2.9.
+    let off = b.scroll_x_of(row);
+    assert!(
+        (off - 50.0 * 340.0 / (186.0 - 186.0 * 200.0 / 540.0)).abs() < 2.0,
+        "{off}"
+    );
+    assert_eq!(b.focused(), None, "chiziq bosilishi tugmaga o'tmaydi");
+    if let Ok(dir) = std::env::var("NUR_SHOTS") {
+        b.pointer_move(x + 50.0, y);
+        h.render();
+        h.save_png(&format!("{dir}/scroll-x.png")).unwrap();
+    }
+
+    // scrollbar-width: none — chiziq yo'q, bosish tugmaga tushadi.
+    let Some(h) = start_with(true) else { return };
+    let b = &h.backend;
+    let row = b.find_by_attr("id", "row").expect("qator");
+    let v = b.rect_of(row).expect("qator");
+    let (x, y) = (v.x + 10.0, v.y + v.h - 4.0);
+    b.pointer_down(x, y);
+    b.pointer_move(x + 50.0, y);
+    b.pointer_up(x + 50.0, y);
+    assert_eq!(b.scroll_x_of(row), 0.0);
+    b.wheel_x(x, y, 30.0);
+    assert_eq!(b.scroll_x_of(row), 30.0, "aylanish baribir ishlaydi");
 }

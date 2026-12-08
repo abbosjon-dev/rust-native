@@ -201,6 +201,8 @@ pub struct Style {
     pub scroll: bool,
     /// `overflow-x: auto | scroll` — gorizontal aylanadi.
     pub scroll_x: bool,
+    /// `scrollbar-width: none`.
+    pub no_scrollbar: bool,
     pub hidden: bool,
     pub pointer_events: bool,
     /// Meros qilinadi.
@@ -309,6 +311,7 @@ impl Style {
             overflow_clip: false,
             scroll: false,
             scroll_x: false,
+            no_scrollbar: false,
             hidden: false,
             pointer_events: true,
             cursor: Cursor::Auto,
@@ -699,6 +702,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "opacity" => s.opacity = number_or_pct(v).unwrap_or(1.0),
+        "scrollbar-width" => s.no_scrollbar = v == "none",
         "resize" => s.resize_y = matches!(v, "vertical" | "both" | "block"),
         "backdrop-filter" | "-webkit-backdrop-filter" => {
             s.backdrop_blur = v

@@ -553,7 +553,8 @@ yoziladi (kursor ↕, fokus o'zgarmaydi).
 Gorizontal aylantirish: `overflow-x: auto` elementlar Shift + g'ildirak, gorizontal
 g'ildirak (X11 6/7 tugmalari) va touchpad (Wayland 1-o'q) bilan suriladi. Tab bilan
 fokus o'tganda element ko'rinishga olib kelinadi (`scrollIntoView` "nearest" kabi —
-ham vertikal, ham gorizontal).
+ham vertikal, ham gorizontal). Gorizontal aylanuvchilarda pastki chetda ham ingichka chiziq
+chiziladi (sudrash, trekni bosish); `scrollbar-width: none` chiziqni yashiradi.
 
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,

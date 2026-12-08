@@ -158,7 +158,9 @@ struct St {
     /// (tugun, boshlang'ich y, boshlang'ich siljish, px → siljish nisbati).
     scrollbars: Vec<Scrollbar>,
     scrollbar_hover: Option<NodeId>,
-    scrollbar_drag: Option<(NodeId, f32, f32, f32)>,
+    scrollbar_drag: Option<(NodeId, bool, f32, f32, f32)>,
+    /// `scrollbar-width: none` — aylanadi, lekin chiziq chizilmaydi.
+    no_bars: std::collections::HashSet<NodeId>,
     /// Maslahat yorlig'i (`title`): element, ustiga kelingan vaqt, ko'rinadimi.
     tooltip: Option<(NodeId, u64, bool)>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
@@ -329,6 +331,7 @@ impl NativeBackend {
                 scrollbars: Vec::new(),
                 scrollbar_hover: None,
                 scrollbar_drag: None,
+                no_bars: Default::default(),
                 tooltip: None,
                 tip_suppressed: None,
                 autoscroll: None,
@@ -541,6 +544,8 @@ impl NativeBackend {
         st.extents = extents;
         let mut extents_x = HashMap::new();
         collect_extents_x(&root, &mut extents_x);
+        st.no_bars.clear();
+        collect_no_bars(&root, &mut st.no_bars);
         for (node, off) in st.scroll_x.iter_mut() {
             let max = extents_x.get(node).map_or(0.0, |(c, v)| (c - v).max(0.0));
             *off = off.clamp(0.0, max);
@@ -601,19 +606,33 @@ impl NativeBackend {
             st.popup = None;
         }
         // Aylantirish chiziqlari: kontent sig'maydigan har bir element ustida.
-        let mut bars: Vec<Scrollbar> = st
-            .extents
+        let axes = [
+            (&st.extents, &st.scroll, false),
+            (&st.extents_x, &st.scroll_x, true),
+        ];
+        let mut bars: Vec<Scrollbar> = axes
             .iter()
-            .filter(|(_, (c, v))| *c > *v + 0.5)
-            .filter_map(|(&node, &(content, view))| {
-                let (rect, clip) = if node == st.html {
-                    (viewport, None)
-                } else {
-                    let h = hits.iter().rev().find(|h| h.node == node)?;
-                    (h.rect, Some(h.clip))
-                };
-                let off = st.scroll.get(&node).copied().unwrap_or(0.0);
-                Some(Scrollbar::new(node, rect, clip, content, view, off))
+            .flat_map(|&(extents, offsets, horizontal)| {
+                extents
+                    .iter()
+                    .filter(|(n, (c, v))| *c > *v + 0.5 && !st.no_bars.contains(n))
+                    .filter_map(|(&node, &(content, view))| {
+                        let (rect, clip) = if node == st.html {
+                            (viewport, None)
+                        } else {
+                            let h = hits.iter().rev().find(|h| h.node == node)?;
+                            (h.rect, Some(h.clip))
+                        };
+                        let off = offsets.get(&node).copied().unwrap_or(0.0);
+                        Some(Scrollbar::new(
+                            node,
+                            rect,
+                            clip,
+                            (content, view, off),
+                            horizontal,
+                        ))
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect();
         // Ichkilar (kichikroq) ustida chiziladi va birinchi ushlanadi.
@@ -768,11 +787,17 @@ impl NativeBackend {
         // Aylantirish chizig'i: sudrash va ustiga kelish.
         {
             let mut st = self.st.borrow_mut();
-            if let Some((node, y0, off0, ratio)) = st.scrollbar_drag {
-                st.scroll_goal.remove(&node);
-                let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
-                st.scroll
-                    .insert(node, (off0 + (y - y0) * ratio).clamp(0.0, max));
+            if let Some((node, horizontal, m0, off0, ratio)) = st.scrollbar_drag {
+                let st = &mut *st;
+                let m = if horizontal { x } else { y };
+                let (extents, offsets) = if horizontal {
+                    (&st.extents_x, &mut st.scroll_x)
+                } else {
+                    st.scroll_goal.remove(&node);
+                    (&st.extents, &mut st.scroll)
+                };
+                let max = extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
+                offsets.insert(node, (off0 + (m - m0) * ratio).clamp(0.0, max));
                 st.dirty = true;
                 return;
             }
@@ -872,13 +897,19 @@ impl NativeBackend {
                 .find(|b| b.hit_track(x, y))
                 .copied();
             if let Some(bar) = bar {
-                let off = st.scroll.get(&bar.node).copied().unwrap_or(0.0);
-                if bar.hit_thumb(y) {
-                    st.scrollbar_drag = Some((bar.node, y, off, bar.ratio()));
+                let m = bar.along(x, y);
+                let offsets = if bar.horizontal {
+                    &mut st.scroll_x
                 } else {
-                    let step = bar.view * 0.9 * if y < bar.thumb_y { -1.0 } else { 1.0 };
+                    &mut st.scroll
+                };
+                let off = offsets.get(&bar.node).copied().unwrap_or(0.0);
+                if bar.hit_thumb(m) {
+                    st.scrollbar_drag = Some((bar.node, bar.horizontal, m, off, bar.ratio()));
+                } else {
+                    let step = bar.view * 0.9 * if m < bar.thumb_y { -1.0 } else { 1.0 };
                     let max = bar.content - bar.view;
-                    st.scroll.insert(bar.node, (off + step).clamp(0.0, max));
+                    offsets.insert(bar.node, (off + step).clamp(0.0, max));
                 }
                 st.dirty = true;
                 return;
@@ -3130,6 +3161,8 @@ struct EditHistory {
 #[derive(Clone, Copy, Debug)]
 struct Scrollbar {
     node: NodeId,
+    /// Gorizontal chiziq (pastki chetda): "o'ng/yuqori/balandlik" — o'qlar almashgan holda.
+    horizontal: bool,
     /// Trek: x (o'ng chet), yuqori, balandlik.
     right: f32,
     top: f32,
@@ -3148,15 +3181,30 @@ impl Scrollbar {
         node: NodeId,
         rect: Rect,
         clip: Option<raster::Clip>,
-        content: f32,
-        view: f32,
-        off: f32,
+        (content, view, off): (f32, f32, f32),
+        horizontal: bool,
     ) -> Scrollbar {
-        let (top, track_h) = (rect.y + 3.0, (rect.h - 6.0).max(0.0));
+        // Gorizontalda o'qlar almashadi: hisob bir xil.
+        let rect = if horizontal {
+            Rect {
+                x: rect.y,
+                y: rect.x,
+                w: rect.h,
+                h: rect.w,
+            }
+        } else {
+            rect
+        };
+        // Ikkala chiziq bo'lsa, burchakda to'qnashmasin.
+        let (top, track_h) = (
+            rect.y + 3.0,
+            (rect.h - if horizontal { 14.0 } else { 6.0 }).max(0.0),
+        );
         let thumb_h = (track_h * view / content).clamp(24.0_f32.min(track_h), track_h);
         let max = (content - view).max(1e-3);
         Scrollbar {
             node,
+            horizontal,
             right: rect.x + rect.w - 2.0,
             top,
             track_h,
@@ -3169,10 +3217,16 @@ impl Scrollbar {
     }
 
     fn hit_track(&self, x: f32, y: f32) -> bool {
+        let (x, y) = if self.horizontal { (y, x) } else { (x, y) };
         x >= self.right - Self::HIT
             && x <= self.right + 2.0
             && y >= self.top
             && y <= self.top + self.track_h
+    }
+
+    /// Chiziq bo'ylab koordinata (vertikalda y, gorizontalda x).
+    fn along(&self, x: f32, y: f32) -> f32 {
+        if self.horizontal { x } else { y }
     }
 
     fn hit_thumb(&self, y: f32) -> bool {
@@ -3189,10 +3243,13 @@ impl Scrollbar {
         let x = self.right - w;
         let clip = self.clip.unwrap_or(canvas.full()).intersect(canvas.full());
         // Fon yorqinligiga qarab: och fonda to'q, to'q fonda och tutqich.
-        let (cx, cy) = (
+        let (mut cx, mut cy) = (
             ((x + w / 2.0) * k) as usize,
             ((self.thumb_y + self.thumb_h / 2.0) * k) as usize,
         );
+        if self.horizontal {
+            std::mem::swap(&mut cx, &mut cy);
+        }
         let under = canvas
             .px
             .get(cy.min(canvas.h.saturating_sub(1)) * canvas.w + cx.min(canvas.w.saturating_sub(1)))
@@ -3208,15 +3265,24 @@ impl Scrollbar {
         };
         let alpha = if active { 0.5 } else { 0.3 };
         let mut p = raster::Path::new();
-        p.rounded_rect(
-            x * k,
-            self.thumb_y * k,
-            w * k,
-            self.thumb_h * k,
-            [w * k / 2.0; 4],
-            false,
-        );
+        let (mut rx, mut ry, mut rw, mut rh) = (x, self.thumb_y, w, self.thumb_h);
+        if self.horizontal {
+            (rx, ry, rw, rh) = (ry, rx, rh, rw);
+        }
+        p.rounded_rect(rx * k, ry * k, rw * k, rh * k, [w * k / 2.0; 4], false);
         canvas.fill_path(&p, ink.with_alpha(alpha), clip);
+    }
+}
+
+/// `scrollbar-width: none` bo'lgan aylanuvchi elementlar.
+fn collect_no_bars(b: &layout::LBox, out: &mut std::collections::HashSet<NodeId>) {
+    if b.style.no_scrollbar
+        && let Some(n) = b.node
+    {
+        out.insert(n);
+    }
+    for c in &b.children {
+        collect_no_bars(c, out);
     }
 }
 
