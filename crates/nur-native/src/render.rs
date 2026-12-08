@@ -117,7 +117,8 @@ impl Builder<'_> {
             "input" => {
                 let ty = dom.attr(id, "type").unwrap_or("text");
                 Some(match ty {
-                    "checkbox" | "radio" | "range" | "file" | "color" => Control::Plain,
+                    "range" => self.range_control(id, &style),
+                    "checkbox" | "radio" | "file" | "color" => Control::Plain,
                     _ => self.text_control(id, &style),
                 })
             }
@@ -147,6 +148,36 @@ impl Builder<'_> {
         let mut b = LBox::new(Some(id), style.clone(), kind_for(&style));
         b.children = self.children(id, &style, is_flex);
         b
+    }
+
+    fn range_control(&self, id: NodeId, style: &Style) -> Control {
+        let (min, max, _, value) = range_values(self.dom, id);
+        let part = |name: &str, default: &dyn Fn(&mut Style)| {
+            let decls = self.sheet.matching(self.state, id, Some(name));
+            let mut s = compute("div", &decls, &[], style, self.env);
+            if decls.is_empty() {
+                default(&mut s);
+            }
+            Rc::new(s)
+        };
+        // Mavzu bo'lmasa — oddiy ko'rinish.
+        let track = part("-webkit-slider-runnable-track", &|s| {
+            s.height = crate::style::Len::px(4.0);
+            s.radius = [2.0; 4];
+            s.gradient = Some((90.0, Color::rgb(0, 117, 255), Color::rgb(200, 200, 200)));
+        });
+        let thumb = part("-webkit-slider-thumb", &|s| {
+            s.width = crate::style::Len::px(16.0);
+            s.height = crate::style::Len::px(16.0);
+            s.radius = [8.0; 4];
+            s.bg = Color::rgb(0, 117, 255);
+        });
+        let fill = if max > min {
+            ((value - min) / (max - min)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Control::Range { fill, track, thumb }
     }
 
     fn text_control(&self, id: NodeId, style: &Style) -> Control {
@@ -345,6 +376,8 @@ pub struct Painter<'a> {
     /// Joriy transformatsiya (`scale`): piksel = css · k · s + o.
     pub xf: Xf,
     pub text_stops: Vec<TextStops>,
+    /// Slayderlar: tugun, tutqich markazining eng chap o'rni va yo'l uzunligi (CSS px).
+    pub ranges: Vec<(NodeId, f32, f32)>,
     /// Keyingi `paint_stack` chaqiruvida `rotate` e'tiborsiz (yashirin kanvasga
     /// chizilayotganda).
     pub no_rotate: bool,
@@ -352,6 +385,27 @@ pub struct Painter<'a> {
 
 /// Matn maydoni: tugun, matn boshi (CSS px) va belgi chegaralari.
 pub type TextStops = (NodeId, f32, Vec<f32>);
+
+/// Chizish natijasi: bosish maydonlari va boshqaruv elementlari geometriyasi.
+pub struct Painted {
+    pub hits: Vec<Hit>,
+    pub text_stops: Vec<TextStops>,
+    pub ranges: Vec<(NodeId, f32, f32)>,
+}
+
+/// `<input type=range>`: (min, max, qadam, qiymat).
+pub fn range_values(dom: &Dom, id: NodeId) -> (f32, f32, f32, f32) {
+    let num = |name: &str, default: f32| {
+        dom.prop(id, name)
+            .or_else(|| dom.attr(id, name))
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .unwrap_or(default)
+    };
+    let (min, max) = (num("min", 0.0), num("max", 100.0));
+    let step = num("step", 1.0).max(1e-6);
+    let value = num("value", (min + max) / 2.0).clamp(min, max.max(min));
+    (min, max, step, value)
+}
 
 /// Masshtab + siljish (piksellarda).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -495,12 +549,14 @@ impl Painter<'_> {
                 scroll: self.scroll,
                 xf: self.xf,
                 text_stops: Vec::new(),
+                ranges: Vec::new(),
                 no_rotate: true,
             };
             sub.paint_stack(b, lx, ly, px, py, full, opacity);
             if i == 0 {
                 hits = sub.hits;
                 stops = sub.text_stops;
+                self.ranges.extend(sub.ranges);
             }
         }
         // Aylanish markazi — element markazi (piksellarda).
@@ -846,6 +902,10 @@ impl Painter<'_> {
                 }
             }
             Control::Select(label) => (label.clone(), s.color, None),
+            Control::Range { fill, track, thumb } => {
+                self.paint_range(b, (x, y), *fill, track, thumb, clip, opacity);
+                return;
+            }
             Control::Plain => return,
         };
         let (shift, caret_px) = self.record_stops(b, x);
@@ -875,6 +935,94 @@ impl Painter<'_> {
             );
             self.canvas
                 .fill_path(&path, s.color.with_alpha(opacity), clip);
+        }
+    }
+
+    /// Slayder: trek (to'lgan qismi — gradientning birinchi rangi) va tutqich.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_range(
+        &mut self,
+        b: &LBox,
+        (x, y): (f32, f32),
+        fill: f32,
+        track: &Style,
+        thumb: &Style,
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let s = &b.style;
+        let p = s.padding.map(|v| v.or0(b.w));
+        let (cx, cw) = (
+            x + p[3] + s.border[3],
+            b.w - p[1] - p[3] - s.border[1] - s.border[3],
+        );
+        let mid = y + b.h / 2.0;
+        let tw = thumb.width.resolve(cw).unwrap_or(16.0);
+        let th = thumb.height.resolve(b.h).unwrap_or(tw);
+        let track_h = track.height.resolve(b.h).unwrap_or(4.0);
+        let (done, rest) = match track.gradient {
+            Some((_, a, c)) => (a, c),
+            None => (track.bg, track.bg),
+        };
+        // Tutqich markazi trek bo'ylab: chetlarda tutqichning yarmi qoladi.
+        let (x0, span) = (cx + tw / 2.0, (cw - tw).max(0.0));
+        let at = x0 + span * fill;
+        if let Some(node) = b.node {
+            self.ranges.push((node, x0, span));
+        }
+        let r = track.radius;
+        let ty = mid - track_h / 2.0;
+        let mut p = Path::new();
+        self.rrect(&mut p, cx, ty, cw, track_h, r, false);
+        self.canvas.fill_path(&p, rest.with_alpha(opacity), clip);
+        if at > cx {
+            let saved = self.canvas.clip_mask.take();
+            let mut p = Path::new();
+            self.rrect(&mut p, cx, ty, cw, track_h, r, false);
+            let part = clip.intersect(self.clip_of(cx, ty - 1.0, at - cx, track_h + 2.0));
+            self.canvas.fill_path(&p, done.with_alpha(opacity), part);
+            self.canvas.clip_mask = saved;
+        }
+        // Tutqich: soyalar (masalan, hover halqasi) va o'zi.
+        let (tx, tyy) = (at - tw / 2.0, mid - th / 2.0);
+        let radius = thumb.radius.map(|v| v.min(tw.min(th) / 2.0));
+        for sh in thumb.shadows.iter().rev().filter(|sh| !sh.inset) {
+            let g = sh.spread;
+            if g <= 0.0 && sh.blur <= 0.0 {
+                continue;
+            }
+            let mut p = Path::new();
+            self.rrect(
+                &mut p,
+                tx + sh.x - g,
+                tyy + sh.y - g,
+                tw + 2.0 * g,
+                th + 2.0 * g,
+                radius.map(|v| v + g),
+                false,
+            );
+            self.canvas
+                .fill_path(&p, sh.color.with_alpha(opacity), clip);
+        }
+        let mut p = Path::new();
+        self.rrect(&mut p, tx, tyy, tw, th, radius, false);
+        self.canvas
+            .fill_path(&p, thumb.bg.with_alpha(opacity), clip);
+        if thumb.border[0] > 0.0 {
+            let bw = thumb.border[0];
+            let mut p = Path::new();
+            self.rrect(&mut p, tx, tyy, tw, th, radius, false);
+            self.rrect(
+                &mut p,
+                tx + bw,
+                tyy + bw,
+                tw - 2.0 * bw,
+                th - 2.0 * bw,
+                radius.map(|v| (v - bw).max(0.0)),
+                true,
+            );
+            self.canvas
+                .fill_path(&p, thumb.border_color.with_alpha(opacity), clip);
         }
     }
 
@@ -1009,7 +1157,7 @@ pub fn paint(
     viewport: Rect,
     focus: Option<NodeId>,
     scroll: &HashMap<NodeId, f32>,
-) -> (Vec<Hit>, Vec<TextStops>) {
+) -> Painted {
     let mut p = Painter {
         canvas,
         fonts,
@@ -1019,10 +1167,15 @@ pub fn paint(
         scroll,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
+        ranges: Vec::new(),
         no_rotate: false,
     };
     p.paint_root(root, viewport);
-    (p.hits, p.text_stops)
+    Painted {
+        hits: p.hits,
+        text_stops: p.text_stops,
+        ranges: p.ranges,
+    }
 }
 
 /// Ochilgan `<select>` ro'yxati (brauzerdagi tizim popup'i o'rnida).
@@ -1053,6 +1206,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         scroll: &empty,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
+        ranges: Vec::new(),
         no_rotate: false,
     };
     let clip = p.canvas.full();

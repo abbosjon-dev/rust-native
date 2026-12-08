@@ -479,7 +479,11 @@ Matn maydonlarida kursor: ←/→, Home/End, Ctrl+←/→ (so'z bo'yicha), Backs
 masalan, faol yorliq ostidagi chiziq `scaleX` bilan o'sib chiqadi, tugma bosilganda
 biroz kichrayadi.
 
-**Hozircha yo'q** (prototip): matnni belgilash va nusxalash (clipboard); `skew`; slayder tutqichi;
+`<input type=range>` (`Slider`) tutqichi sichqoncha bilan sudraladi, klaviaturada
+←/→ (qadam), PageUp/PageDown (10%), Home/End bilan boshqariladi; trek va tutqich
+`::-webkit-slider-runnable-track`/`::-webkit-slider-thumb` uslublaridan chiziladi.
+
+**Hozircha yo'q** (prototip): matnni belgilash va nusxalash (clipboard); `skew`;
 murakkab matn (RTL, ligatura, emoji); faqat X11 (Wayland — XWayland orqali);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 

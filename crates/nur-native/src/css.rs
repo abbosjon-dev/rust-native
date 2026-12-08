@@ -155,7 +155,14 @@ impl Sheet {
                 };
                 if matches!(
                     selector.pseudo_element.as_deref(),
-                    Some(p) if !matches!(p, "placeholder" | "before" | "after")
+                    Some(p) if !matches!(
+                        p,
+                        "placeholder"
+                            | "before"
+                            | "after"
+                            | "-webkit-slider-thumb"
+                            | "-webkit-slider-runnable-track"
+                    )
                 ) {
                     continue;
                 }

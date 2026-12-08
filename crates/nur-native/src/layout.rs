@@ -48,6 +48,12 @@ pub enum Control {
     },
     /// `<select>`: tanlangan variant matni.
     Select(String),
+    /// `<input type=range>`: to'lgan ulush (0..1), trek va tutqich uslublari.
+    Range {
+        fill: f32,
+        track: std::rc::Rc<crate::style::Style>,
+        thumb: std::rc::Rc<crate::style::Style>,
+    },
     /// Checkbox, slider… — faqat CSS bilan chiziladi.
     Plain,
 }
@@ -328,6 +334,8 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
             }
         }
         Kind::Control(Control::Select(label)) => measure(ctx, label, s) + 24.0,
+        // Brauzerdagi standart kenglik.
+        Kind::Control(Control::Range { .. }) => 129.0,
         Kind::Control(Control::Plain) => 0.0,
         Kind::Block => flow(b)
             .map(|c| intrinsic(ctx, c, min) + outer_x(c))

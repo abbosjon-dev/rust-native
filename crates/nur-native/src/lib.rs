@@ -136,6 +136,9 @@ struct St {
     /// Fokusdagi matn maydonida kursor (belgi indeksi); `None` — oxirida.
     caret: Option<usize>,
     text_stops: Vec<render::TextStops>,
+    ranges: Vec<(NodeId, f32, f32)>,
+    /// Sudralayotgan slayder.
+    range_drag: Option<NodeId>,
 }
 
 /// Ochilgan `<select>` ro'yxati.
@@ -238,6 +241,8 @@ impl NativeBackend {
                 animating: false,
                 caret: None,
                 text_stops: Vec::new(),
+                ranges: Vec::new(),
+                range_drag: None,
             }),
         })
     }
@@ -372,9 +377,10 @@ impl NativeBackend {
         let bg = page_background(&root);
         let k = st.k;
         let mut canvas = Canvas::new((vw * k).round() as usize, (vh * k).round() as usize, bg);
-        let (hits, text_stops) =
-            render::paint(&root, fonts, &mut canvas, k, viewport, st.focus, &st.scroll);
-        st.text_stops = text_stops;
+        let painted = render::paint(&root, fonts, &mut canvas, k, viewport, st.focus, &st.scroll);
+        let hits = painted.hits;
+        st.text_stops = painted.text_stops;
+        st.ranges = painted.ranges;
         // Popup egasi ko'rinmay qolsa (sahifa almashdi) — yopiladi.
         if let Some(pop) = &st.popup
             && !hits.iter().any(|h| h.node == pop.select)
@@ -447,6 +453,11 @@ impl NativeBackend {
                 return;
             }
         }
+        let dragging = self.st.borrow().range_drag;
+        if let Some(r) = dragging {
+            self.range_to_x(r, x);
+            return;
+        }
         let target = self.hit(x, y);
         let capture = {
             let mut st = self.st.borrow_mut();
@@ -500,6 +511,18 @@ impl NativeBackend {
             st.dom.closest(target, |n| st.dom.is_focusable(n))
         };
         self.set_focus(focusable, false);
+        // Slayder: bosilgan joyga o'tadi va sudrash boshlanadi.
+        let is_range = {
+            let st = self.st.borrow();
+            st.dom.tag(target) == "input"
+                && st.dom.attr(target, "type") == Some("range")
+                && !st.dom.flag(target, "disabled")
+        };
+        if is_range {
+            self.st.borrow_mut().range_drag = Some(target);
+            self.range_to_x(target, x);
+            return;
+        }
         // Matn maydonida bosilgan joyga eng yaqin belgi chegarasiga kursor.
         {
             let mut st = self.st.borrow_mut();
@@ -549,6 +572,25 @@ impl NativeBackend {
     }
 
     pub fn pointer_up(&self, x: f32, y: f32) {
+        let dragged = self.st.borrow_mut().range_drag.take();
+        if let Some(r) = dragged {
+            {
+                let mut st = self.st.borrow_mut();
+                st.active = None;
+                st.pressed = None;
+                st.dirty = true;
+            }
+            let value = self.value_of(r);
+            self.fire(
+                r,
+                "change",
+                Event {
+                    value,
+                    ..Event::default()
+                },
+            );
+            return;
+        }
         let chosen = {
             let st = self.st.borrow();
             st.popup.as_ref().map(|p| p.item_at(x, y))
@@ -864,6 +906,35 @@ impl NativeBackend {
             }
             " " if kind == "checkbox" => self.activate(target),
             "Enter" | " " if kind == "select" => self.open_popup(target),
+            "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End" | "PageUp"
+            | "PageDown"
+                if kind == "range" =>
+            {
+                let (min, max, step, value) = {
+                    let st = self.st.borrow();
+                    render::range_values(&st.dom, target)
+                };
+                let big = ((max - min) / 10.0).max(step);
+                let next = match key {
+                    "ArrowLeft" | "ArrowDown" => value - step,
+                    "ArrowRight" | "ArrowUp" => value + step,
+                    "PageDown" => value - big,
+                    "PageUp" => value + big,
+                    "Home" => min,
+                    _ => max,
+                };
+                if self.set_range(target, next) {
+                    let value = self.value_of(target);
+                    self.fire(
+                        target,
+                        "change",
+                        Event {
+                            value,
+                            ..Event::default()
+                        },
+                    );
+                }
+            }
             "ArrowDown" | "ArrowUp" if kind == "select" => {
                 self.select_step(target, if key == "ArrowDown" { 1 } else { -1 });
             }
@@ -893,6 +964,54 @@ impl NativeBackend {
                 }
             }
         }
+    }
+
+    /// Slayderni x koordinataga mos qiymatga o'rnatadi.
+    fn range_to_x(&self, node: NodeId, x: f32) {
+        let (min, max, geom) = {
+            let st = self.st.borrow();
+            let (min, max, ..) = render::range_values(&st.dom, node);
+            let geom = st.ranges.iter().find(|r| r.0 == node).map(|r| (r.1, r.2));
+            (min, max, geom)
+        };
+        let Some((x0, span)) = geom else { return };
+        let t = if span > 0.0 {
+            ((x - x0) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.set_range(node, min + t * (max - min));
+    }
+
+    /// Qiymatni qadamga yaxlitlab o'rnatadi; o'zgargan bo'lsa `input` hodisasi.
+    fn set_range(&self, node: NodeId, raw: f32) -> bool {
+        let text = {
+            let mut st = self.st.borrow_mut();
+            let (min, max, step, value) = render::range_values(&st.dom, node);
+            let v = (min + ((raw - min) / step).round() * step).clamp(min, max.max(min));
+            if (v - value).abs() < step * 1e-3 && st.dom.prop(node, "value").is_some() {
+                return false;
+            }
+            let text = if step.fract() == 0.0 && min.fract() == 0.0 {
+                format!("{}", v.round() as i64)
+            } else {
+                format!("{v}")
+            };
+            if let Kind::Element { props, .. } = &mut st.dom.node_mut(node).kind {
+                props.insert("value".into(), text.clone());
+            }
+            st.dirty = true;
+            text
+        };
+        self.fire(
+            node,
+            "input",
+            Event {
+                value: text,
+                ..Event::default()
+            },
+        );
+        true
     }
 
     fn caret_in(&self, len: usize) -> usize {
@@ -1197,6 +1316,15 @@ impl NativeBackend {
             .find(|o| st.dom.prop(**o, "selected") == Some("true"))
             .or(options.first())
             .map(|o| st.dom.text_content(*o))
+    }
+
+    /// Teg bo'yicha birinchi ko'rinib turgan element (sinovlar uchun).
+    pub fn find_by_tag(&self, tag: &str) -> Option<NodeId> {
+        let st = self.st.borrow();
+        let mut all = Vec::new();
+        st.dom.walk(st.html, &mut all);
+        all.into_iter()
+            .find(|n| st.dom.tag(*n) == tag && st.hits.iter().any(|h| h.node == *n))
     }
 
     /// `aria-label` bo'yicha element (sinovlar uchun).
