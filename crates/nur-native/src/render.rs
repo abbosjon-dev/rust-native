@@ -33,6 +33,8 @@ pub struct Builder<'a> {
     pub caret: Option<usize>,
     /// Belgilash boshlangan nuqta (fokusdagi matn maydonida).
     pub anchor: Option<usize>,
+    /// Kursor miltillab, hozir ko'rinmaydi.
+    pub blink_off: bool,
 }
 
 enum Item {
@@ -239,6 +241,7 @@ impl Builder<'_> {
             placeholder_color,
             caret,
             selection,
+            blink_off: self.blink_off,
             rows: if dom.tag(id) == "textarea" {
                 dom.attr(id, "rows")
                     .and_then(|r| r.parse().ok())
@@ -1012,6 +1015,13 @@ impl Painter<'_> {
             self.paint_multiline(b, c, (cx, cy, cw, ch), inner, clip, opacity);
             return;
         }
+        let blink_off = matches!(
+            c,
+            Control::Text {
+                blink_off: true,
+                ..
+            }
+        );
         let (text, color, caret) = match c {
             Control::Text {
                 value,
@@ -1071,7 +1081,7 @@ impl Painter<'_> {
             opacity,
             inner,
         );
-        if let Some(px) = caret_px {
+        if let Some(px) = caret_px.filter(|_| !blink_off) {
             let caret_x = cx - shift + px;
             let mut path = Path::new();
             self.rrect(
@@ -1297,6 +1307,7 @@ impl Painter<'_> {
             placeholder_color,
             caret,
             selection,
+            blink_off,
             ..
         } = c
         else {
@@ -1371,7 +1382,7 @@ impl Painter<'_> {
                 }
             }
         }
-        if let Some((px, py)) = caret_at {
+        if let Some((px, py)) = caret_at.filter(|_| !blink_off) {
             let mut path = Path::new();
             self.rrect(
                 &mut path,

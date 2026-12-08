@@ -629,3 +629,45 @@ fn context_menu_in_text_field() {
     b.key("Escape", None, false, false);
     assert_eq!(b.popup_items(), None);
 }
+
+#[test]
+fn caret_blinks_and_rests_while_typing() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    h.settle();
+    b.type_text("Non");
+    h.render();
+    assert!(b.caret_drawn());
+    assert!(b.next_timer().is_some_and(|ms| ms <= 530));
+    h.advance(530);
+    assert!(b.is_dirty(), "miltillash qayta chizishni so'raydi");
+    h.render();
+    assert!(!b.caret_drawn());
+    // Yozish kursorni darhol yoqadi.
+    b.type_text("!");
+    h.render();
+    assert!(b.caret_drawn());
+    h.advance(530);
+    h.render();
+    assert!(!b.caret_drawn());
+    h.advance(530);
+    h.render();
+    assert!(b.caret_drawn());
+    // 10 s harakatsizlikdan keyin miltillash to'xtaydi (yonib turadi).
+    for _ in 0..20 {
+        h.advance(530);
+        h.render();
+    }
+    assert!(b.caret_drawn());
+    assert_eq!(b.next_timer(), None);
+    // Fokus yo'q — miltillash yo'q.
+    b.key("ArrowLeft", None, false, false);
+    h.render();
+    assert!(b.next_timer().is_some());
+    b.key("Tab", None, false, false);
+    h.render();
+    for _ in 0..3 {
+        h.advance(530);
+        assert!(!b.is_dirty());
+    }
+}

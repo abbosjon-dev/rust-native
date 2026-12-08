@@ -49,6 +49,8 @@ pub enum Control {
         selection: Option<(usize, usize, crate::raster::Color)>,
         /// `<textarea rows>`: ko'p qatorli maydon (0 — bir qatorli `input`).
         rows: u32,
+        /// Kursor miltillashining "o'chiq" yarmi: kursor chizilmaydi.
+        blink_off: bool,
     },
     /// `<select>`: tanlangan variant matni.
     Select(String),

@@ -526,6 +526,8 @@ xiralashgan soyalar keshlanadi.
 
 Matn maydonlarida kursor: ←/→, Home/End, Ctrl+←/→ (so'z bo'yicha), Backspace/Delete
 (Ctrl bilan — butun so'z), sichqoncha bilan bosilgan joyga kursor qo'yish.
+Kursor 530 ms da miltillaydi, yozish va siljishda darhol yonadi; 10 s harakatsizlikdan
+keyin yonib qoladi (ortiqcha qayta chizishsiz — GTK odaticha).
 Belgilash: Shift+strelkalar/Home/End, Ctrl+A, sichqoncha bilan sudrash, ikki marta
 bosish — so'z, uch marta — hammasi (rangi `::selection` dan). Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) —
 bekor qilish va qaytarish: ketma-ket yozilgan harflar bitta qadam (bo'shliq yoki 1 s

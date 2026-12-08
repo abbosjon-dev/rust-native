@@ -160,6 +160,10 @@ struct St {
     /// Fokusdagi maydonning oxirgi chizilgan holati (tugun, kursor, uzunlik):
     /// o'zgarsa, ko'p qatorli maydon kursorni ko'rinishga aylantiradi.
     follow_key: Option<(NodeId, Option<usize>, usize)>,
+    /// Kursor oxirgi marta siljigan vaqt (miltillash shundan hisoblanadi) va
+    /// oxirgi chizilgan holati.
+    blink_at: u64,
+    blink_drawn: bool,
     ranges: Vec<(NodeId, f32, f32)>,
     /// Sudralayotgan slayder.
     range_drag: Option<NodeId>,
@@ -293,6 +297,8 @@ impl NativeBackend {
                 tooltip: None,
                 tip_suppressed: None,
                 follow_key: None,
+                blink_at: 0,
+                blink_drawn: true,
                 ranges: Vec::new(),
                 range_drag: None,
                 anchor: None,
@@ -394,6 +400,7 @@ impl NativeBackend {
                 anim: None,
                 caret: None,
                 anchor: None,
+                blink_off: false,
             };
             let mut base = style::Style::initial();
             base.font_size = 16.0;
@@ -402,6 +409,14 @@ impl NativeBackend {
         let env = Env { root_font, ..env };
         let t0 = Instant::now();
         st.anim.borrow_mut().begin_frame(st.now);
+        // Kursor siljigan yoki matn o'zgargan — miltillash qaytadan (yonib) boshlanadi.
+        let moved = st.focus.map(|f| {
+            let len = st.dom.prop(f, "value").map_or(0, |v| v.chars().count());
+            (f, st.caret, len)
+        });
+        if moved.is_some() && moved != st.follow_key {
+            st.blink_at = st.now;
+        }
         let builder = Builder {
             dom: &st.dom,
             sheet: &st.sheet,
@@ -410,6 +425,7 @@ impl NativeBackend {
             anim: Some(&st.anim),
             caret: st.caret,
             anchor: st.anchor,
+            blink_off: !blink_on(st.now, st.blink_at),
         };
         let mut root = builder.build_root(st.html);
         let animating = {
@@ -452,6 +468,7 @@ impl NativeBackend {
         });
         let follow = key.filter(|k| st.follow_key != Some(*k)).map(|k| k.0);
         st.follow_key = key;
+        st.blink_drawn = blink_on(st.now, st.blink_at);
         let painted = render::paint(
             &root,
             fonts,
@@ -1951,6 +1968,11 @@ impl NativeBackend {
         }
     }
 
+    /// Oxirgi chizilgan kadrda kursor ko'rinadimi (miltillash; sinovlar uchun).
+    pub fn caret_drawn(&self) -> bool {
+        self.st.borrow().blink_drawn
+    }
+
     /// Ko'rinib turgan maslahat yorlig'i matni (sinovlar uchun).
     pub fn tooltip_text(&self) -> Option<String> {
         let st = self.st.borrow();
@@ -1967,6 +1989,13 @@ impl NativeBackend {
                 && st.now >= since + TIP_DELAY
             {
                 st.tooltip = Some((node, since, true));
+                st.dirty = true;
+            }
+            if st
+                .focus
+                .is_some_and(|f| st.text_stops.iter().any(|t| t.0 == f))
+                && blink_on(st.now, st.blink_at) != st.blink_drawn
+            {
                 st.dirty = true;
             }
         }
@@ -2010,10 +2039,18 @@ impl NativeBackend {
             .tooltip
             .filter(|t| !t.2)
             .map(|t| (t.1 + TIP_DELAY).saturating_sub(st.now));
+        let blink = st
+            .focus
+            .filter(|f| st.text_stops.iter().any(|t| t.0 == *f))
+            .and_then(|_| {
+                let since = st.now.saturating_sub(st.blink_at);
+                (since < BLINK_FOR).then(|| BLINK - since % BLINK)
+            });
         st.timers
             .iter()
             .map(|t| t.0.saturating_sub(st.now))
             .chain(tip)
+            .chain(blink)
             .min()
     }
 
@@ -2629,6 +2666,16 @@ fn mount<V: Widget>(backend: &Rc<NativeBackend>, app: impl FnOnce() -> V) {
 /// Oynasiz ishlatish: testlar, skrinshotlar, server tomonda rasm chizish.
 /// Kontekst menyusi bandlari — Ctrl bilan bosiladigan tugmalar.
 const MENU_KEYS: [&str; 4] = ["x", "c", "v", "a"];
+
+/// Kursor miltillashi: yarim davr va qancha vaqt miltillashi (keyin yonib turadi).
+const BLINK: u64 = 530;
+const BLINK_FOR: u64 = 10_000;
+
+/// Kursor `now` paytida ko'rinadimi (`at` — oxirgi siljish).
+fn blink_on(now: u64, at: u64) -> bool {
+    let since = now.saturating_sub(at);
+    since >= BLINK_FOR || (since / BLINK) % 2 == 0
+}
 
 /// Maslahat yorlig'i chiqquncha kutish (ms).
 const TIP_DELAY: u64 = 600;
