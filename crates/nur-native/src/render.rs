@@ -861,6 +861,18 @@ impl Painter<'_> {
     fn paint_box(&mut self, b: &LBox, x: f32, y: f32, clip: Clip, opacity: f32) {
         let s = &b.style;
         let (w, h) = (b.w, b.h);
+        // `backdrop-filter: blur()`: oldin chizilgan (orqadagi) tasvir xiralashadi.
+        if s.backdrop_blur > 0.0 && opacity > 0.0 {
+            let area = Clip {
+                x0: self.dx(x).floor() as i32,
+                y0: self.dy(y).floor() as i32,
+                x1: self.dx(x + w).ceil() as i32,
+                y1: self.dy(y + h).ceil() as i32,
+            }
+            .intersect(clip);
+            self.canvas
+                .blur_rect(area, s.backdrop_blur * self.km() * opacity.min(1.0));
+        }
         // Soyalar (tashqi): yoyiq (spread) aniq, xiralik (blur) — keshdagi niqob bilan.
         for sh in s.shadows.iter().rev().filter(|sh| !sh.inset) {
             let grow = sh.spread;

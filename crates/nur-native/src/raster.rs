@@ -697,6 +697,73 @@ fn box_pass(line: &mut [f32], r: usize, tmp: &mut [f32]) {
     line.copy_from_slice(&tmp[..n]);
 }
 
+/// Bitta qator ustida "box blur" (chetlar takrorlanadi), uchta kanal birga.
+/// `line` — `0x00RRGGBB` qiymatlar, `tmp` — kamida shuncha joy.
+fn box_row(line: &mut [u32], r: usize, tmp: &mut [u32]) {
+    let n = line.len();
+    if n == 0 {
+        return;
+    }
+    let d = (2 * r + 1) as u32;
+    let inv = (1u32 << 16) / d + 1;
+    let (mut sr, mut sg, mut sb) = (0u32, 0u32, 0u32);
+    for i in 0..=2 * r {
+        let p = line[i.saturating_sub(r).min(n - 1)];
+        sr += (p >> 16) & 255;
+        sg += (p >> 8) & 255;
+        sb += p & 255;
+    }
+    for i in 0..n {
+        tmp[i] = ((sr * inv) >> 16) << 16 | ((sg * inv) >> 16) << 8 | (sb * inv) >> 16;
+        let a = line[(i + r + 1).min(n - 1)];
+        let o = line[i.saturating_sub(r)];
+        sr = sr + ((a >> 16) & 255) - ((o >> 16) & 255);
+        sg = sg + ((a >> 8) & 255) - ((o >> 8) & 255);
+        sb = sb + (a & 255) - (o & 255);
+    }
+    line.copy_from_slice(&tmp[..n]);
+}
+
+/// `w × h` piksellar ustida uch marta box blur (qatorlar, keyin ustunlar).
+fn blur_buf(buf: &mut Vec<u32>, w: usize, h: usize, r: usize) {
+    let mut tmp = vec![0u32; w];
+    let mut out = vec![0u32; w * h];
+    let d = (2 * r + 1) as u32;
+    let inv = (1u32 << 16) / d + 1;
+    let mut sums = vec![[0u32; 3]; w];
+    for _ in 0..3 {
+        for row in buf.chunks_exact_mut(w) {
+            box_row(row, r, &mut tmp);
+        }
+        // Ustunlar: qatorma-qator siljuvchi yig'indi (keshga qulay).
+        for s in &mut sums {
+            *s = [0; 3];
+        }
+        for i in 0..=2 * r {
+            let row = &buf[i.saturating_sub(r).min(h - 1) * w..][..w];
+            for (s, p) in sums.iter_mut().zip(row) {
+                s[0] += (p >> 16) & 255;
+                s[1] += (p >> 8) & 255;
+                s[2] += p & 255;
+            }
+        }
+        for y in 0..h {
+            let dst = &mut out[y * w..(y + 1) * w];
+            for (o, s) in dst.iter_mut().zip(&sums) {
+                *o = ((s[0] * inv) >> 16) << 16 | ((s[1] * inv) >> 16) << 8 | (s[2] * inv) >> 16;
+            }
+            let add = &buf[(y + r + 1).min(h - 1) * w..][..w];
+            let sub = &buf[y.saturating_sub(r) * w..][..w];
+            for ((s, a), o) in sums.iter_mut().zip(add).zip(sub) {
+                s[0] = s[0] + ((a >> 16) & 255) - ((o >> 16) & 255);
+                s[1] = s[1] + ((a >> 8) & 255) - ((o >> 8) & 255);
+                s[2] = s[2] + (a & 255) - (o & 255);
+            }
+        }
+        std::mem::swap(buf, &mut out);
+    }
+}
+
 /// Piksel tasviri: har bir piksel `0x00RRGGBB` (X11 ZPixmap 24/32 bit bilan bir xil).
 pub struct Canvas {
     pub w: usize,
@@ -737,6 +804,84 @@ impl Mask {
 }
 
 impl Canvas {
+    /// `backdrop-filter: blur()`: `area` ichidagi piksellarni xiralashtiradi
+    /// (uch marta box blur — Gaussga yaqin; `sigma` — piksellarda). Katta
+    /// xiralikda yarim o'lchamda hisoblanib, bilinear kattalashtiriladi.
+    pub fn blur_rect(&mut self, area: Clip, sigma: f32) {
+        let area = area.intersect(Clip {
+            x0: 0,
+            y0: 0,
+            x1: self.w as i32,
+            y1: self.h as i32,
+        });
+        let r = (sigma * 0.94).round() as usize;
+        if area.is_empty() || r == 0 {
+            return;
+        }
+        let (x0, y0) = (area.x0 as usize, area.y0 as usize);
+        let (w, h) = ((area.x1 - area.x0) as usize, (area.y1 - area.y0) as usize);
+        let at = |x: usize, y: usize| self.px[(y0 + y) * self.w + x0 + x];
+        if r < 3 || w < 4 || h < 4 {
+            let mut buf: Vec<u32> = (0..h)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .map(|(x, y)| at(x, y))
+                .collect();
+            blur_buf(&mut buf, w, h, r);
+            for (y, row) in buf.chunks_exact(w).enumerate() {
+                let o = (y0 + y) * self.w + x0;
+                self.px[o..o + w].copy_from_slice(row);
+            }
+            return;
+        }
+        // 2×2 o'rtacha bilan kichraytirish.
+        let (sw, sh) = (w.div_ceil(2), h.div_ceil(2));
+        let mut small = Vec::with_capacity(sw * sh);
+        for y in 0..sh {
+            let (ya, yb) = (2 * y, (2 * y + 1).min(h - 1));
+            for x in 0..sw {
+                let (xa, xb) = (2 * x, (2 * x + 1).min(w - 1));
+                let ps = [at(xa, ya), at(xb, ya), at(xa, yb), at(xb, yb)];
+                let ch = |sh: u32| (ps.iter().map(|p| (p >> sh) & 255).sum::<u32>() + 2) / 4;
+                small.push(ch(16) << 16 | ch(8) << 8 | ch(0));
+            }
+        }
+        blur_buf(&mut small, sw, sh, r.div_ceil(2));
+        // Bilinear kattalashtirish (piksel markazlari bo'yicha): og'irliklar
+        // oldindan, R va B bitta so'zda (0x00RR00BB) aralashtiriladi.
+        let taps = |n: usize, m: usize| -> Vec<(usize, usize, u32)> {
+            (0..n)
+                .map(|i| {
+                    let f = ((i as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (m - 1) as f32);
+                    let a = f as usize;
+                    (a, (a + 1).min(m - 1), (f.fract() * 256.0) as u32)
+                })
+                .collect()
+        };
+        let (xs, ys) = (taps(w, sw), taps(h, sh));
+        const RB: u32 = 0x00ff_00ff;
+        let lerp = |a: u32, b: u32, t: u32| {
+            let rb = (((a & RB) * (256 - t) + (b & RB) * t) >> 8) & RB;
+            let g = (((a & 0xff00) * (256 - t) + (b & 0xff00) * t) >> 8) & 0xff00;
+            rb | g
+        };
+        let mut top = vec![0u32; w];
+        let mut bot = vec![0u32; w];
+        for (y, &(ya, yb, wy)) in ys.iter().enumerate() {
+            let (ra, rb) = (
+                &small[ya * sw..(ya + 1) * sw],
+                &small[yb * sw..(yb + 1) * sw],
+            );
+            for (x, &(xa, xb, wx)) in xs.iter().enumerate() {
+                top[x] = lerp(ra[xa], ra[xb], wx);
+                bot[x] = lerp(rb[xa], rb[xb], wx);
+            }
+            let row = (y0 + y) * self.w + x0;
+            for (dst, (t, b)) in self.px[row..row + w].iter_mut().zip(top.iter().zip(&bot)) {
+                *dst = lerp(*t, *b, wy);
+            }
+        }
+    }
+
     pub fn new(w: usize, h: usize, bg: Color) -> Self {
         let c = (u32::from(bg.r) << 16) | (u32::from(bg.g) << 8) | u32::from(bg.b);
         Self {
@@ -1350,5 +1495,52 @@ mod tests {
         .unwrap();
         let center = m.data[(5 - m.y) as usize * m.w + (5 - m.x) as usize];
         assert!(center > 0.99, "{center}");
+    }
+}
+
+#[cfg(test)]
+mod blur_tests {
+    use super::*;
+
+    #[test]
+    fn blur_rect_smooths_edge_and_keeps_flat_areas() {
+        let mut c = Canvas::new(40, 10, Color::rgb(0, 0, 0));
+        for y in 0..10 {
+            for x in 20..40 {
+                c.px[y * 40 + x] = 0x00ff_ffff;
+            }
+        }
+        // Katta xiralik (yarim o'lchamdagi yo'l): o'ng yarmi oq, 80×40.
+        let mut big = Canvas::new(80, 40, Color::rgb(0, 0, 0));
+        for y in 0..40 {
+            for x in 40..80 {
+                big.px[y * 80 + x] = 0x00ff_ffff;
+            }
+        }
+        let all = Clip {
+            x0: 0,
+            y0: 0,
+            x1: 80,
+            y1: 40,
+        };
+        big.blur_rect(all, 8.0);
+        assert_eq!(big.px[20 * 80], 0);
+        assert_eq!(big.px[20 * 80 + 79], 0x00ff_ffff);
+        let row: Vec<u32> = (0..80).map(|x| big.px[20 * 80 + x] & 255).collect();
+        assert!(row.windows(2).all(|p| p[0] <= p[1]), "monoton: {row:?}");
+        assert!((90..170).contains(&row[40]), "{row:?}");
+        c.blur_rect(
+            Clip {
+                x0: 0,
+                y0: 0,
+                x1: 40,
+                y1: 10,
+            },
+            3.0,
+        );
+        assert_eq!(c.px[5 * 40], 0, "uzoq qora qoladi");
+        assert_eq!(c.px[5 * 40 + 39], 0x00ff_ffff, "uzoq oq qoladi");
+        let mid = c.px[5 * 40 + 20] & 255;
+        assert!((60..200).contains(&mid), "chegara o'rtasi kulrang: {mid}");
     }
 }

@@ -6,7 +6,8 @@
 //! - psevdo-klasslar: `:hover :active :focus :focus-visible :focus-within :disabled
 //!   :enabled :checked :first-child :last-child :root :empty :not() :is() :where()`;
 //! - `::placeholder` (faqat rang); boshqa psevdo-elementlar e'tiborsiz qoldiriladi;
-//! - `@media` (`prefers-color-scheme`, `min-width`, `max-width`), `@keyframes`;
+//! - `@media` (`prefers-color-scheme`, `prefers-reduced-motion`, `min-width`,
+//!   `max-width`), `@keyframes`;
 //! - o'ziga xoslik (specificity), tartib, `!important`, inline uslublar.
 
 use std::collections::HashMap;
@@ -110,6 +111,8 @@ pub struct State<'a> {
 pub struct Media {
     pub dark: bool,
     pub width: f32,
+    /// `prefers-reduced-motion: reduce`.
+    pub reduced_motion: bool,
 }
 
 impl Sheet {
@@ -364,6 +367,7 @@ fn media_matches(q: &str, m: Media) -> bool {
         let px = || v.trim_end_matches("px").parse::<f32>().unwrap_or(0.0);
         match k {
             "prefers-color-scheme" => (v == "dark") == m.dark,
+            "prefers-reduced-motion" => (v == "reduce") == m.reduced_motion,
             "max-width" => m.width <= px(),
             "min-width" => m.width >= px(),
             "hover" => v == "hover",
@@ -712,6 +716,7 @@ mod tests {
             Media {
                 dark: false,
                 width: 800.0,
+                reduced_motion: false,
             },
         );
         let hover = [btn];

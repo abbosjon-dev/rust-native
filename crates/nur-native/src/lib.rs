@@ -113,7 +113,9 @@ struct St {
     dom: Dom,
     css: Vec<String>,
     sheet: Sheet,
-    sheet_media: Option<(bool, u32)>,
+    sheet_media: Option<(bool, u32, bool)>,
+    /// Harakatni kamaytirish (`prefers-reduced-motion: reduce`).
+    reduced_motion: bool,
     html: NodeId,
     body: NodeId,
     focus: Option<NodeId>,
@@ -281,6 +283,7 @@ impl NativeBackend {
                 css: Vec::new(),
                 sheet: Sheet::default(),
                 sheet_media: None,
+                reduced_motion: false,
                 html,
                 body,
                 focus: None,
@@ -365,6 +368,13 @@ impl NativeBackend {
 
     /// G'ildirak va klaviatura aylantirishi silliq (animatsiyali) bo'lsinmi.
     /// Oynada yoqilgan; `Headless` da sukut bo'yicha o'chiq (siljish darhol).
+    /// `prefers-reduced-motion: reduce` — CSS animatsiya/o'tishlarni o'chirish uchun.
+    pub fn set_reduced_motion(&self, on: bool) {
+        let mut st = self.st.borrow_mut();
+        st.reduced_motion = on;
+        st.dirty = true;
+    }
+
     pub fn set_smooth_scroll(&self, on: bool) {
         let mut st = self.st.borrow_mut();
         st.smooth_scroll = on;
@@ -420,7 +430,7 @@ impl NativeBackend {
         let st = &mut *st;
         Self::step_scroll(st);
         let (vw, vh) = st.viewport;
-        let media = (st.dark, vw as u32);
+        let media = (st.dark, vw as u32, st.reduced_motion);
         if st.sheet_media != Some(media) {
             let mut sheet = Sheet::default();
             for css in &st.css {
@@ -429,6 +439,7 @@ impl NativeBackend {
                     Media {
                         dark: st.dark,
                         width: vw,
+                        reduced_motion: st.reduced_motion,
                     },
                 );
             }
@@ -3551,7 +3562,9 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
         )
     })?;
     let backend = NativeBackend::new(&opts);
-    backend.set_smooth_scroll(std::env::var_os("NUR_NO_SMOOTH").is_none());
+    let reduced = std::env::var_os("NUR_REDUCED_MOTION").is_some_and(|v| v != "0");
+    backend.set_reduced_motion(reduced);
+    backend.set_smooth_scroll(!reduced && std::env::var_os("NUR_NO_SMOOTH").is_none());
     mount(&backend, app);
     let k = backend.scale();
     // Oldingi safar yopilgandagi o'lcham (bo'lmasa — `Options` dagisi).

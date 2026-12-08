@@ -542,6 +542,11 @@ F11 — to'liq ekran (Wayland: `xdg_toplevel.set_fullscreen`, o'z sarlavhamiz
 yashiriladi; X11: EWMH `_NET_WM_STATE_FULLSCREEN`). Raqamli klaviatura (NumLock),
 F1–F12 va Insert nomlari ham `KeyboardEvent.key` kabi keladi.
 
+`backdrop-filter: blur()` (dialog orqa fonining xiraligi) native'da ham chiziladi:
+katta xiralik yarim o'lchamda hisoblanib, bilinear kattalashtiriladi.
+`NUR_REDUCED_MOTION=1` — `@media (prefers-reduced-motion: reduce)` qoidalari
+ishlaydi (animatsiya va o'tishlar o'chadi, silliq aylantirish ham).
+
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,
 `translate`, kenglik/balandlik), `cubic-bezier` vaqt funksiyalari bilan. Shaffoflik

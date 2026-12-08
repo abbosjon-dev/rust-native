@@ -193,6 +193,8 @@ pub struct Style {
     pub shadows: Vec<Shadow>,
     pub outline: Option<(f32, Color, f32)>,
     pub opacity: f32,
+    /// `backdrop-filter: blur(..)` — orqadagi tasvir xiraligi (px).
+    pub backdrop_blur: f32,
     pub overflow_clip: bool,
     pub scroll: bool,
     pub hidden: bool,
@@ -296,6 +298,7 @@ impl Style {
             shadows: Vec::new(),
             outline: None,
             opacity: 1.0,
+            backdrop_blur: 0.0,
             overflow_clip: false,
             scroll: false,
             hidden: false,
@@ -686,6 +689,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "opacity" => s.opacity = number_or_pct(v).unwrap_or(1.0),
+        "backdrop-filter" | "-webkit-backdrop-filter" => {
+            s.backdrop_blur = v
+                .trim()
+                .strip_prefix("blur(")
+                .and_then(|r| r.strip_suffix(')'))
+                .map(|r| len(r.trim()).or0(0.0))
+                .unwrap_or(0.0);
+        }
         "overflow" | "overflow-y" | "overflow-x" => {
             s.overflow_clip = v != "visible";
             s.scroll = k != "overflow-x" && (v.contains("auto") || v.contains("scroll"));

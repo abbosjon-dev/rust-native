@@ -971,3 +971,22 @@ fn maxlength_limits_typing_and_paste() {
         b.value_of(input)
     );
 }
+
+#[test]
+fn reduced_motion_disables_animations() {
+    let Some(h) = start() else { return };
+    h.render();
+    assert!(h.backend.is_animating(), "odatda kirish animatsiyasi bor");
+    let Some(h) = start() else { return };
+    h.backend.set_reduced_motion(true);
+    h.render();
+    assert!(
+        !h.backend.is_animating(),
+        "prefers-reduced-motion: animatsiya yo'q"
+    );
+    // Sahifa almashinuvi ham darhol.
+    add(&h, "Non");
+    assert!(h.click_text("Non"));
+    h.render();
+    assert!(!h.backend.is_animating());
+}
