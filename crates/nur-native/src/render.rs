@@ -2035,7 +2035,26 @@ impl Painter<'_> {
         // Chegara: tashqi va ichki yumaloq to'rtburchak orasi.
         let bw = s.border;
         let uniform = bw.iter().all(|v| (v - bw[0]).abs() < 0.01);
-        if let Some(colors) = s.side_colors() {
+        if let Some(g) = s
+            .border_image
+            .as_ref()
+            .filter(|_| bw.iter().any(|v| *v > 0.0))
+        {
+            // `border-image`: radiuslarsiz chegara halqasi gradient bilan.
+            let mut p = Path::new();
+            self.rrect(&mut p, x, y, w, h, [0.0; 4], false);
+            self.rrect(
+                &mut p,
+                x + bw[3],
+                y + bw[0],
+                (w - bw[1] - bw[3]).max(0.0),
+                (h - bw[0] - bw[2]).max(0.0),
+                [0.0; 4],
+                true,
+            );
+            let shader = self.shader(g, x, y, w, h);
+            self.canvas.fill_path_shader(&p, shader, opacity, clip);
+        } else if let Some(colors) = s.side_colors() {
             self.paint_border_sides(x, y, w, h, s, colors, clip, opacity);
         } else if s.border_style != 0 && uniform && bw[0] > 0.0 && s.border_color.is_visible() {
             self.paint_dashes(x, y, w, h, bw[0], s, clip, opacity);

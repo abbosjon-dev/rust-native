@@ -939,6 +939,8 @@ pub struct Style {
     pub bg_repeat: u8,
     /// `background-clip: text`: fon faqat avlodlar matni ichida ko'rinadi.
     pub bg_clip_text: bool,
+    /// `border-image` (gradient manba): chegara maydoni shu gradient bilan to'ldiriladi.
+    pub border_image: Option<std::rc::Rc<Gradient>>,
     /// `background-clip`: 0 border-box, 1 padding-box, 2 content-box.
     pub bg_clip_box: u8,
     /// `background-origin`: 0 border-box (standart), 1 padding-box, 2 content-box.
@@ -1205,6 +1207,7 @@ impl Style {
             bg_repeat: 3,
             bg_clip_text: false,
             bg_clip_box: 0,
+            border_image: None,
             bg_origin: 0,
             text_fill: None,
             bg_pos: (
@@ -1726,7 +1729,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 204] = [
+const PROPERTIES: [&str; 206] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1765,6 +1768,8 @@ const PROPERTIES: [&str; 204] = [
     "border-bottom-width",
     "border-collapse",
     "border-color",
+    "border-image",
+    "border-image-source",
     "border-left",
     "border-left-color",
     "border-left-width",
@@ -2351,6 +2356,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.bg_clip_box = box_code(v).unwrap_or(0);
         }
         "background-origin" => s.bg_origin = box_code(v).unwrap_or(0),
+        "border-image" | "border-image-source" => {
+            // `border-image: linear-gradient(...) 1` — kesish (slice) gradient uchun ahamiyatsiz.
+            s.border_image = tokens(v)
+                .iter()
+                .find(|t| t.contains("gradient("))
+                .and_then(|t| parse_any_gradient(t, s.color, fs, env))
+                .map(std::rc::Rc::new);
+        }
         "-webkit-text-stroke" | "text-stroke" => {
             s.text_stroke = (0.0, None);
             for t in tokens(v) {

@@ -43,3 +43,25 @@ fn background_clip_boxes() {
     let g = red_span("linear-gradient(red, red) content-box border-box").unwrap();
     assert_eq!(g.1 - g.0, 100);
 }
+
+#[test]
+fn border_image_gradient() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(200, 100), || {
+        el("div").child(
+            el("div")
+                .style("width", "100px")
+                .style("height", "60px")
+                .style("border", "10px solid black")
+                .style("border-image", "linear-gradient(to right, red, red) 1"),
+        )
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    let k = c.w / 200;
+    let px = |x: usize, y: usize| c.px[y * k * c.w + x * k] & 0xffffff;
+    assert_eq!(px(5, 30) >> 16, 0xff, "chap chegara qizil");
+    assert_ne!(px(50, 30), 0x000000, "ichi qora emas");
+    assert!(px(50, 30) & 0xffff > 0x8080, "ichi fon rangi");
+}
