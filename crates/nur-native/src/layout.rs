@@ -62,6 +62,8 @@ pub struct Line {
 }
 
 pub enum Control {
+    /// Brauzer ko'rinishidagi checkbox/radio (`appearance: none` bo'lmasa).
+    Check { radio: bool, checked: bool },
     /// Matn maydoni: qiymat (yoki bo'sh bo'lsa — placeholder).
     Text {
         value: String,
@@ -408,7 +410,7 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
         Kind::Control(Control::Select(label)) => measure(ctx, label, s) + 24.0,
         // Brauzerdagi standart kenglik.
         Kind::Control(Control::Range { .. }) => 129.0,
-        Kind::Control(Control::Plain) => 0.0,
+        Kind::Control(Control::Plain | Control::Check { .. }) => 0.0,
         Kind::Control(c @ Control::Img(_)) => match (c.natural(), s.height.resolve_opt(None)) {
             // Balandlik berilgan — kenglik nisbatdan.
             (Some((w, h)), Some(sh)) if h > 0.0 => {

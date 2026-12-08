@@ -338,6 +338,12 @@ pub struct Style {
     pub italic: bool,
     /// `text-shadow` (birinchisi; meros qilinadi).
     pub text_shadow: Option<Shadow>,
+    /// `accent-color` (checkbox, radio, slayder; meros qilinadi).
+    pub accent: Option<Color>,
+    /// `caret-color` (meros qilinadi).
+    pub caret: Option<Color>,
+    /// `appearance: none` — brauzer ko'rinishi o'chiq (o'zimiz bezaymiz).
+    pub appearance_none: bool,
     /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
     pub no_select: bool,
     pub visible: bool,
@@ -463,6 +469,9 @@ impl Style {
             upper: false,
             italic: false,
             text_shadow: None,
+            accent: None,
+            caret: None,
+            appearance_none: false,
             no_select: false,
             visible: true,
             vars: Rc::new(HashMap::new()),
@@ -492,6 +501,11 @@ impl Style {
             (Align::Left, _) | (Align::Start, false) | (Align::End, true) => Align::Start,
             _ => Align::End,
         }
+    }
+
+    /// Boshqaruv elementlari rangi (`accent-color`, bo'lmasa — brauzerdagi ko'k).
+    pub fn accent_color(&self) -> Color {
+        self.accent.unwrap_or(Color::rgb(0, 117, 255))
     }
 
     pub fn bold(&self) -> bool {
@@ -566,6 +580,8 @@ pub fn compute(
         upper: parent.upper,
         italic: parent.italic,
         text_shadow: parent.text_shadow,
+        accent: parent.accent,
+        caret: parent.caret,
         no_select: parent.no_select,
         visible: parent.visible,
         vars: parent.vars.clone(),
@@ -891,6 +907,9 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "box-shadow" => s.shadows = shadows(v, s.color, fs, env),
+        "accent-color" => s.accent = parse_color(v, s.color).filter(|_| v != "auto"),
+        "caret-color" => s.caret = parse_color(v, s.color).filter(|_| v != "auto"),
+        "appearance" | "-webkit-appearance" => s.appearance_none = v == "none",
         "text-shadow" => s.text_shadow = shadows(v, s.color, fs, env).into_iter().next(),
         "outline" => {
             if v == "0" || v == "none" {

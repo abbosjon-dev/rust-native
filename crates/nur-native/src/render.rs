@@ -138,6 +138,10 @@ impl Builder<'_> {
                 let ty = dom.attr(id, "type").unwrap_or("text");
                 Some(match ty {
                     "range" => self.range_control(id, &style),
+                    "checkbox" | "radio" if !style.appearance_none => Control::Check {
+                        radio: ty == "radio",
+                        checked: dom.prop(id, "checked") == Some("true"),
+                    },
                     "checkbox" | "radio" | "file" | "color" => Control::Plain,
                     _ => self.text_control(id, &style),
                 })
@@ -163,6 +167,24 @@ impl Builder<'_> {
             _ => None,
         };
         if let Some(c) = control {
+            let style = if matches!(c, Control::Check { .. }) {
+                // Brauzerdagi 13×13 quti: `input` UA uslubidagi padding/ramka/fon yo'q.
+                let mut s = (*style).clone();
+                s.padding = [crate::style::Len::ZERO; 4];
+                s.border = [0.0; 4];
+                s.bg = Color::TRANSPARENT;
+                for d in [&mut s.width, &mut s.height] {
+                    if d.is_auto() {
+                        *d = crate::style::Len::px(13.0);
+                    }
+                }
+                if s.margin.iter().all(|m| *m == crate::style::Len::ZERO) {
+                    s.margin = [3.0, 3.0, 3.0, 4.0].map(crate::style::Len::px);
+                }
+                Rc::new(s)
+            } else {
+                style
+            };
             return LBox::new(Some(id), style, Kind::Control(c));
         }
         let is_flex = style.display == Display::Flex;
@@ -189,13 +211,13 @@ impl Builder<'_> {
         let track = part("-webkit-slider-runnable-track", &|s| {
             s.height = crate::style::Len::px(4.0);
             s.radius = [2.0; 4];
-            s.gradient = Some((90.0, Color::rgb(0, 117, 255), Color::rgb(200, 200, 200)));
+            s.gradient = Some((90.0, style.accent_color(), Color::rgb(200, 200, 200)));
         });
         let thumb = part("-webkit-slider-thumb", &|s| {
             s.width = crate::style::Len::px(16.0);
             s.height = crate::style::Len::px(16.0);
             s.radius = [8.0; 4];
-            s.bg = Color::rgb(0, 117, 255);
+            s.bg = style.accent_color();
         });
         let fill = if max > min {
             ((value - min) / (max - min)).clamp(0.0, 1.0)
@@ -1132,6 +1154,70 @@ impl Painter<'_> {
         }
     }
 
+    /// Brauzerdagidek checkbox (yumaloq burchakli kvadrat, belgi) yoki radio (doira, nuqta).
+    #[allow(clippy::too_many_arguments)]
+    fn paint_check(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radio: bool,
+        checked: bool,
+        s: &Style,
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let accent = s.accent_color().with_alpha(opacity);
+        let white = Color::WHITE.with_alpha(opacity);
+        let edge = Color::rgb(118, 118, 118).with_alpha(opacity);
+        let k = self.km();
+        let size = w.min(h);
+        let (x, y) = (x + (w - size) / 2.0, y + (h - size) / 2.0);
+        if radio {
+            let (cx, cy, r) = (
+                self.dx(x + size / 2.0),
+                self.dy(y + size / 2.0),
+                size / 2.0 * k,
+            );
+            let disc = |r: f32| {
+                let mut p = Path::new();
+                p.circle(cx, cy, r);
+                p
+            };
+            self.canvas
+                .fill_path(&disc(r), if checked { accent } else { edge }, clip);
+            self.canvas.fill_path(&disc(r - k), white, clip);
+            if checked {
+                self.canvas.fill_path(&disc(r - 3.0 * k), accent, clip);
+            }
+            return;
+        }
+        let rr = [2.0; 4];
+        let mut p = Path::new();
+        self.rrect(&mut p, x, y, size, size, rr, false);
+        if checked {
+            self.canvas.fill_path(&p, accent, clip);
+            let pt = |u: f32, v: f32| point(self.dx(x + u * size), self.dy(y + v * size));
+            let tick = vec![vec![pt(0.22, 0.52), pt(0.42, 0.72), pt(0.78, 0.3)]];
+            let path = stroke(&tick, size * 0.16 * k);
+            self.canvas.fill_path(&path, white, clip);
+        } else {
+            self.canvas.fill_path(&p, edge, clip);
+            let mut inner = Path::new();
+            self.rrect(
+                &mut inner,
+                x + 1.0,
+                y + 1.0,
+                size - 2.0,
+                size - 2.0,
+                [1.0; 4],
+                false,
+            );
+            self.canvas.fill_path(&inner, white, clip);
+        }
+    }
+
     /// `text-decoration` chiziqlari (ostidan, ustidan, o'rtasidan).
     fn decorate(&mut self, rs: &Style, x: f32, base: f32, w: f32, opacity: f32, clip: Clip) {
         let fs = rs.font_size;
@@ -1344,6 +1430,10 @@ impl Painter<'_> {
                 return;
             }
             Control::Plain | Control::Img(None) => return,
+            &Control::Check { radio, checked } => {
+                self.paint_check(cx, cy, cw, ch, radio, checked, s, clip, opacity);
+                return;
+            }
             Control::Img(Some(img)) => {
                 self.paint_img(b, img, (cx, cy, cw.max(0.0), ch.max(0.0)), clip, opacity);
                 return;
@@ -1394,7 +1484,7 @@ impl Painter<'_> {
                 false,
             );
             self.canvas
-                .fill_path(&path, s.color.with_alpha(opacity), clip);
+                .fill_path(&path, s.caret.unwrap_or(s.color).with_alpha(opacity), clip);
         }
     }
 
@@ -1693,8 +1783,11 @@ impl Painter<'_> {
                 [0.0; 4],
                 false,
             );
-            self.canvas
-                .fill_path(&path, s.color.with_alpha(opacity), clip.intersect(inner));
+            self.canvas.fill_path(
+                &path,
+                s.caret.unwrap_or(s.color).with_alpha(opacity),
+                clip.intersect(inner),
+            );
         }
         if let Some(node) = b.node {
             let at = pos.iter().map(|&(x, y)| (cx + x, top + y)).collect();

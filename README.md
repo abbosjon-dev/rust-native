@@ -568,6 +568,9 @@ niqobga yig'ilib xiralashtiriladi).
 Inline elementlar foni (`<mark>`, `code { background; padding; border-radius }`) qator bo'yicha
 chiziladi, gorizontal padding/margin matnni suradi; qator faqat bo'sh joyda uziladi
 (`yyy<b>zzz</b>` — bitta so'z).
+`appearance: none` bo'lmagan `<input type=checkbox|radio>` brauzerdagidek chiziladi (13×13,
+belgilanganda `accent-color` foni va oq belgi/nuqta); `accent-color` slayderga ham,
+`caret-color` matn kursoriga ham ta'sir qiladi.
 `-webkit-line-clamp: N` — N qatordan keyin `…` bilan kesiladi; `aspect-ratio` (`16 / 9`) —
 balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
 `display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),
