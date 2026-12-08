@@ -389,35 +389,48 @@ impl Builder<'_> {
         let items = self.items(id, style);
         let mut out = Vec::new();
         let mut runs: Vec<Run> = Vec::new();
-        let flush = |runs: &mut Vec<Run>, out: &mut Vec<LBox>| {
-            if runs.iter().all(|r| r.text.trim().is_empty()) {
+        // Matn ichidagi atomlar (inline-block, rasm): paragrafning bolalari bo'ladi.
+        let mut atoms: Vec<LBox> = Vec::new();
+        let flush = |runs: &mut Vec<Run>, atoms: &mut Vec<LBox>, out: &mut Vec<LBox>| {
+            if runs
+                .iter()
+                .all(|r| r.atom.is_some() || r.text.trim().is_empty())
+            {
+                // Matnsiz — atomlar oddiy qutilar (blok qatori ularni teradi).
                 runs.clear();
+                out.append(atoms);
                 return;
             }
             let anon = Rc::new(anonymous(style));
-            out.push(LBox::new(
+            let mut p = LBox::new(
                 None,
                 anon,
                 Kind::Para {
                     runs: std::mem::take(runs),
                     lines: Vec::new(),
                 },
-            ));
+            );
+            p.children = std::mem::take(atoms);
+            out.push(p);
         };
         for item in items {
             match item {
                 Item::Text(run) => {
                     runs.push(run);
                     if flex {
-                        flush(&mut runs, &mut out);
+                        flush(&mut runs, &mut atoms, &mut out);
                     }
                 }
                 Item::Box(b) if b.style.display == Display::Inline && !flex => {
                     // Inline element (span): matni paragrafga qo'shiladi.
-                    collect_runs(b, &mut runs, &mut out);
+                    collect_runs(b, &mut runs, &mut atoms);
+                }
+                Item::Box(b) if b.style.inline_block && !flex && !b.style.out_of_flow() => {
+                    runs.push(Run::atom(atoms.len(), style.clone(), b.style.valign));
+                    atoms.push(b);
                 }
                 Item::Box(mut b) => {
-                    flush(&mut runs, &mut out);
+                    flush(&mut runs, &mut atoms, &mut out);
                     if b.style.display == Display::Inline {
                         // Flex ichida inline element bloklashadi: matni — paragraf.
                         let mut inner = Vec::new();
@@ -426,18 +439,20 @@ impl Builder<'_> {
                         for k in std::mem::take(&mut b.children) {
                             collect_runs(k, &mut inner, &mut kids);
                         }
-                        if !inner.iter().all(|r| r.text.trim().is_empty()) {
-                            kids.insert(
-                                0,
-                                LBox::new(
-                                    None,
-                                    Rc::new(anonymous(&style)),
-                                    Kind::Para {
-                                        runs: inner,
-                                        lines: Vec::new(),
-                                    },
-                                ),
+                        if !inner
+                            .iter()
+                            .all(|r| r.atom.is_some() || r.text.trim().is_empty())
+                        {
+                            let mut p = LBox::new(
+                                None,
+                                Rc::new(anonymous(&style)),
+                                Kind::Para {
+                                    runs: inner,
+                                    lines: Vec::new(),
+                                },
                             );
+                            p.children = std::mem::take(&mut kids);
+                            kids.push(p);
                         }
                         b.children = kids;
                         b.kind = Kind::Block;
@@ -446,15 +461,24 @@ impl Builder<'_> {
                 }
             }
         }
-        flush(&mut runs, &mut out);
+        flush(&mut runs, &mut atoms, &mut out);
         out
     }
 }
 
 /// Inline qutini matn bo'laklariga yoyadi; inline bo'lmagan ichki qutilar alohida qoladi.
+/// Inline elementning matni (va atomlari) paragrafga; `boxes` — paragraf atomlari.
 fn collect_runs(b: LBox, runs: &mut Vec<Run>, boxes: &mut Vec<LBox>) {
     match b.kind {
-        Kind::Para { runs: r, .. } => runs.extend(r),
+        Kind::Para { runs: r, .. } => {
+            // Ichki paragrafning atom indekslari — umumiy ro'yxatga suriladi.
+            let off = boxes.len();
+            runs.extend(r.into_iter().map(|mut x| {
+                x.atom = x.atom.map(|i| i + off);
+                x
+            }));
+            boxes.extend(b.children);
+        }
         _ if b.style.display == Display::Inline => {
             let style = b.style;
             let painted = style.bg.is_visible();
@@ -483,7 +507,11 @@ fn collect_runs(b: LBox, runs: &mut Vec<Run>, boxes: &mut Vec<LBox>) {
                 runs.push(Run::spacer(mar[1], style.clone(), None));
             }
         }
-        _ => boxes.push(b),
+        _ => {
+            let parent = Rc::new(anonymous(&b.style));
+            runs.push(Run::atom(boxes.len(), parent, b.style.valign));
+            boxes.push(b);
+        }
     }
 }
 

@@ -24,6 +24,15 @@ pub struct Run {
     pub boxed: Option<Rc<Style>>,
     /// Matnsiz bo'sh joy (inline elementning padding/margin'i), px.
     pub spacer: f32,
+    /// Matn ichidagi atom (inline-block, rasm, tugma): paragraf bolasi indeksi.
+    pub atom: Option<usize>,
+    /// Atomning tashqi balandligi (layout'da to'ladi).
+    pub atom_h: f32,
+    /// Atomning `vertical-align`i.
+    pub valign: u8,
+    /// Atom ichidagi birinchi matn qatorining tayanch chizig'i (tashqi yuqoridan);
+    /// yo'q bo'lsa (rasm) — pastki chet.
+    pub atom_base: Option<f32>,
 }
 
 impl Run {
@@ -33,6 +42,19 @@ impl Run {
             style,
             boxed: None,
             spacer: 0.0,
+            atom: None,
+            atom_h: 0.0,
+            valign: 0,
+            atom_base: None,
+        }
+    }
+
+    /// Atom: kenglik va balandlik layout'da bolasidan olinadi; `style` — ota matni uslubi.
+    pub fn atom(index: usize, style: Rc<Style>, valign: u8) -> Self {
+        Self {
+            atom: Some(index),
+            valign,
+            ..Self::new(String::new(), style)
         }
     }
 
@@ -42,6 +64,10 @@ impl Run {
             style,
             boxed,
             spacer: w,
+            atom: None,
+            atom_h: 0.0,
+            valign: 0,
+            atom_base: None,
         }
     }
 }
@@ -179,7 +205,7 @@ fn measure(ctx: &Ctx, text: &str, s: &Style) -> f32 {
 fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
     let mut out: Vec<(String, usize, bool)> = Vec::new();
     for (ri, run) in runs.iter().enumerate() {
-        if run.spacer > 0.0 {
+        if run.spacer > 0.0 || run.atom.is_some() {
             out.push((String::new(), ri, false));
             continue;
         }
@@ -203,10 +229,13 @@ fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
     out
 }
 
-fn para_intrinsic(ctx: &Ctx, runs: &[Run], min: bool) -> f32 {
+fn para_intrinsic(ctx: &Ctx, runs: &[Run], kids: &[LBox], min: bool) -> f32 {
     let atoms = atoms(runs);
     let nowrap = runs.iter().all(|r| r.style.nowrap);
-    let width = |a: &(String, usize, bool)| measure(ctx, &a.0, &runs[a.1].style) + runs[a.1].spacer;
+    let width = |a: &(String, usize, bool)| match runs[a.1].atom.and_then(|i| kids.get(i)) {
+        Some(k) => intrinsic(ctx, k, min) + outer_x(k),
+        None => measure(ctx, &a.0, &runs[a.1].style) + runs[a.1].spacer,
+    };
     if min && !nowrap {
         atoms.iter().filter(|a| !a.2).map(width).fold(0.0, f32::max)
     } else {
@@ -228,6 +257,44 @@ fn line_metrics(ctx: &Ctx, s: &Style) -> (f32, f32) {
     let desc = -f.descender * s.font_size;
     let lh = s.line_height.max(1.0);
     (lh, (lh - (asc + desc)) / 2.0 + asc)
+}
+
+/// Atomning tayanch chiziqqa nisbatan yuqori/pastki qismi (`h`, `b` — ota satr o'lchamlari).
+fn atom_extent(run: &Run, h: f32, b: f32) -> (f32, f32) {
+    let ah = run.atom_h;
+    let below = h - b;
+    if run.valign == 1 {
+        // middle: markazi kichik harflar o'rtasida (~0.25em tayanchdan yuqorida).
+        let mid = run.style.font_size * 0.25;
+        (ah / 2.0 + mid, (ah / 2.0 - mid).max(below))
+    } else if let Some(base) = run.atom_base {
+        (base, (ah - base).max(below))
+    } else {
+        (ah, below)
+    }
+}
+
+/// Qutining birinchi matn qatori tayanch chizig'i (chegara-qutining yuqorisidan).
+fn box_baseline(ctx: &Ctx, b: &LBox) -> Option<f32> {
+    match &b.kind {
+        Kind::Para { lines, .. } => lines.first().map(|l| l.y + l.baseline),
+        Kind::Control(Control::Img(_) | Control::Check { .. } | Control::Range { .. }) => None,
+        Kind::Control(Control::Text { rows: 1.., .. }) => {
+            let (_, top) = b.content_origin(b.w);
+            let (_, base) = line_metrics(ctx, &b.style);
+            Some(top + base)
+        }
+        Kind::Control(_) => {
+            // Bir qatorli maydon: matn vertikal markazda.
+            let s = &b.style;
+            let (_, iv) = b.insets(b.w);
+            let (_, top) = b.content_origin(b.w);
+            let f = ctx.fonts.face(s.bold());
+            let (asc, desc) = (f.ascender * s.font_size, -f.descender * s.font_size);
+            Some(top + (b.h - iv - (asc + desc)) / 2.0 + asc)
+        }
+        Kind::Block | Kind::Flex => flow(b).find_map(|c| box_baseline(ctx, c).map(|y| c.y + y)),
+    }
 }
 
 fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> (Vec<Line>, f32) {
@@ -253,12 +320,19 @@ fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> 
             }
             x += w;
         }
-        let (mut lh, mut base) = (0.0f32, 0.0f32);
+        // Har bo'lak: tayanch chiziqdan yuqori va pastki qismi.
+        let (mut above, mut below) = (0.0f32, 0.0f32);
         for f in &frags {
-            let (h, b) = line_metrics(ctx, &runs[f.run].style);
-            lh = lh.max(h);
-            base = base.max(b);
+            let run = &runs[f.run];
+            let (h, b) = line_metrics(ctx, &run.style);
+            let (up, down) = match run.atom {
+                Some(_) => atom_extent(run, h, b),
+                None => (b, h - b),
+            };
+            above = above.max(up);
+            below = below.max(down);
         }
+        let (lh, base) = (above + below, above);
         if frags.is_empty() {
             return;
         }
@@ -399,7 +473,7 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
         return if s.box_sizing_border { w } else { w + ih };
     }
     let content = match &b.kind {
-        Kind::Para { runs, .. } => para_intrinsic(ctx, runs, min),
+        Kind::Para { runs, .. } => para_intrinsic(ctx, runs, &b.children, min),
         Kind::Control(Control::Text {
             value, placeholder, ..
         }) => {
@@ -584,12 +658,30 @@ pub fn layout(
 
     let natural = match &mut b.kind {
         Kind::Para { runs, lines } => {
+            // Atomlar (inline-block, rasm): avval o'zi joylanadi — eni va bo'yi kerak.
+            for r in runs.iter_mut() {
+                if let Some(c) = r.atom.and_then(|i| b.children.get_mut(i)) {
+                    layout(ctx, c, content_w, None, None, None);
+                    let m = c.margins(content_w);
+                    r.spacer = c.w + m[1] + m[3];
+                    r.atom_h = c.h + m[0] + m[2];
+                    r.atom_base = box_baseline(ctx, c).map(|y| y + m[0]);
+                }
+            }
             let (l, h) = layout_para(ctx, runs, content_w, s.text_align_x(), s.rtl);
             *lines = l;
             for line in lines.iter_mut() {
                 line.y += oy;
                 for f in &mut line.frags {
                     f.x += ox;
+                    let run = &runs[f.run];
+                    if let Some(c) = run.atom.and_then(|i| b.children.get_mut(i)) {
+                        let (lh, lb) = line_metrics(ctx, &run.style);
+                        let (up, _) = atom_extent(run, lh, lb);
+                        let m = c.margins(content_w);
+                        c.x = f.x + m[3];
+                        c.y = line.y + line.baseline - up + m[0];
+                    }
                 }
             }
             h

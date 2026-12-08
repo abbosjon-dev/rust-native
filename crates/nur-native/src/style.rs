@@ -515,6 +515,8 @@ pub struct Style {
     /// `inline-block` / `inline-flex` / `inline-grid`: kenglik kontentdan,
     /// blok ichida qo'shnilari bilan bir qatorga teriladi.
     pub inline_block: bool,
+    /// `vertical-align` (matn ichidagi atomlar uchun): 0 — baseline, 1 — middle.
+    pub valign: u8,
     pub place_items: Option<Align>,
     /// `linear-gradient(<burchak>, a, b)`: burchak (gradus) va chetki ranglar.
     pub gradient: Option<(f32, Color, Color)>,
@@ -645,6 +647,7 @@ impl Style {
             order: 0,
             aspect: None,
             inline_block: false,
+            valign: 0,
             place_items: None,
             gradient: None,
             translate: (Len::ZERO, Len::ZERO),
@@ -848,8 +851,9 @@ pub fn compute(
     if s.display == Display::Inline
         && matches!(tag, "input" | "select" | "textarea" | "button" | "img")
     {
-        // Bular "o'zgarmas" inline elementlar: o'lchami bor quti sifatida joylashadi.
+        // Bular "o'zgarmas" inline elementlar: o'lchami bor atom (inline-block) sifatida.
         s.display = Display::Block;
+        s.inline_block = true;
     }
     if s.out_of_flow() && s.display == Display::Inline {
         s.display = Display::Block;
@@ -988,6 +992,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.grid_col.2 = span;
             }
         }
+        "vertical-align" => s.valign = u8::from(v == "middle"),
         "order" => s.order = v.parse().unwrap_or(0),
         "aspect-ratio" => {
             // `auto 16 / 9`, `16/9`, `1.5`.
