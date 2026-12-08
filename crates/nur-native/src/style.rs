@@ -503,6 +503,10 @@ pub struct Style {
     pub grid_auto_rows: Option<Track>,
     /// `grid-row`: boshlanish, tugash chizig'i, span.
     pub grid_row: (i16, i16, u16),
+    /// `grid-template-areas`: qatorlar bo'yicha hudud nomlari (`.` — bo'sh).
+    pub grid_areas: Rc<Vec<Vec<String>>>,
+    /// `grid-area: nom`.
+    pub grid_area: Option<Rc<str>>,
     pub justify_self: Align,
     /// Flex/grid elementi tartibi.
     pub order: i32,
@@ -635,6 +639,8 @@ impl Style {
             grid_rows: Rc::new(Vec::new()),
             grid_auto_rows: None,
             grid_row: (0, 0, 1),
+            grid_areas: Rc::new(Vec::new()),
+            grid_area: None,
             justify_self: Align::Auto,
             order: 0,
             aspect: None,
@@ -851,6 +857,7 @@ pub fn compute(
     // Bitta katakli grid: `place-items: center` ikkala o'qda ham markazlaydi.
     if s.grid
         && s.grid_cols.is_empty()
+        && s.grid_areas.is_empty()
         && let Some(a) = s.place_items
     {
         s.justify = a;
@@ -945,10 +952,30 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.grid_row.2 = span;
             }
         }
+        "grid-template-areas" => {
+            s.grid_areas = Rc::new(
+                v.split(['"', '\''])
+                    .skip(1)
+                    .step_by(2)
+                    .map(|row| {
+                        row.split_whitespace()
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|r| !r.is_empty())
+                    .collect(),
+            );
+        }
         "grid-area" => {
-            // `grid-area: r0 / c0 / r1 / c1` (nomli hududlar — yo'q).
+            // `grid-area: r0 / c0 / r1 / c1` yoki nom (`grid-template-areas`dan).
             let p: Vec<&str> = v.split('/').map(str::trim).collect();
-            if p.len() >= 2 {
+            s.grid_area = None;
+            if p.len() == 1
+                && p[0].starts_with(|c: char| c.is_alphabetic() || c == '_')
+                && p[0] != "auto"
+            {
+                s.grid_area = Some(p[0].into());
+            } else if p.len() >= 2 {
                 s.grid_row = grid_line(&format!("{} / {}", p[0], p.get(2).unwrap_or(&"auto")));
                 s.grid_col = grid_line(&format!("{} / {}", p[1], p.get(3).unwrap_or(&"auto")));
             }

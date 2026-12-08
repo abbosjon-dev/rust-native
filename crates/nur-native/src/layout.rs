@@ -719,7 +719,7 @@ fn layout_flex(
     oy: f32,
 ) -> f32 {
     let s = b.style.clone();
-    if s.grid && !s.grid_cols.is_empty() {
+    if s.grid && (!s.grid_cols.is_empty() || !s.grid_areas.is_empty()) {
         return layout_grid(ctx, b, &s, content_w, content_h, ox, oy);
     }
     if s.row {
@@ -743,7 +743,16 @@ fn layout_flex(
 /// Ustunlar soni (`auto-fill`/`auto-fit` — sig'ganicha) va treklar ro'yxati.
 fn grid_tracks(s: &Style, w: f32, items: usize) -> Vec<Track> {
     if s.grid_fill == 0 {
-        return s.grid_cols.to_vec();
+        let mut cols = s.grid_cols.to_vec();
+        // Hududlar ustunlari ko'proq bo'lsa — qolgani `auto`.
+        let area_cols = s.grid_areas.iter().map(Vec::len).max().unwrap_or(0);
+        while cols.len() < area_cols {
+            cols.push(Track {
+                min: None,
+                max: TrackMax::Auto,
+            });
+        }
+        return cols;
     }
     let pat = &s.grid_cols;
     let size = |t: &Track| match (t.min, t.max) {
@@ -799,7 +808,22 @@ fn grid_span(line: (i16, i16, u16), n: usize, implicit: bool) -> (Option<usize>,
 }
 
 /// Avtomatik joylash (qator bo'yicha, "sparse"): band kataklar matritsasi bilan.
+/// Nomli hudud chegaralari: (qator, ustun, qatorlar soni, ustunlar soni).
+fn grid_area_rect(areas: &[Vec<String>], name: &str) -> Option<(usize, usize, usize, usize)> {
+    let mut found: Option<(usize, usize, usize, usize)> = None;
+    for (r, row) in areas.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if cell == name {
+                let (r0, c0, r1, c1) = found.unwrap_or((r, c, r, c));
+                found = Some((r0.min(r), c0.min(c), r1.max(r), c1.max(c)));
+            }
+        }
+    }
+    found.map(|(r0, c0, r1, c1)| (r0, c0, r1 - r0 + 1, c1 - c0 + 1))
+}
+
 fn grid_place(b: &LBox, n: usize, explicit_rows: usize) -> Vec<Cell> {
+    let areas = b.style.grid_areas.clone();
     let mut out = Vec::new();
     let mut taken: Vec<Vec<bool>> = Vec::new();
     let free = |taken: &mut Vec<Vec<bool>>, r: usize, c: usize, rs: usize, cs: usize| {
@@ -820,9 +844,24 @@ fn grid_place(b: &LBox, n: usize, explicit_rows: usize) -> Vec<Cell> {
         if c.style.out_of_flow() {
             continue;
         }
-        let (col0, cspan) = grid_span(c.style.grid_col, n, false);
+        let named = c
+            .style
+            .grid_area
+            .as_deref()
+            .and_then(|a| grid_area_rect(&areas, a));
+        let (col0, cspan) = match named {
+            Some((_, c0, _, cs)) => (Some(c0.min(n.saturating_sub(1))), cs),
+            None => grid_span(c.style.grid_col, n, false),
+        };
         let cspan = cspan.min(n);
-        let (row0, rspan) = grid_span(c.style.grid_row, explicit_rows.max(1), true);
+        let (row0, rspan) = match named {
+            Some((r0, _, rs, _)) => (Some(r0), rs),
+            None => grid_span(
+                c.style.grid_row,
+                explicit_rows.max(areas.len()).max(1),
+                true,
+            ),
+        };
         let (row, col) = match (row0, col0) {
             (Some(r), Some(cl)) => (r, cl.min(n - cspan)),
             (Some(r), None) => {
@@ -944,7 +983,7 @@ fn layout_grid(
     let items = flow(b).count();
     let tracks = grid_tracks(s, content_w, items);
     let n = tracks.len().max(1);
-    let cells = grid_place(b, n, s.grid_rows.len());
+    let cells = grid_place(b, n, s.grid_rows.len().max(s.grid_areas.len()));
     let ws = grid_widths(ctx, b, &tracks, content_w, s.col_gap, &cells);
     let mut xs = Vec::with_capacity(n + 1);
     let mut x = 0.0;

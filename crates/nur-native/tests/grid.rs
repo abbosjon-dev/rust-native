@@ -189,3 +189,56 @@ fn auto_rows_and_dense_cursor() {
     );
     assert_eq!(g.3, 120.0, "3 qator × 40px");
 }
+
+#[test]
+fn named_template_areas() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 300), || {
+        el("div").style("padding", "0").child(
+            el("div")
+                .attr("id", "g")
+                .style("width", "300px")
+                .style("display", "grid")
+                .style("grid-template-columns", "100px 1fr")
+                .style(
+                    "grid-template-areas",
+                    "\"head head\" \"nav main\" \"nav foot\"",
+                )
+                .child(
+                    el("div")
+                        .attr("id", "f")
+                        .style("grid-area", "foot")
+                        .style("height", "10px"),
+                )
+                .child(
+                    el("div")
+                        .attr("id", "m")
+                        .style("grid-area", "main")
+                        .style("height", "30px"),
+                )
+                .child(el("div").attr("id", "n").style("grid-area", "nav"))
+                .child(
+                    el("div")
+                        .attr("id", "h")
+                        .style("grid-area", "head")
+                        .style("height", "20px"),
+                ),
+        )
+    }) else {
+        return;
+    };
+    h.settle();
+    let g = rects(&h, &["g"])[0];
+    let r = rects(&h, &["h", "n", "m", "f"]);
+    let rel: Vec<_> = r
+        .iter()
+        .map(|&(x, y, w, hh)| (x - g.0, y - g.1, w, hh))
+        .collect();
+    assert_eq!(rel[0], (0.0, 0.0, 300.0, 20.0), "head — ikki ustun");
+    assert_eq!(
+        rel[1],
+        (0.0, 20.0, 100.0, 40.0),
+        "nav — ikki qator (30 + 10)"
+    );
+    assert_eq!(rel[2], (100.0, 20.0, 200.0, 30.0));
+    assert_eq!(rel[3], (100.0, 50.0, 200.0, 10.0));
+}
