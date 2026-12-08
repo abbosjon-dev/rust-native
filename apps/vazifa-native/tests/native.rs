@@ -1021,3 +1021,26 @@ fn textarea_resizes_from_corner() {
     h.render();
     assert!(b.rect_of(area).expect("bor").h >= 20.0);
 }
+
+#[test]
+fn tab_focus_scrolls_into_view() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    for i in 1..=20 {
+        add(&h, &format!("Vazifa {i}"));
+    }
+    h.settle();
+    let (_, vh) = b.viewport();
+    for _ in 0..60 {
+        b.key("Tab", None, false, false);
+        h.settle();
+        let f = b.focused().expect("fokus");
+        if let Some(r) = b.rect_of(f) {
+            assert!(
+                r.y >= -0.5 && r.y + r.h <= vh + 0.5,
+                "fokusdagi element ko'rinmaydi: {r:?}"
+            );
+        }
+    }
+    assert!(b.scroll_of(b.find_by_tag("html").expect("html")) > 0.0);
+}

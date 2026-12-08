@@ -1045,12 +1045,16 @@ impl Wl {
             (Obj::Pointer, 4) => {
                 let _time = a.u();
                 let (axis, value) = (a.u(), a.f());
-                if axis == 0 && !self.in_bar {
-                    // Bir pog'ona ≈ 10–15 birlik; X11'dagidek ~60 px.
+                if !self.in_bar {
+                    // Bir pog'ona ≈ 10–15 birlik; X11'dagidek ~60 px. 1 — gorizontal o'q.
                     let (x, y) = self.pointer_at;
                     let k = self.scale;
                     let y = y - self.bar_h() as f32;
-                    self.events.push(WinEvent::Wheel(x * k, y * k, value * 5.0));
+                    self.events.push(if axis == 0 {
+                        WinEvent::Wheel(x * k, y * k, value * 5.0)
+                    } else {
+                        WinEvent::WheelX(x * k, y * k, value * 5.0)
+                    });
                 }
             }
             (Obj::Keyboard, 0) => {

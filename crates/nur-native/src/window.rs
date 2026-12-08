@@ -31,6 +31,8 @@ pub enum WinEvent {
     Nav(bool),
     /// Aylantirish: joy va siljish (CSS piksellarda, pastga — musbat).
     Wheel(f32, f32, f32),
+    /// Gorizontal aylantirish (touchpad, g'ildirak yon tomonga): o'ngga — musbat.
+    WheelX(f32, f32, f32),
     Key {
         keysym: u32,
         shift: bool,
@@ -294,7 +296,10 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                     let to = zoom_step(zoom, if dy < 0.0 { 1 } else { -1 });
                     k = rezoom(backend, base * density, &mut zoom, size, to).unwrap_or(k);
                 }
+                // Shift + g'ildirak — gorizontal.
+                WinEvent::Wheel(x, y, d) if win.shift_held() => backend.wheel_x(x / k, y / k, d),
                 WinEvent::Wheel(x, y, dy) => backend.wheel(x / k, y / k, dy),
+                WinEvent::WheelX(x, y, dx) => backend.wheel_x(x / k, y / k, dx),
                 WinEvent::Leave => backend.pointer_leave(),
                 WinEvent::Key {
                     keysym, ctrl: true, ..
@@ -390,6 +395,8 @@ impl Window for crate::x11::Conn {
                     XEvent::Press(1, x, y) => WinEvent::Down(f32::from(x), f32::from(y)),
                     XEvent::Press(4, x, y) => WinEvent::Wheel(f32::from(x), f32::from(y), -60.0),
                     XEvent::Press(5, x, y) => WinEvent::Wheel(f32::from(x), f32::from(y), 60.0),
+                    XEvent::Press(6, x, y) => WinEvent::WheelX(f32::from(x), f32::from(y), -60.0),
+                    XEvent::Press(7, x, y) => WinEvent::WheelX(f32::from(x), f32::from(y), 60.0),
                     XEvent::Release(1, x, y) => WinEvent::Up(f32::from(x), f32::from(y)),
                     XEvent::Press(2, x, y) => WinEvent::Middle(f32::from(x), f32::from(y)),
                     XEvent::Press(3, x, y) => WinEvent::Context(f32::from(x), f32::from(y)),

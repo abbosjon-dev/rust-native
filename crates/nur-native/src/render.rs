@@ -451,6 +451,8 @@ pub struct Painter<'a> {
     pub hits: Vec<Hit>,
     pub focus: Option<NodeId>,
     pub scroll: &'a HashMap<NodeId, f32>,
+    /// Gorizontal siljishlar (`overflow-x: auto`).
+    pub scroll_x: &'a HashMap<NodeId, f32>,
     /// Joriy transformatsiya (`scale`): piksel = css · k · s + o.
     pub xf: Xf,
     pub text_stops: Vec<TextStops>,
@@ -639,6 +641,7 @@ impl Painter<'_> {
                 hits: Vec::new(),
                 focus: self.focus,
                 scroll: self.scroll,
+                scroll_x: self.scroll_x,
                 xf: self.xf,
                 text_stops: Vec::new(),
                 ranges: Vec::new(),
@@ -785,6 +788,11 @@ impl Painter<'_> {
             .and_then(|n| self.scroll.get(&n))
             .copied()
             .unwrap_or(0.0);
+        let scroll_x = b
+            .node
+            .and_then(|n| self.scroll_x.get(&n))
+            .copied()
+            .unwrap_or(0.0);
         if child_clip.is_empty() && s.overflow_clip {
             return;
         }
@@ -816,7 +824,7 @@ impl Painter<'_> {
             let (cpx, cpy) = if c.style.position == Position::Fixed {
                 (clx, cly)
             } else {
-                (px + c.x, py + c.y - scroll)
+                (px + c.x - scroll_x, py + c.y - scroll)
             };
             let cclip = if c.style.position == Position::Fixed {
                 self.clip_of(0.0, 0.0, 1e5, 1e5)
@@ -1649,7 +1657,7 @@ pub fn paint(
     k: f32,
     viewport: Rect,
     focus: Option<NodeId>,
-    scroll: &HashMap<NodeId, f32>,
+    (scroll, scroll_x): (&HashMap<NodeId, f32>, &HashMap<NodeId, f32>),
     follow: Option<NodeId>,
     doc_sel: Option<DocSel>,
 ) -> Painted {
@@ -1660,6 +1668,7 @@ pub fn paint(
         hits: Vec::new(),
         focus,
         scroll,
+        scroll_x,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
         ranges: Vec::new(),
@@ -1711,6 +1720,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         hits: Vec::new(),
         focus: None,
         scroll: &empty,
+        scroll_x: &empty,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
         ranges: Vec::new(),
@@ -1963,6 +1973,7 @@ pub fn paint_tooltip(
         hits: Vec::new(),
         focus: None,
         scroll: &empty,
+        scroll_x: &empty,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
         ranges: Vec::new(),
@@ -2035,6 +2046,7 @@ pub fn paint_calendar(
         hits: Vec::new(),
         focus: None,
         scroll: &empty,
+        scroll_x: &empty,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
         ranges: Vec::new(),

@@ -139,6 +139,9 @@ struct St {
     scroll: HashMap<NodeId, f32>,
     hits: Vec<Hit>,
     extents: HashMap<NodeId, (f32, f32)>,
+    /// Gorizontal: siljishlar va (kontent kengligi, ko'rinish kengligi).
+    scroll_x: HashMap<NodeId, f32>,
+    extents_x: HashMap<NodeId, (f32, f32)>,
     dirty: bool,
     logs: Vec<(LogLevel, String)>,
     saved: Vec<(String, String)>,
@@ -311,6 +314,8 @@ impl NativeBackend {
                 scroll: HashMap::new(),
                 hits: Vec::new(),
                 extents: HashMap::new(),
+                scroll_x: HashMap::new(),
+                extents_x: HashMap::new(),
                 dirty: true,
                 logs: Vec::new(),
                 saved: Vec::new(),
@@ -534,6 +539,13 @@ impl NativeBackend {
             }
         }
         st.extents = extents;
+        let mut extents_x = HashMap::new();
+        collect_extents_x(&root, &mut extents_x);
+        for (node, off) in st.scroll_x.iter_mut() {
+            let max = extents_x.get(node).map_or(0.0, |(c, v)| (c - v).max(0.0));
+            *off = off.clamp(0.0, max);
+        }
+        st.extents_x = extents_x;
         let bg = page_background(&root);
         let k = st.k;
         let mut canvas = Canvas::new((vw * k).round() as usize, (vh * k).round() as usize, bg);
@@ -556,7 +568,7 @@ impl NativeBackend {
             k,
             viewport,
             st.focus,
-            &st.scroll,
+            (&st.scroll, &st.scroll_x),
             follow,
             doc_sel,
         );
@@ -1084,6 +1096,36 @@ impl NativeBackend {
         let node = scrollable.unwrap_or(st.html);
         drop(st);
         self.scroll_node(node, dy, None);
+    }
+
+    /// Gorizontal aylantirish (Shift + g'ildirak, touchpad): `overflow-x: auto`
+    /// bo'lgan eng yaqin ota-element `dx` ga suriladi.
+    pub fn wheel_x(&self, x: f32, y: f32, dx: f32) {
+        self.hide_tip(false);
+        let target = self.hit(x, y);
+        let mut st = self.st.borrow_mut();
+        let Some(node) = target.and_then(|t| {
+            ancestors(&st.dom, t)
+                .into_iter()
+                .find(|n| st.extents_x.get(n).is_some_and(|(c, v)| *c > *v + 0.5))
+        }) else {
+            return;
+        };
+        let max = st
+            .extents_x
+            .get(&node)
+            .map_or(0.0, |(c, v)| (c - v).max(0.0));
+        let off = st.scroll_x.get(&node).copied().unwrap_or(0.0);
+        let next = (off + dx).clamp(0.0, max);
+        if (next - off).abs() > 0.01 {
+            st.scroll_x.insert(node, next);
+            st.dirty = true;
+        }
+    }
+
+    /// Gorizontal siljish (testlar uchun).
+    pub fn scroll_x_of(&self, node: NodeId) -> f32 {
+        self.st.borrow().scroll_x.get(&node).copied().unwrap_or(0.0)
     }
 
     /// Elementni `dy` ga yoki (`to` berilsa) aniq siljishga aylantiradi.
@@ -2618,6 +2660,68 @@ impl NativeBackend {
             order[i]
         };
         self.set_focus(Some(next), true);
+        self.reveal(next);
+    }
+
+    /// Elementni ko'rinishga olib keladi: aylanuvchi ota-elementlar (va hujjat)
+    /// eng kam siljish bilan suriladi (`scrollIntoView({block: "nearest"})`).
+    fn reveal(&self, node: NodeId) {
+        const MARGIN: f32 = 8.0;
+        let moves = {
+            let st = self.st.borrow();
+            let rect_of = |n: NodeId| st.hits.iter().rev().find(|h| h.node == n).map(|h| h.rect);
+            let Some(r) = rect_of(node) else {
+                return;
+            };
+            let (vw, vh) = st.viewport;
+            let mut moves = Vec::new();
+            for a in ancestors(&st.dom, node).into_iter().skip(1) {
+                let view = if a == st.html {
+                    Some(layout::Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: vw,
+                        h: vh,
+                    })
+                } else {
+                    rect_of(a)
+                };
+                let Some(v) = view else { continue };
+                let nearest = |start: f32, len: f32, v0: f32, vlen: f32| {
+                    if start < v0 + MARGIN {
+                        start - v0 - MARGIN
+                    } else if start + len > v0 + vlen - MARGIN {
+                        (start + len - (v0 + vlen - MARGIN)).min(start - v0 - MARGIN)
+                    } else {
+                        0.0
+                    }
+                };
+                if st.extents.get(&a).is_some_and(|(c, vv)| *c > *vv + 0.5) {
+                    let dy = nearest(r.y, r.h, v.y, v.h);
+                    if dy.abs() > 0.5 {
+                        moves.push((a, false, dy));
+                    }
+                }
+                if st.extents_x.get(&a).is_some_and(|(c, vv)| *c > *vv + 0.5) {
+                    let dx = nearest(r.x, r.w, v.x, v.w);
+                    if dx.abs() > 0.5 {
+                        moves.push((a, true, dx));
+                    }
+                }
+            }
+            moves
+        };
+        for (a, horizontal, d) in moves {
+            if horizontal {
+                let mut st = self.st.borrow_mut();
+                let max = st.extents_x.get(&a).map_or(0.0, |(c, v)| (c - v).max(0.0));
+                let off = st.scroll_x.get(&a).copied().unwrap_or(0.0);
+                st.scroll_x.insert(a, (off + d).clamp(0.0, max));
+                st.dirty = true;
+            } else {
+                self.scroll_node(a, d, None);
+            }
+        }
     }
 
     fn set_focus(&self, node: Option<NodeId>, visible: bool) {
@@ -3113,6 +3217,25 @@ impl Scrollbar {
             false,
         );
         canvas.fill_path(&p, ink.with_alpha(alpha), clip);
+    }
+}
+
+/// Gorizontal aylanuvchilar: (kontent o'ng cheti, ko'rinish kengligi).
+fn collect_extents_x(b: &layout::LBox, out: &mut HashMap<NodeId, (f32, f32)>) {
+    if b.style.scroll_x
+        && let Some(n) = b.node
+    {
+        let right = b
+            .children
+            .iter()
+            .filter(|c| c.style.position != style::Position::Fixed)
+            .map(|c| c.x + c.w + c.style.margin[1].or0(b.w))
+            .fold(0.0, f32::max);
+        let end = right + b.style.padding[1].or0(b.w) + b.style.border[1];
+        out.insert(n, (end.max(b.w), b.w));
+    }
+    for c in &b.children {
+        collect_extents_x(c, out);
     }
 }
 

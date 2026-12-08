@@ -550,6 +550,11 @@ matni sahifa belgilashiga (Ctrl+A, sudrash) kirmaydi. `resize: vertical` textare
 o'ng past burchagida tutqich chiziladi: sudralsa, brauzerdagidek inline `height`
 yoziladi (kursor ↕, fokus o'zgarmaydi).
 
+Gorizontal aylantirish: `overflow-x: auto` elementlar Shift + g'ildirak, gorizontal
+g'ildirak (X11 6/7 tugmalari) va touchpad (Wayland 1-o'q) bilan suriladi. Tab bilan
+fokus o'tganda element ko'rinishga olib kelinadi (`scrollIntoView` "nearest" kabi —
+ham vertikal, ham gorizontal).
+
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,
 `translate`, kenglik/balandlik), `cubic-bezier` vaqt funksiyalari bilan. Shaffoflik

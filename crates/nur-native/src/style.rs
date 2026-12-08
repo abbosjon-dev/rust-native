@@ -199,6 +199,8 @@ pub struct Style {
     pub resize_y: bool,
     pub overflow_clip: bool,
     pub scroll: bool,
+    /// `overflow-x: auto | scroll` — gorizontal aylanadi.
+    pub scroll_x: bool,
     pub hidden: bool,
     pub pointer_events: bool,
     /// Meros qilinadi.
@@ -306,6 +308,7 @@ impl Style {
             resize_y: false,
             overflow_clip: false,
             scroll: false,
+            scroll_x: false,
             hidden: false,
             pointer_events: true,
             cursor: Cursor::Auto,
@@ -706,8 +709,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 .unwrap_or(0.0);
         }
         "overflow" | "overflow-y" | "overflow-x" => {
-            s.overflow_clip = v != "visible";
-            s.scroll = k != "overflow-x" && (v.contains("auto") || v.contains("scroll"));
+            let auto = v.contains("auto") || v.contains("scroll");
+            if k != "overflow-x" {
+                s.scroll = auto;
+            }
+            if k != "overflow-y" {
+                s.scroll_x = auto;
+            }
+            s.overflow_clip = v != "visible" || s.scroll || s.scroll_x;
         }
         "visibility" => s.visible = v != "hidden",
         "pointer-events" => s.pointer_events = v != "none",
