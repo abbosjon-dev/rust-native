@@ -43,6 +43,8 @@ pub enum Control {
         value: String,
         placeholder: String,
         placeholder_color: crate::raster::Color,
+        /// Fokusda bo'lsa — kursor o'rni (belgilar soni).
+        caret: Option<usize>,
     },
     /// `<select>`: tanlangan variant matni.
     Select(String),

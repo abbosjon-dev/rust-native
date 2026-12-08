@@ -191,3 +191,45 @@ fn dark_theme_drawer_stats_and_dialog() {
 fn menu_button(h: &Headless) -> nur::backend::NodeId {
     h.backend.find_by_label("Menyu").expect("menyu tugmasi")
 }
+
+#[test]
+fn caret_editing_keys_and_click() {
+    let Some(h) = start() else { return };
+    let input = h.backend.focused().expect("autofocus");
+    let k = |key: &str, ctrl: bool| h.backend.key(key, None, false, ctrl);
+    h.backend.type_text("Non olish");
+    assert_eq!(h.backend.caret(), Some(9));
+    k("Home", false);
+    h.backend.type_text("1. ");
+    assert_eq!(h.backend.value_of(input), "1. Non olish");
+    assert_eq!(h.backend.caret(), Some(3));
+    k("End", false);
+    k("ArrowLeft", false);
+    k("ArrowLeft", false);
+    k("Backspace", false);
+    assert_eq!(h.backend.value_of(input), "1. Non olsh");
+    k("Delete", false);
+    assert_eq!(h.backend.value_of(input), "1. Non olh");
+    k("ArrowLeft", true);
+    assert_eq!(h.backend.caret(), Some(7), "so'z boshiga");
+    k("Backspace", true);
+    assert_eq!(h.backend.value_of(input), "1. olh");
+    k("End", false);
+    k("Backspace", true);
+    assert_eq!(h.backend.value_of(input), "1. ");
+    h.backend.type_text("Kitob");
+    // Sichqoncha: matn boshiga bosish — kursor 0 ga.
+    h.render();
+    let r = h.backend.rect_of(input).expect("ko'rinadi");
+    h.click_at(r.x + 1.0, r.y + r.h / 2.0);
+    assert_eq!(h.backend.caret(), Some(0));
+    h.backend.type_text(">");
+    assert_eq!(h.backend.value_of(input), ">1. Kitob");
+    shot(&h, "07-caret");
+    // Enter: vazifa qo'shiladi, maydon tozalanadi, kursor 0.
+    k("Enter", false);
+    h.advance(0);
+    assert_eq!(h.backend.value_of(input), "");
+    assert_eq!(h.backend.caret(), Some(0));
+    assert!(h.backend.find_text(">1. Kitob").is_some());
+}

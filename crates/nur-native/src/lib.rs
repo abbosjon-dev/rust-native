@@ -133,6 +133,9 @@ struct St {
     popup: Option<PopupState>,
     anim: RefCell<anim::Animator>,
     animating: bool,
+    /// Fokusdagi matn maydonida kursor (belgi indeksi); `None` — oxirida.
+    caret: Option<usize>,
+    text_stops: Vec<render::TextStops>,
 }
 
 /// Ochilgan `<select>` ro'yxati.
@@ -233,6 +236,8 @@ impl NativeBackend {
                 popup: None,
                 anim: RefCell::new(anim::Animator::default()),
                 animating: false,
+                caret: None,
+                text_stops: Vec::new(),
             }),
         })
     }
@@ -315,6 +320,7 @@ impl NativeBackend {
                 state: &state,
                 env,
                 anim: None,
+                caret: None,
             };
             let mut base = style::Style::initial();
             base.font_size = 16.0;
@@ -329,6 +335,7 @@ impl NativeBackend {
             state: &state,
             env,
             anim: Some(&st.anim),
+            caret: st.caret,
         };
         let mut root = builder.build_root(st.html);
         let animating = {
@@ -365,7 +372,9 @@ impl NativeBackend {
         let bg = page_background(&root);
         let k = st.k;
         let mut canvas = Canvas::new((vw * k).round() as usize, (vh * k).round() as usize, bg);
-        let hits = render::paint(&root, fonts, &mut canvas, k, viewport, st.focus, &st.scroll);
+        let (hits, text_stops) =
+            render::paint(&root, fonts, &mut canvas, k, viewport, st.focus, &st.scroll);
+        st.text_stops = text_stops;
         // Popup egasi ko'rinmay qolsa (sahifa almashdi) — yopiladi.
         if let Some(pop) = &st.popup
             && !hits.iter().any(|h| h.node == pop.select)
@@ -491,6 +500,25 @@ impl NativeBackend {
             st.dom.closest(target, |n| st.dom.is_focusable(n))
         };
         self.set_focus(focusable, false);
+        // Matn maydonida bosilgan joyga eng yaqin belgi chegarasiga kursor.
+        {
+            let mut st = self.st.borrow_mut();
+            let caret = st
+                .text_stops
+                .iter()
+                .find(|(n, ..)| Some(*n) == focusable)
+                .map(|(_, x0, stops)| {
+                    let rel = x - x0;
+                    stops
+                        .iter()
+                        .enumerate()
+                        .min_by(|a, b| (a.1 - rel).abs().total_cmp(&(b.1 - rel).abs()))
+                        .map_or(0, |(i, _)| i)
+                });
+            if caret.is_some() {
+                st.caret = caret;
+            }
+        }
         // Sudrash: dastakdan boshlansa, tinglovchi element "ushlaydi" (pointer capture).
         let (handle, listeners) = {
             let st = self.st.borrow();
@@ -822,13 +850,11 @@ impl NativeBackend {
             kind.as_str(),
             "text" | "search" | "email" | "password" | "number" | "url" | "tel" | "date"
         );
+        if editable && self.edit_key(target, &value, key, ctrl) {
+            return;
+        }
         match key {
             "Tab" => self.move_focus(!shift),
-            "Backspace" if editable => {
-                let mut v = value;
-                v.pop();
-                self.input_value(target, v);
-            }
             "Enter" | " "
                 if matches!(kind.as_str(), "button" | "a") || self.role_button(target) =>
             {
@@ -859,12 +885,80 @@ impl NativeBackend {
                     && !ctrl
                     && let Some(c) = text
                 {
-                    let mut v = value;
-                    v.push(c);
-                    self.input_value(target, v);
+                    let mut chars: Vec<char> = value.chars().collect();
+                    let at = self.caret_in(chars.len());
+                    chars.insert(at, c);
+                    self.st.borrow_mut().caret = Some(at + 1);
+                    self.input_value(target, chars.into_iter().collect());
                 }
             }
         }
+    }
+
+    fn caret_in(&self, len: usize) -> usize {
+        self.st.borrow().caret.unwrap_or(len).min(len)
+    }
+
+    /// Matn maydonidagi tahrirlash tugmalari. `true` — tugma ishlatildi.
+    fn edit_key(&self, target: NodeId, value: &str, key: &str, ctrl: bool) -> bool {
+        let mut chars: Vec<char> = value.chars().collect();
+        let len = chars.len();
+        let at = self.caret_in(len);
+        // So'z chegarasi: bo'shliqlarni, keyin so'zni o'tkazib yuboramiz.
+        let word_left = |mut i: usize| {
+            while i > 0 && chars[i - 1].is_whitespace() {
+                i -= 1;
+            }
+            while i > 0 && !chars[i - 1].is_whitespace() {
+                i -= 1;
+            }
+            i
+        };
+        let word_right = |mut i: usize| {
+            while i < len && chars[i].is_whitespace() {
+                i += 1;
+            }
+            while i < len && !chars[i].is_whitespace() {
+                i += 1;
+            }
+            i
+        };
+        let moved = match key {
+            "ArrowLeft" if ctrl => Some(word_left(at)),
+            "ArrowRight" if ctrl => Some(word_right(at)),
+            "ArrowLeft" => Some(at.saturating_sub(1)),
+            "ArrowRight" => Some((at + 1).min(len)),
+            "Home" => Some(0),
+            "End" => Some(len),
+            _ => None,
+        };
+        if let Some(to) = moved {
+            let mut st = self.st.borrow_mut();
+            st.caret = Some(to);
+            st.dirty = true;
+            return true;
+        }
+        let (from, to) = match key {
+            "Backspace" if ctrl => (word_left(at), at),
+            "Backspace" => (at.saturating_sub(1), at),
+            "Delete" if ctrl => (at, word_right(at)),
+            "Delete" => (at, (at + 1).min(len)),
+            _ => return false,
+        };
+        if from < to {
+            chars.drain(from..to);
+            self.st.borrow_mut().caret = Some(from);
+            self.input_value(target, chars.into_iter().collect());
+        }
+        true
+    }
+
+    /// Fokusdagi matn maydonida kursor o'rni (belgilar soni) — sinovlar uchun.
+    pub fn caret(&self) -> Option<usize> {
+        let st = self.st.borrow();
+        let f = st.focus?;
+        let len = st.dom.prop(f, "value").unwrap_or("").chars().count();
+        Some(st.caret.unwrap_or(len).min(len))
     }
 
     /// Bir nechta belgini ketma-ket yozadi (sinovlar uchun qulay).
@@ -936,6 +1030,7 @@ impl NativeBackend {
             if st.focus == node {
                 return;
             }
+            st.caret = None;
             std::mem::replace(&mut st.focus, node)
         };
         if let Some(o) = old {
@@ -1310,6 +1405,11 @@ impl Backend for NativeBackend {
 
     fn set_property(&self, node: NodeId, name: &str, value: &str) {
         let mut st = self.st.borrow_mut();
+        // Ilova qiymatni boshqasiga almashtirsa — kursor oxiriga (brauzerdagidek);
+        // o'sha qiymatni qaytarsa (boshqariladigan maydon) — joyida qoladi.
+        if name == "value" && st.focus == Some(node) && st.dom.prop(node, name) != Some(value) {
+            st.caret = None;
+        }
         if let Kind::Element { props, .. } = &mut st.dom.node_mut(node).kind {
             props.insert(name.into(), value.into());
         }

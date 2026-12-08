@@ -29,6 +29,8 @@ pub struct Builder<'a> {
     pub env: Env,
     /// Animatsiyalar (yo'q bo'lsa — uslub o'zgarishsiz).
     pub anim: Option<&'a std::cell::RefCell<crate::anim::Animator>>,
+    /// Fokusdagi matn maydonida kursor o'rni (`None` — oxirida).
+    pub caret: Option<usize>,
 }
 
 enum Item {
@@ -166,10 +168,15 @@ impl Builder<'_> {
                 )
             })
             .unwrap_or(style.color.with_alpha(0.5));
+        let caret = (self.state.focus == Some(id)).then(|| {
+            let n = value.chars().count();
+            self.caret.unwrap_or(n).min(n)
+        });
         Control::Text {
             value,
             placeholder: dom.attr(id, "placeholder").unwrap_or("").to_owned(),
             placeholder_color,
+            caret,
         }
     }
 
@@ -337,7 +344,11 @@ pub struct Painter<'a> {
     pub scroll: &'a HashMap<NodeId, f32>,
     /// Joriy transformatsiya (`scale`): piksel = css · k · s + o.
     pub xf: Xf,
+    pub text_stops: Vec<TextStops>,
 }
+
+/// Matn maydoni: tugun, matn boshi (CSS px) va belgi chegaralari.
+pub type TextStops = (NodeId, f32, Vec<f32>);
 
 /// Masshtab + siljish (piksellarda).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -504,6 +515,9 @@ impl Painter<'_> {
         }
         if s.visible && painted {
             self.paint_box(b, px, py, clip, opacity);
+        } else {
+            // Ko'rinmasa ham bosish uchun matn chegaralari kerak.
+            self.record_stops(b, px);
         }
         let mut child_clip = clip;
         if s.overflow_clip {
@@ -736,27 +750,19 @@ impl Painter<'_> {
                 value,
                 placeholder,
                 placeholder_color,
+                caret,
             } => {
-                let focused = b.node.is_some() && self.focus == b.node;
                 if value.is_empty() {
-                    (placeholder.clone(), *placeholder_color, focused)
+                    (placeholder.clone(), *placeholder_color, caret.map(|_| 0))
                 } else {
-                    (value.clone(), s.color, focused)
+                    (value.clone(), s.color, *caret)
                 }
             }
-            Control::Select(label) => (label.clone(), s.color, false),
+            Control::Select(label) => (label.clone(), s.color, None),
             Control::Plain => return,
         };
-        let is_value = matches!(c, Control::Text { value, .. } if !value.is_empty());
-        let tw = self
-            .fonts
-            .measure(&text, s.font_size, s.bold(), s.letter_spacing);
-        // Matn sig'masa — oxiri (kursor) ko'rinsin.
-        let shift = if is_value && tw > cw {
-            tw - cw + 2.0
-        } else {
-            0.0
-        };
+        let (shift, caret_px) = self.record_stops(b, x);
+        let caret_px = caret.and(caret_px).or(caret.map(|_| 0.0));
         self.text(
             &text,
             cx - shift,
@@ -768,8 +774,8 @@ impl Painter<'_> {
             opacity,
             inner,
         );
-        if caret {
-            let caret_x = if is_value { cx - shift + tw } else { cx };
+        if let Some(px) = caret_px {
+            let caret_x = cx - shift + px;
             let mut path = Path::new();
             self.rrect(
                 &mut path,
@@ -783,6 +789,40 @@ impl Painter<'_> {
             self.canvas
                 .fill_path(&path, s.color.with_alpha(opacity), clip);
         }
+    }
+
+    /// Matn maydoni: har bir belgi chegarasining x o'rni (kursor va bosish uchun)
+    /// yoziladi. Qaytaradi: matn siljishi (kursor ko'rinsin) va kursor x i.
+    fn record_stops(&mut self, b: &LBox, x: f32) -> (f32, Option<f32>) {
+        let Kind::Control(Control::Text { value, caret, .. }) = &b.kind else {
+            return (0.0, None);
+        };
+        let s = &b.style;
+        let p = s.padding.map(|v| v.or0(b.w));
+        let bw = s.border;
+        let cx = x + p[3] + bw[3];
+        let cw = b.w - p[1] - p[3] - bw[1] - bw[3];
+        let mut stops = vec![0.0f32];
+        let mut buf = [0u8; 4];
+        for ch in value.chars() {
+            let w = self.fonts.measure(
+                ch.encode_utf8(&mut buf),
+                s.font_size,
+                s.bold(),
+                s.letter_spacing,
+            );
+            stops.push(stops.last().copied().unwrap_or(0.0) + w);
+        }
+        let caret_px = caret.map(|i| stops[i.min(stops.len() - 1)]);
+        // Kursor ko'rinib tursin: kerak bo'lsa matn chapga suriladi.
+        let shift = match caret_px {
+            Some(px) if px > cw - 2.0 => px - cw + 2.0,
+            _ => 0.0,
+        };
+        if let Some(node) = b.node {
+            self.text_stops.push((node, cx - shift, stops));
+        }
+        (shift, caret_px)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -882,7 +922,7 @@ pub fn paint(
     viewport: Rect,
     focus: Option<NodeId>,
     scroll: &HashMap<NodeId, f32>,
-) -> Vec<Hit> {
+) -> (Vec<Hit>, Vec<TextStops>) {
     let mut p = Painter {
         canvas,
         fonts,
@@ -891,9 +931,10 @@ pub fn paint(
         focus,
         scroll,
         xf: Xf::IDENTITY,
+        text_stops: Vec::new(),
     };
     p.paint_root(root, viewport);
-    p.hits
+    (p.hits, p.text_stops)
 }
 
 /// Ochilgan `<select>` ro'yxati (brauzerdagi tizim popup'i o'rnida).
@@ -923,6 +964,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         focus: None,
         scroll: &empty,
         xf: Xf::IDENTITY,
+        text_stops: Vec::new(),
     };
     let clip = p.canvas.full();
     let Rect { x, y, w, h } = pop.panel;
