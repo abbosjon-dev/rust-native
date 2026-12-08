@@ -80,6 +80,18 @@ enum Pseudo {
     Optional,
     ReadOnly,
     ReadWrite,
+    /// `:valid` (true) / `:invalid` (false) — form maydonlari, `<form>`, `<fieldset>`.
+    Valid(bool),
+    /// `:in-range` (true) / `:out-of-range` (false).
+    InRange(bool),
+    Indeterminate,
+    Default,
+    /// `:lang(uz)` — eng yaqin `lang` atributi (prefiks bo'yicha).
+    Lang(String),
+    /// `:dir(rtl)` — eng yaqin `dir` atributi.
+    Dir(bool),
+    /// `:open` — ochiq `<details>`/`<dialog>`.
+    Open,
     Never,
 }
 
@@ -928,6 +940,17 @@ fn parse_selector(s: &str) -> Option<Selector> {
                     "optional" => Pseudo::Optional,
                     "read-only" => Pseudo::ReadOnly,
                     "read-write" => Pseudo::ReadWrite,
+                    "valid" => Pseudo::Valid(true),
+                    "invalid" => Pseudo::Valid(false),
+                    "in-range" => Pseudo::InRange(true),
+                    "out-of-range" => Pseudo::InRange(false),
+                    "indeterminate" => Pseudo::Indeterminate,
+                    "default" => Pseudo::Default,
+                    "lang" => {
+                        Pseudo::Lang(arg.trim().trim_matches(['"', '\'']).to_ascii_lowercase())
+                    }
+                    "dir" => Pseudo::Dir(arg.trim() == "rtl"),
+                    "open" => Pseudo::Open,
                     // :target, :visited va boshqalar — mos kelmaydi.
                     _ => Pseudo::Never,
                 });
@@ -1037,6 +1060,176 @@ fn match_from(st: &State, id: NodeId, parts: &[(Compound, Comb)], k: usize) -> b
             false
         }
     }
+}
+
+/// Maydon qiymati (`value` xususiyati, bo'lmasa — atributi).
+fn field_value(dom: &Dom, id: NodeId) -> String {
+    if dom.tag(id) == "select" {
+        let mut all = Vec::new();
+        dom.walk(id, &mut all);
+        let opts: Vec<NodeId> = all
+            .into_iter()
+            .filter(|n| dom.tag(*n) == "option")
+            .collect();
+        let chosen = opts
+            .iter()
+            .find(|o| dom.prop(**o, "selected") == Some("true"))
+            .or_else(|| opts.iter().find(|o| dom.attr(**o, "selected").is_some()))
+            .or(opts.first());
+        return chosen
+            .map(|o| {
+                dom.attr(*o, "value")
+                    .map_or_else(|| dom.text_content(*o), str::to_owned)
+            })
+            .unwrap_or_default();
+    }
+    dom.prop(id, "value")
+        .or_else(|| dom.attr(id, "value"))
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// Shu nomli radio guruhida biror tugma belgilanganmi.
+fn radio_group_checked(st: &State, id: NodeId) -> bool {
+    let dom = st.dom;
+    let checked = |n: NodeId| {
+        dom.prop(n, "checked") == Some("true")
+            || (dom.prop(n, "checked").is_none() && dom.attr(n, "checked").is_some())
+    };
+    let Some(name) = dom.attr(id, "name") else {
+        return checked(id);
+    };
+    let mut all = Vec::new();
+    dom.walk(st.root, &mut all);
+    all.into_iter().any(|n| {
+        dom.tag(n) == "input"
+            && dom.attr(n, "type") == Some("radio")
+            && dom.attr(n, "name") == Some(name)
+            && checked(n)
+    })
+}
+
+/// Son yoki sana (`yyyy-mm-dd` → kunlar tartibi uchun son).
+fn field_num(v: &str) -> Option<f64> {
+    let v = v.trim();
+    if let Ok(n) = v.parse::<f64>() {
+        return n.is_finite().then_some(n);
+    }
+    let p: Vec<&str> = v.split(['-', 'T', ':']).collect();
+    if p.len() >= 3 && p[0].len() == 4 {
+        let mut n = 0.0;
+        for x in &p {
+            n = n * 100.0 + x.parse::<f64>().ok()?;
+        }
+        return Some(n * 100f64.powi(5 - p.len() as i32));
+    }
+    None
+}
+
+/// `:in-range`/`:out-of-range`: `min`/`max` bor son/sana maydonlari (bo'sh — oraliqda).
+fn in_range(dom: &Dom, id: NodeId) -> Option<bool> {
+    if dom.tag(id) != "input"
+        || !matches!(
+            dom.attr(id, "type"),
+            Some("number" | "range" | "date" | "time" | "datetime-local" | "month" | "week")
+        )
+    {
+        return None;
+    }
+    let (min, max) = (dom.attr(id, "min"), dom.attr(id, "max"));
+    if min.is_none() && max.is_none() {
+        return None;
+    }
+    let Some(v) = field_num(&field_value(dom, id)) else {
+        return Some(true);
+    };
+    Some(
+        min.and_then(field_num).is_none_or(|m| v >= m)
+            && max.and_then(field_num).is_none_or(|m| v <= m),
+    )
+}
+
+/// Cheklov tekshiruvi: `Some(true)` — to'g'ri, `Some(false)` — xato,
+/// `None` — tekshirilmaydi (tugma, yashirin, o'chirilgan maydon).
+fn validity(st: &State, id: NodeId) -> Option<bool> {
+    let dom = st.dom;
+    let tag = dom.tag(id);
+    if matches!(tag, "form" | "fieldset") {
+        let mut all = Vec::new();
+        dom.walk(id, &mut all);
+        return Some(
+            all.into_iter()
+                .filter(|n| *n != id && !matches!(dom.tag(*n), "form" | "fieldset"))
+                .all(|n| validity(st, n) != Some(false)),
+        );
+    }
+    let ty = dom.attr(id, "type").unwrap_or("text");
+    let candidate = match tag {
+        "select" | "textarea" => true,
+        "input" => !matches!(ty, "button" | "submit" | "reset" | "hidden" | "image"),
+        _ => false,
+    };
+    if !candidate || dom.flag(id, "disabled") || dom.flag(id, "readonly") {
+        return None;
+    }
+    let required = dom.flag(id, "required");
+    if ty == "checkbox" {
+        return Some(
+            !required
+                || dom
+                    .prop(id, "checked")
+                    .map_or(dom.attr(id, "checked").is_some(), |c| c == "true"),
+        );
+    }
+    if ty == "radio" {
+        let group_required = required || {
+            dom.attr(id, "name").is_some_and(|name| {
+                let mut all = Vec::new();
+                dom.walk(st.root, &mut all);
+                all.into_iter().any(|n| {
+                    dom.attr(n, "type") == Some("radio")
+                        && dom.attr(n, "name") == Some(name)
+                        && dom.flag(n, "required")
+                })
+            })
+        };
+        return Some(!group_required || radio_group_checked(st, id));
+    }
+    let v = field_value(dom, id);
+    if v.is_empty() {
+        return Some(!required);
+    }
+    let len = v.chars().count();
+    let attr_n = |n: &str| dom.attr(id, n).and_then(|x| x.trim().parse::<usize>().ok());
+    if attr_n("minlength").is_some_and(|m| len < m) || attr_n("maxlength").is_some_and(|m| len > m)
+    {
+        return Some(false);
+    }
+    let ok = match ty {
+        "email" => v.split(',').all(|e| {
+            let e = e.trim();
+            e.split_once('@').is_some_and(|(a, d)| {
+                !a.is_empty()
+                    && !d.is_empty()
+                    && !d.starts_with('.')
+                    && !d.ends_with('.')
+                    && !e.contains(char::is_whitespace)
+                    && !d.contains('@')
+            })
+        }),
+        "url" => v.split_once(':').is_some_and(|(scheme, rest)| {
+            !scheme.is_empty()
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+                && !rest.is_empty()
+        }),
+        "number" | "range" | "date" | "time" | "datetime-local" | "month" | "week" => {
+            field_num(&v).is_some() && in_range(dom, id) != Some(false)
+        }
+        _ => true,
+    };
+    Some(ok)
 }
 
 /// `:read-write`: tahrirlanadigan matn maydoni yoki `contenteditable`.
@@ -1186,6 +1379,50 @@ fn match_compound(st: &State, id: NodeId, c: &Compound) -> bool {
         }
         Pseudo::ReadWrite => editable(dom, id),
         Pseudo::ReadOnly => !editable(dom, id),
+        &Pseudo::Valid(want) => validity(st, id) == Some(want),
+        &Pseudo::InRange(want) => in_range(dom, id) == Some(want),
+        Pseudo::Indeterminate => match dom.tag(id) {
+            "input" => match dom.attr(id, "type") {
+                Some("checkbox") => dom.prop(id, "indeterminate") == Some("true"),
+                Some("radio") => !radio_group_checked(st, id),
+                _ => false,
+            },
+            "progress" => dom.attr(id, "value").is_none() && dom.prop(id, "value").is_none(),
+            _ => false,
+        },
+        Pseudo::Default => match dom.tag(id) {
+            "input" => {
+                matches!(dom.attr(id, "type"), Some("checkbox" | "radio"))
+                    && dom.attr(id, "checked").is_some()
+            }
+            "option" => dom.attr(id, "selected").is_some(),
+            _ => false,
+        },
+        Pseudo::Lang(want) => {
+            let mut cur = Some(id);
+            let mut lang = None;
+            while let Some(n) = cur {
+                if let Some(l) = dom.attr(n, "lang") {
+                    lang = Some(l.to_ascii_lowercase());
+                    break;
+                }
+                cur = dom.node(n).parent;
+            }
+            lang.is_some_and(|l| want == "*" || l == *want || l.starts_with(&format!("{want}-")))
+        }
+        &Pseudo::Dir(rtl) => {
+            let mut cur = Some(id);
+            let mut is_rtl = false;
+            while let Some(n) = cur {
+                if let Some(d @ ("rtl" | "ltr")) = dom.attr(n, "dir") {
+                    is_rtl = d == "rtl";
+                    break;
+                }
+                cur = dom.node(n).parent;
+            }
+            is_rtl == rtl
+        }
+        Pseudo::Open => matches!(dom.tag(id), "details" | "dialog") && dom.flag(id, "open"),
         Pseudo::Never => false,
     })
 }

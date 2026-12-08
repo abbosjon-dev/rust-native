@@ -580,6 +580,7 @@ UA uslublari: `h3`–`h6`, `blockquote`, `hr`, `small`, `sub`/`sup`.
 Selektorlar: `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:first/last/only-of-type`, `:only-child`,
 `:has(.x)` / `:has(> .x)`, `:where()` (aniqligi 0), `:any-link`, `:placeholder-shown`, `:required`/`:optional`,
 `:read-only`/`:read-write` — mavzudagi `body:has(.nur-dialog-layer)` ham endi vebdagidek ishlaydi.
+Form holatlari: `:valid`/`:invalid` (required, email, url, son/sana oralig'i, `minlength`/`maxlength`; `form`/`fieldset` — ichidagilar bo'yicha), `:in-range`/`:out-of-range`, `:indeterminate`, `:default`; shuningdek `:lang(uz)`, `:dir(rtl)`, `:open`.
 `@media`: `min/max-width/height` (px, em), `orientation`, `aspect-ratio`, `hover`/`pointer`, oraliq yozuvi
 `(400px < width <= 800px)`, `not`/`only`, `print` (mos kelmaydi), vergul — "yoki"; oyna balandligi o'zgarsa qayta hisoblanadi.
 `@supports` (`(xossa: qiymat)`, `not`/`and`/`or`, `selector()`), `@layer` (kaskad qatlamlari: tartib, qatlamsiz — eng
