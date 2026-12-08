@@ -577,6 +577,9 @@ Oila shriftida harf bo'lmasa — asosiy shrift, so'ng zaxiralar. `NUR_FONT_MONO`
 UA uslublari: `h3`–`h6`, `blockquote`, `hr`, `small`, `sub`/`sup`.
 `vertical-align: super | sub | <px> | <%>` — matn tayanch chizig'i siljiydi (qator balandligi kengayadi);
 `text-indent` (birinchi qator), `word-spacing`; inline-block'lar orasidagi bo'shliq saqlanadi.
+Selektorlar: `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:first/last/only-of-type`, `:only-child`,
+`:has(.x)` / `:has(> .x)`, `:where()` (aniqligi 0), `:any-link`, `:placeholder-shown`, `:required`/`:optional`,
+`:read-only`/`:read-write` — mavzudagi `body:has(.nur-dialog-layer)` ham endi vebdagidek ishlaydi.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
 — tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
 Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.

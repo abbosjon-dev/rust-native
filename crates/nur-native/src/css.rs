@@ -4,7 +4,9 @@
 //! - selektorlar: `tag`, `*`, `.class`, `#id`, `[attr]`, `[attr=v]` (`^= $= *= ~=`),
 //!   birikmalar ` `, `>`, `+`, `~`;
 //! - psevdo-klasslar: `:hover :active :focus :focus-visible :focus-within :disabled
-//!   :enabled :checked :first-child :last-child :root :empty :not() :is() :where()`;
+//!   :enabled :checked :first-child :last-child :root :empty :not() :is() :where()
+//!   :has() :nth-child() :nth-last-child() :nth-of-type() :first/last/only-of-type
+//!   :only-child :any-link :placeholder-shown :required :optional :read-only :read-write`;
 //! - `::placeholder` (faqat rang); boshqa psevdo-elementlar e'tiborsiz qoldiriladi;
 //! - `@media` (`prefers-color-scheme`, `prefers-reduced-motion`, `min-width`,
 //!   `max-width`), `@keyframes`;
@@ -57,7 +59,67 @@ enum Pseudo {
     Empty,
     Not(Vec<Compound>),
     Is(Vec<Compound>),
+    /// `:where()` — `:is()` kabi, lekin aniqligi 0.
+    Where(Vec<Compound>),
+    /// `:has()` — avlodlardan (yoki `>` bilan — bolalardan) biri mos kelsa.
+    Has(Vec<Compound>, bool),
+    /// `:nth-child(an+b)` va oilasi: `of_type` — faqat shu tegli qo'shnilar,
+    /// `last` — oxiridan sanaladi.
+    Nth {
+        a: i32,
+        b: i32,
+        of_type: bool,
+        last: bool,
+    },
+    /// `:only-child` / `:only-of-type`.
+    Only(bool),
+    AnyLink,
+    PlaceholderShown,
+    Required,
+    Optional,
+    ReadOnly,
+    ReadWrite,
     Never,
+}
+
+/// `an+b` ifodasi: `odd`, `even`, `3`, `n`, `-n+3`, `2n+1`, `2n - 1`.
+fn parse_nth(arg: &str) -> Option<(i32, i32)> {
+    let v: String = arg
+        .split(" of ")
+        .next()?
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    match v.as_str() {
+        "odd" => return Some((2, 1)),
+        "even" => return Some((2, 0)),
+        _ => {}
+    }
+    let Some(n) = v.find('n') else {
+        return Some((0, v.parse().ok()?));
+    };
+    let a = match &v[..n] {
+        "" | "+" => 1,
+        "-" => -1,
+        x => x.parse().ok()?,
+    };
+    let rest = &v[n + 1..];
+    let b = if rest.is_empty() {
+        0
+    } else {
+        rest.strip_prefix('+').unwrap_or(rest).parse().ok()?
+    };
+    Some((a, b))
+}
+
+/// 1 dan boshlangan o'rin `pos` `an+b` ga mosmi (n ≥ 0).
+fn nth_matches(a: i32, b: i32, pos: i32) -> bool {
+    if a == 0 {
+        return pos == b;
+    }
+    let d = pos - b;
+    d % a == 0 && d / a >= 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -481,8 +543,45 @@ fn parse_selector(s: &str) -> Option<Selector> {
                     "root" => Pseudo::Root,
                     "empty" => Pseudo::Empty,
                     "not" => Pseudo::Not(list()),
-                    "is" | "where" => Pseudo::Is(list()),
-                    // :has(), :nth-child() va boshqalar — hozircha mos kelmaydi.
+                    "is" | "matches" | "-webkit-any" => Pseudo::Is(list()),
+                    "where" => Pseudo::Where(list()),
+                    "has" => {
+                        let child = arg.trim_start().starts_with('>');
+                        let inner = arg.trim_start().trim_start_matches('>');
+                        let l: Vec<Compound> = split_top(inner, b',')
+                            .into_iter()
+                            .filter_map(|a| parse_selector(a.trim().trim_start_matches('>').trim()))
+                            .filter(|s| s.parts.len() == 1)
+                            .map(|s| s.parts[0].0.clone())
+                            .collect();
+                        Pseudo::Has(l, child)
+                    }
+                    "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
+                        match parse_nth(arg) {
+                            Some((a, b)) => Pseudo::Nth {
+                                a,
+                                b,
+                                of_type: name.ends_with("of-type"),
+                                last: name.contains("last"),
+                            },
+                            None => Pseudo::Never,
+                        }
+                    }
+                    "first-of-type" | "last-of-type" => Pseudo::Nth {
+                        a: 0,
+                        b: 1,
+                        of_type: true,
+                        last: name == "last-of-type",
+                    },
+                    "only-child" => Pseudo::Only(false),
+                    "only-of-type" => Pseudo::Only(true),
+                    "any-link" | "link" => Pseudo::AnyLink,
+                    "placeholder-shown" => Pseudo::PlaceholderShown,
+                    "required" => Pseudo::Required,
+                    "optional" => Pseudo::Optional,
+                    "read-only" => Pseudo::ReadOnly,
+                    "read-write" => Pseudo::ReadWrite,
+                    // :target, :visited va boshqalar — mos kelmaydi.
                     _ => Pseudo::Never,
                 });
                 has_cur = true;
@@ -523,7 +622,10 @@ fn spec(c: &Compound) -> u32 {
         .pseudos
         .iter()
         .map(|p| match p {
-            Pseudo::Not(l) | Pseudo::Is(l) => l.iter().map(spec).max().unwrap_or(0),
+            Pseudo::Not(l) | Pseudo::Is(l) | Pseudo::Has(l, _) => {
+                l.iter().map(spec).max().unwrap_or(0)
+            }
+            Pseudo::Where(_) => 0,
             _ => 100,
         })
         .sum();
@@ -588,6 +690,31 @@ fn match_from(st: &State, id: NodeId, parts: &[(Compound, Comb)], k: usize) -> b
             false
         }
     }
+}
+
+/// `:read-write`: tahrirlanadigan matn maydoni yoki `contenteditable`.
+fn editable(dom: &Dom, id: NodeId) -> bool {
+    let field = match dom.tag(id) {
+        "textarea" => true,
+        "input" => !matches!(
+            dom.attr(id, "type").unwrap_or("text"),
+            "checkbox"
+                | "radio"
+                | "range"
+                | "button"
+                | "submit"
+                | "reset"
+                | "file"
+                | "color"
+                | "image"
+                | "hidden"
+        ),
+        _ => false,
+    };
+    (field && !dom.flag(id, "readonly") && !dom.flag(id, "disabled"))
+        || dom
+            .attr(id, "contenteditable")
+            .is_some_and(|v| v != "false")
 }
 
 fn siblings(dom: &Dom, id: NodeId) -> Vec<NodeId> {
@@ -661,7 +788,57 @@ fn match_compound(st: &State, id: NodeId, c: &Compound) -> bool {
         Pseudo::Root => id == st.root,
         Pseudo::Empty => dom.node(id).children.is_empty(),
         Pseudo::Not(list) => !list.iter().any(|c| match_compound(st, id, c)),
-        Pseudo::Is(list) => list.iter().any(|c| match_compound(st, id, c)),
+        Pseudo::Is(list) | Pseudo::Where(list) => list.iter().any(|c| match_compound(st, id, c)),
+        Pseudo::Has(list, child) => {
+            let mut kids = Vec::new();
+            if *child {
+                kids.extend(dom.node(id).children.iter().copied());
+            } else {
+                dom.walk(id, &mut kids);
+                kids.retain(|k| *k != id);
+            }
+            kids.into_iter()
+                .filter(|k| dom.is_element(*k))
+                .any(|k| list.iter().any(|c| match_compound(st, k, c)))
+        }
+        &Pseudo::Nth {
+            a,
+            b,
+            of_type,
+            last,
+        } => {
+            let tag = dom.tag(id);
+            let mut sib = siblings(dom, id);
+            if of_type {
+                sib.retain(|s| dom.tag(*s) == tag);
+            }
+            if last {
+                sib.reverse();
+            }
+            sib.iter()
+                .position(|s| *s == id)
+                .is_some_and(|p| nth_matches(a, b, p as i32 + 1))
+        }
+        &Pseudo::Only(of_type) => {
+            let tag = dom.tag(id);
+            siblings(dom, id)
+                .iter()
+                .filter(|s| !of_type || dom.tag(**s) == tag)
+                .count()
+                == 1
+        }
+        Pseudo::AnyLink => matches!(dom.tag(id), "a" | "area") && dom.attr(id, "href").is_some(),
+        Pseudo::PlaceholderShown => {
+            matches!(dom.tag(id), "input" | "textarea")
+                && dom.attr(id, "placeholder").is_some()
+                && dom.prop(id, "value").unwrap_or("").is_empty()
+        }
+        Pseudo::Required => dom.flag(id, "required"),
+        Pseudo::Optional => {
+            matches!(dom.tag(id), "input" | "select" | "textarea") && !dom.flag(id, "required")
+        }
+        Pseudo::ReadWrite => editable(dom, id),
+        Pseudo::ReadOnly => !editable(dom, id),
         Pseudo::Never => false,
     })
 }
@@ -735,5 +912,62 @@ mod tests {
         assert_eq!(value(&sheet, &st, btn, "width"), None);
         st.hover = &hover;
         assert_eq!(value(&sheet, &st, btn, "color").as_deref(), Some("green"));
+    }
+
+    #[test]
+    fn structural_pseudos() {
+        assert_eq!(parse_nth("odd"), Some((2, 1)));
+        assert_eq!(parse_nth("even"), Some((2, 0)));
+        assert_eq!(parse_nth("-n + 3"), Some((-1, 3)));
+        assert_eq!(parse_nth("2n-1"), Some((2, -1)));
+        assert_eq!(parse_nth("5"), Some((0, 5)));
+        assert!(nth_matches(-1, 3, 3) && !nth_matches(-1, 3, 4));
+        assert!(nth_matches(2, -1, 1) && nth_matches(2, -1, 3) && !nth_matches(2, -1, 2));
+
+        let mut dom = Dom::default();
+        let root = el(&mut dom, "html", "", None);
+        let list = el(&mut dom, "ul", "", Some(root));
+        let lis: Vec<NodeId> = (0..5).map(|_| el(&mut dom, "li", "", Some(list))).collect();
+        let p = el(&mut dom, "p", "", Some(list));
+        let card = el(&mut dom, "div", "card", Some(root));
+        el(&mut dom, "b", "hot", Some(card));
+        let mut sheet = Sheet::default();
+        sheet.add(
+            "li:nth-child(odd){color:red} li:nth-child(-n+2){gap:1px}
+             li:nth-last-child(1){margin:1px} p:only-of-type{color:blue}
+             li:first-of-type{width:1px} li:last-of-type{width:2px}
+             .card:has(.hot){color:green} ul:has(> .hot){color:black}
+             :where(.card){padding:1px} div{padding:2px}",
+            Media {
+                dark: false,
+                width: 800.0,
+                reduced_motion: false,
+            },
+        );
+        let st = State {
+            dom: &dom,
+            hover: &[],
+            active: None,
+            focus: None,
+            focus_visible: false,
+            root,
+        };
+        let v = |id, n| value(&sheet, &st, id, n);
+        assert_eq!(v(lis[0], "color").as_deref(), Some("red"));
+        assert_eq!(v(lis[1], "color"), None);
+        assert_eq!(v(lis[4], "color").as_deref(), Some("red"));
+        assert_eq!(v(lis[1], "gap").as_deref(), Some("1px"));
+        assert_eq!(v(lis[2], "gap"), None);
+        assert_eq!(v(lis[4], "margin"), None, "oxirgi bola — p");
+        assert_eq!(v(p, "color").as_deref(), Some("blue"));
+        assert_eq!(v(lis[0], "width").as_deref(), Some("1px"));
+        assert_eq!(v(lis[4], "width").as_deref(), Some("2px"));
+        assert_eq!(v(card, "color").as_deref(), Some("green"));
+        assert_eq!(v(list, "color"), None);
+        assert_eq!(
+            v(card, "padding").as_deref(),
+            Some("2px"),
+            ":where aniqligi 0"
+        );
     }
 }
