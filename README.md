@@ -450,6 +450,7 @@ crates/nur-native/src/
 ├── render.rs   uslub → layout daraxti → chizish, z-index qatlamlari, hit-test
 ├── png.rs      PNG yozuvchi (deflate) — testlar va `--png` uchun
 ├── window.rs   umumiy ish sikli: voqealar → backend → kadr → oyna
+├── deco.rs     oyna sarlavhasi (kompozitor ramka chizmasa)
 ├── wayland.rs  Wayland protokoli (libwayland'siz): wl_shm, xdg-shell, XKB
 │               klaviatura xaritasi, tugma takrori, wl_data_device bufer
 ├── x11.rs      X11 protokoli to'g'ridan-to'g'ri socket orqali (libX11 siz)
@@ -466,8 +467,12 @@ bo'lsa Wayland, bo'lmasa X11).
 Wayland'da ham libc'dan faqat uchta funksiya olinadi (`sendmsg`/`recvmsg` — fayl
 deskriptorlarini uzatish, `pipe2` — bufer). Kompozitor yuborgan XKB xaritasi o'zimiz
 o'qiladi: guruhlar (masalan, lotin/kirill), Shift, CapsLock, Ctrl, AltGr, NumLock.
-Ramkani kompozitor chizadi (`xdg-decoration`); GNOME buni qo'llamaydi — u yerda oyna
-sarlavhasiz ochiladi.
+Ramkani kompozitor chizadi (`xdg-decoration`); u qo'llamasa (GNOME, weston) sarlavhani
+o'zimiz chizamiz: nom, yig'ish/kattalashtirish/yopish tugmalari, sudrab surish, ikki
+marta bosib kattalashtirish, chetlaridan o'lchamni o'zgartirish. Rangi ilovaning yuqori
+chetidan olinadi (`NUR_CSD=1` — har doim o'zimiz chizamiz). HiDPI: masshtab
+kompozitordan (`preferred_buffer_scale` yoki ekran `scale`) olinadi, oyna boshqa
+ekranga o'tsa ham.
 Ma'lumotlar `~/.local/share/nur/<ilova>/` da, yuklab olingan fayllar `~/Downloads` da.
 
 `Headless` — oynasiz rejim: sinovlarda haqiqiy layout va chizish bilan bosish,
@@ -498,7 +503,7 @@ biroz kichrayadi.
 `::-webkit-slider-runnable-track`/`::-webkit-slider-thumb` uslublaridan chiziladi.
 
 **Hozircha yo'q** (prototip): `skew`;
-murakkab matn (RTL, ligatura, emoji); Wayland'da o'z oyna ramkasi va kasr masshtab;
+murakkab matn (RTL, ligatura, emoji); Wayland'da kasr masshtab (1.25, 1.5 — butun songa yaxlitlanadi);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat

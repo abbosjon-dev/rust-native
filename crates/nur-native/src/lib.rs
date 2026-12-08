@@ -19,6 +19,8 @@
 
 pub mod anim;
 pub mod css;
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+pub mod deco;
 pub mod dom;
 pub mod font;
 pub mod layout;
@@ -306,6 +308,13 @@ impl NativeBackend {
 
     pub fn scale(&self) -> f32 {
         self.st.borrow().k
+    }
+
+    /// Ekran zichligini o'zgartiradi (oyna boshqa ekranga o'tganda).
+    pub fn set_scale(&self, k: f32) {
+        let mut st = self.st.borrow_mut();
+        st.k = k.max(0.5);
+        st.dirty = true;
     }
 
     /// Bitta kadr: uslub → layout → chizish. Bosish maydonlari saqlanadi.

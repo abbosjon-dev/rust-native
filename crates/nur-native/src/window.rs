@@ -31,6 +31,10 @@ pub enum WinEvent {
     Close,
     /// Tizim buferidan olingan matn ([`Window::request_paste`] javobi).
     Paste(String),
+    /// Ekran zichligi o'zgardi (Wayland: oyna boshqa ekranga o'tdi).
+    Scale(f32),
+    /// Ilova o'zgarmagan bo'lsa ham kadrni qayta chiqarish (masalan, sarlavha).
+    Refresh,
 }
 
 /// To'rtburchak: x, y, kenglik, balandlik.
@@ -53,9 +57,12 @@ pub trait Window {
     fn request_paste(&mut self) -> io::Result<Option<String>>;
 }
 
+/// Ikki sohani o'z ichiga olgan eng kichik to'rtburchak (bo'sh soha hisobga olinmaydi).
 fn union(a: Option<Region>, b: Region) -> Region {
     match a {
         None => b,
+        Some(a) if a.2 == 0 || a.3 == 0 => b,
+        Some(a) if b.2 == 0 || b.3 == 0 => a,
         Some((x, y, w, h)) => {
             let (x0, y0) = (x.min(b.0), y.min(b.1));
             let (x1, y1) = ((x + w).max(b.0 + b.2), (y + h).max(b.1 + b.3));
@@ -76,7 +83,9 @@ fn key(backend: &NativeBackend, keysym: u32, shift: bool, ctrl: bool) {
 
 /// Asosiy sikl: voqealar → backend → kadr → oyna.
 pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) -> io::Result<()> {
-    let k = backend.scale();
+    // Ilova masshtabi (`NUR_SCALE`) × ekran zichligi (Wayland xabar qiladi).
+    let base = backend.scale();
+    let mut k = base;
     let start = Instant::now();
     let mut frame: Option<Canvas> = None;
     let mut frame_at = Instant::now();
@@ -128,6 +137,14 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                     ctrl,
                 } => key(backend, keysym, shift, ctrl),
                 WinEvent::Paste(text) => backend.paste_text(&text),
+                WinEvent::Scale(s) => {
+                    k = base * s;
+                    backend.set_scale(k);
+                    size = None;
+                }
+                WinEvent::Refresh => {
+                    unsent.get_or_insert((0, 0, 0, 0));
+                }
             }
         }
         // Nusxalash/qo'yish: tizim buferi.

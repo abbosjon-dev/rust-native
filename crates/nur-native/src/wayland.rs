@@ -24,6 +24,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use crate::deco::{self, Part, TitleBar};
 use crate::raster::Canvas;
 use crate::window::{Region, WinEvent, Window};
 
@@ -99,12 +100,17 @@ fn send_with_fds(sock: &UnixStream, data: &[u8], fds: &[RawFd]) -> io::Result<us
         controllen: if fds.is_empty() { 0 } else { space },
         flags: 0,
     };
-    // SAFETY: barcha ko'rsatkichlar shu funksiya davomida yashaydigan buferlarga.
-    let n = unsafe { sendmsg(sock.as_raw_fd(), &msg, MSG_NOSIGNAL) };
-    if n < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(n as usize)
+    loop {
+        // SAFETY: barcha ko'rsatkichlar shu funksiya davomida yashaydigan buferlarga.
+        let n = unsafe { sendmsg(sock.as_raw_fd(), &msg, MSG_NOSIGNAL) };
+        if n >= 0 {
+            return Ok(n as usize);
+        }
+        let e = io::Error::last_os_error();
+        // Signal uzib qo'ygan bo'lsa — qaytadan.
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
     }
 }
 
@@ -128,11 +134,17 @@ fn recv_with_fds(
         controllen: std::mem::size_of_val(&control),
         flags: 0,
     };
-    // SAFETY: yuqoridagidek; yadro `controllen` ni haqiqiy uzunlikka o'rnatadi.
-    let n = unsafe { recvmsg(sock.as_raw_fd(), &mut msg, MSG_CMSG_CLOEXEC) };
-    if n < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let n = loop {
+        // SAFETY: yuqoridagidek; yadro `controllen` ni haqiqiy uzunlikka o'rnatadi.
+        let n = unsafe { recvmsg(sock.as_raw_fd(), &mut msg, MSG_CMSG_CLOEXEC) };
+        if n >= 0 {
+            break n;
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    };
     // SAFETY: `controllen` bayt yadro tomonidan to'ldirilgan.
     let bytes =
         unsafe { std::slice::from_raw_parts(control.as_ptr().cast::<u8>(), msg.controllen) };
@@ -281,6 +293,7 @@ enum Obj {
     Offer,
     DecorationManager,
     Decoration,
+    Output,
 }
 
 struct Buf {
@@ -289,6 +302,8 @@ struct Buf {
     offset: u64,
     /// Shu buferga oxirgi yozilgandan beri o'zgargan qism (`None` — hech narsa).
     stale: Option<Region>,
+    /// Sarlavha qatori qayta yozilishi kerak.
+    bar_stale: bool,
 }
 
 /// Matn uchun MIME turlari (afzalroqlari oldin).
@@ -327,8 +342,27 @@ pub struct Wl {
     synced: bool,
     configured: bool,
     pending_size: Option<(u32, u32)>,
+    /// Oyna o'lchami (mantiqiy px, sarlavha bilan).
     size: (u32, u32),
     cursor_surface: u32,
+    compositor_version: u32,
+    /// Bufer masshtabi (HiDPI): kompozitor tavsiyasi yoki ekran masshtabi.
+    scale: u32,
+    applied_scale: u32,
+    preferred_scale: Option<u32>,
+    outputs: HashMap<u32, u32>,
+    entered: Vec<u32>,
+    // O'z sarlavhamiz (kompozitor ramka chizmasa).
+    csd: bool,
+    bar: TitleBar,
+    bar_cache: Option<Canvas>,
+    /// Sichqoncha sarlavhadami; bosilgan sarlavha tugmasi; ilovada bosilganmi.
+    in_bar: bool,
+    bar_pressed: Option<Part>,
+    content_pressed: bool,
+    last_bar_click: Option<Instant>,
+    /// Kattalashtirishdan oldingi o'lcham (qaytarishda kompozitor 0×0 yuborishi mumkin).
+    floating: (u32, u32),
     // Kiritish.
     events: Vec<WinEvent>,
     pointer_at: (f32, f32),
@@ -383,6 +417,20 @@ impl Wl {
             pending_size: None,
             size: (w, h),
             cursor_surface: 0,
+            compositor_version: 1,
+            scale: 1,
+            applied_scale: 1,
+            preferred_scale: None,
+            outputs: HashMap::new(),
+            entered: Vec::new(),
+            csd: false,
+            bar: TitleBar::new(title),
+            bar_cache: None,
+            in_bar: false,
+            bar_pressed: None,
+            content_pressed: false,
+            last_bar_click: None,
+            floating: (w, h),
             events: Vec::new(),
             pointer_at: (0.0, 0.0),
             serial: 0,
@@ -405,12 +453,13 @@ impl Wl {
         let globals = wl.globals.clone();
         for (name, iface, version) in globals {
             let (obj, max) = match iface.as_str() {
-                "wl_compositor" => (Obj::Compositor, 4),
+                "wl_compositor" => (Obj::Compositor, 6),
                 "wl_shm" => (Obj::Shm, 1),
                 "xdg_wm_base" => (Obj::WmBase, 2),
                 "wl_seat" if wl.seat == 0 => (Obj::Seat, 5),
                 "wl_data_device_manager" => (Obj::DeviceManager, 3),
                 "zxdg_decoration_manager_v1" => (Obj::DecorationManager, 1),
+                "wl_output" => (Obj::Output, 2),
                 _ => continue,
             };
             let id = wl.new_id(obj);
@@ -423,7 +472,13 @@ impl Wl {
                     .u(id),
             )?;
             match obj {
-                Obj::Compositor => wl.compositor = id,
+                Obj::Compositor => {
+                    wl.compositor = id;
+                    wl.compositor_version = version.min(max);
+                }
+                Obj::Output => {
+                    wl.outputs.insert(id, 1);
+                }
                 Obj::Shm => wl.shm = id,
                 Obj::WmBase => wl.wm_base = id,
                 Obj::Seat => wl.seat = id,
@@ -454,11 +509,15 @@ impl Wl {
         wl.send(Msg::new(top, 2).s(title))?; // set_title
         wl.send(Msg::new(top, 3).s("nur"))?; // set_app_id
         wl.send(Msg::new(top, 8).i(240).i(240))?; // set_min_size
-        if wl.decoration_manager != 0 {
+        if wl.decoration_manager != 0 && std::env::var("NUR_CSD").is_err() {
             let deco = wl.new_id(Obj::Decoration);
             let dm = wl.decoration_manager;
             wl.send(Msg::new(dm, 1).u(deco).u(top))?;
             wl.send(Msg::new(deco, 1).u(2))?; // set_mode(server_side)
+        } else {
+            // Ramkani o'zimiz chizamiz: oyna sarlavha balandligiga kattaroq.
+            wl.csd = true;
+            wl.size.1 += deco::HEIGHT as u32;
         }
         wl.send(Msg::new(surface, 6))?; // commit: birinchi configure'ni so'rash
         while !wl.configured {
@@ -468,7 +527,152 @@ impl Wl {
         let cs = wl.cursor_surface;
         wl.send(Msg::new(comp, 0).u(cs))?;
         wl.draw_cursor()?;
+        wl.emit_size();
         Ok(wl)
+    }
+
+    /// Sarlavha balandligi (mantiqiy px; ramkani kompozitor chizsa — 0).
+    fn bar_h(&self) -> u32 {
+        if self.csd { deco::HEIGHT as u32 } else { 0 }
+    }
+
+    /// Ilova qismining fizik o'lchami haqida xabar.
+    fn emit_size(&mut self) {
+        let (w, h) = self.size;
+        let h = h.saturating_sub(self.bar_h()).max(1);
+        self.events
+            .push(WinEvent::Resize(w * self.scale, h * self.scale));
+    }
+
+    /// Sarlavhani qayta chizish kerak.
+    fn invalidate_bar(&mut self) {
+        self.bar_cache = None;
+        for b in &mut self.bufs {
+            b.bar_stale = true;
+        }
+        self.events.push(WinEvent::Refresh);
+    }
+
+    /// Masshtab: kompozitor tavsiyasi, bo'lmasa oyna turgan ekranlarning eng kattasi.
+    fn update_scale(&mut self) -> io::Result<()> {
+        let from_outputs = self
+            .entered
+            .iter()
+            .filter_map(|o| self.outputs.get(o))
+            .copied()
+            .max();
+        let scale = self
+            .preferred_scale
+            .or(from_outputs)
+            .unwrap_or(1)
+            .clamp(1, 4);
+        if scale != self.scale && self.compositor_version >= 3 {
+            self.scale = scale;
+            self.events.push(WinEvent::Scale(scale as f32));
+            self.emit_size();
+            self.invalidate_bar();
+            self.draw_cursor()?;
+        }
+        Ok(())
+    }
+
+    /// Sichqoncha harakati (mantiqiy koordinatalar): sarlavha yoki ilova.
+    fn pointer_moved(&mut self, x: f32, y: f32) {
+        self.pointer_at = (x, y);
+        let in_bar = self.csd && y < self.bar_h() as f32 && !self.content_pressed;
+        if in_bar {
+            if !self.in_bar {
+                self.events.push(WinEvent::Leave);
+            }
+            let hover = Some(self.bar.hit(x, y, self.size.0 as f32)).filter(|p| *p != Part::Bar);
+            if hover != self.bar.hover {
+                self.bar.hover = hover;
+                self.invalidate_bar();
+            }
+        } else {
+            if self.bar.hover.is_some() {
+                self.bar.hover = None;
+                self.invalidate_bar();
+            }
+            let k = self.scale as f32;
+            self.events
+                .push(WinEvent::Motion(x * k, (y - self.bar_h() as f32) * k));
+        }
+        self.in_bar = in_bar;
+    }
+
+    /// Oyna chetida bosilsa — o'lchamni o'zgartirish yo'nalishi (xdg_toplevel.resize_edge).
+    fn edge_at(&self, x: f32, y: f32) -> u32 {
+        if !self.csd || self.bar.maximized {
+            return 0;
+        }
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let m = 6.0;
+        let mut e = 0;
+        if y < 3.0 {
+            e |= 1;
+        } else if y > h - m {
+            e |= 2;
+        }
+        if x < m {
+            e |= 4;
+        } else if x > w - m {
+            e |= 8;
+        }
+        e
+    }
+
+    fn pointer_button(&mut self, pressed: bool) -> io::Result<()> {
+        let (x, y) = self.pointer_at;
+        let k = self.scale as f32;
+        let (cx, cy) = (x * k, (y - self.bar_h() as f32) * k);
+        if !pressed {
+            if self.content_pressed {
+                self.content_pressed = false;
+                self.events.push(WinEvent::Up(cx, cy));
+            } else if let Some(part) = self.bar_pressed.take()
+                && self.in_bar
+                && self.bar.hit(x, y, self.size.0 as f32) == part
+            {
+                let top = self.toplevel;
+                match part {
+                    Part::Close => self.events.push(WinEvent::Close),
+                    Part::Maximize if self.bar.maximized => self.send(Msg::new(top, 10))?,
+                    Part::Maximize => self.send(Msg::new(top, 9))?,
+                    Part::Minimize => self.send(Msg::new(top, 13))?,
+                    Part::Bar => {}
+                }
+            }
+            return Ok(());
+        }
+        let (top, seat, serial) = (self.toplevel, self.seat, self.serial);
+        let edge = self.edge_at(x, y);
+        if edge != 0 {
+            return self.send(Msg::new(top, 6).u(seat).u(serial).u(edge)); // resize
+        }
+        if !self.in_bar {
+            self.content_pressed = true;
+            self.events.push(WinEvent::Down(cx, cy));
+            return Ok(());
+        }
+        match self.bar.hit(x, y, self.size.0 as f32) {
+            Part::Bar => {
+                // Ikki marta bosish — kattalashtirish; aks holda oynani surish.
+                let double = self
+                    .last_bar_click
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+                self.last_bar_click = Some(Instant::now());
+                if double {
+                    self.last_bar_click = None;
+                    let op = if self.bar.maximized { 10 } else { 9 };
+                    self.send(Msg::new(top, op))?;
+                } else {
+                    self.send(Msg::new(top, 5).u(seat).u(serial))?; // move
+                }
+            }
+            part => self.bar_pressed = Some(part),
+        }
+        Ok(())
     }
 
     fn new_id(&mut self, obj: Obj) -> u32 {
@@ -597,7 +801,8 @@ impl Wl {
                     && s != self.size
                 {
                     self.size = s;
-                    self.events.push(WinEvent::Resize(s.0, s.1));
+                    self.emit_size();
+                    self.bar_cache = None;
                 }
             }
             (Obj::Toplevel, 0) => {
@@ -605,6 +810,56 @@ impl Wl {
                 if w > 0 && h > 0 {
                     self.pending_size = Some((w as u32, h as u32));
                 }
+                // Holatlar: 1 — kattalashtirilgan, 4 — faol.
+                let states: Vec<u32> = a
+                    .arr()
+                    .chunks_exact(4)
+                    .map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+                    .collect();
+                let (maximized, active) = (states.contains(&1), states.contains(&4));
+                if maximized && !self.bar.maximized {
+                    self.floating = self.size;
+                } else if !maximized && self.bar.maximized && (w <= 0 || h <= 0) {
+                    self.pending_size = Some(self.floating);
+                }
+                if (maximized, active) != (self.bar.maximized, self.bar.active) {
+                    self.bar.maximized = maximized;
+                    self.bar.active = active;
+                    if self.csd {
+                        self.invalidate_bar();
+                    }
+                }
+            }
+            (Obj::Decoration, 0) => {
+                // Kompozitor rejimni o'zi tanlaydi: 1 — ramkani biz chizamiz.
+                let csd = a.u() == 1;
+                if csd != self.csd {
+                    self.csd = csd;
+                    if csd {
+                        self.size.1 += deco::HEIGHT as u32;
+                    } else {
+                        self.size.1 = self.size.1.saturating_sub(deco::HEIGHT as u32);
+                    }
+                    self.emit_size();
+                    self.invalidate_bar();
+                }
+            }
+            (Obj::Output, 3) => {
+                let factor = a.i().max(1) as u32;
+                self.outputs.insert(object, factor);
+                self.update_scale()?;
+            }
+            (Obj::Surface, 0 | 1) if object == self.surface => {
+                let output = a.u();
+                self.entered.retain(|o| *o != output);
+                if op == 0 {
+                    self.entered.push(output);
+                }
+                self.update_scale()?;
+            }
+            (Obj::Surface, 2) if object == self.surface => {
+                self.preferred_scale = Some(a.i().max(1) as u32);
+                self.update_scale()?;
             }
             (Obj::Toplevel, 1) => self.events.push(WinEvent::Close),
             (Obj::Seat, 0) => {
@@ -625,43 +880,44 @@ impl Wl {
                 // enter: kursorni o'rnatamiz.
                 let serial = a.u();
                 let _surface = a.u();
-                self.pointer_at = (a.f(), a.f());
+                let (x, y) = (a.f(), a.f());
                 let (p, cs) = (self.pointer, self.cursor_surface);
                 if cs != 0 {
                     self.send(Msg::new(p, 0).u(serial).u(cs).i(1).i(1))?;
                 }
-                self.events
-                    .push(WinEvent::Motion(self.pointer_at.0, self.pointer_at.1));
+                self.in_bar = false;
+                self.pointer_moved(x, y);
             }
-            (Obj::Pointer, 1) => self.events.push(WinEvent::Leave),
+            (Obj::Pointer, 1) => {
+                self.events.push(WinEvent::Leave);
+                if self.bar.hover.take().is_some() {
+                    self.invalidate_bar();
+                }
+            }
             (Obj::Pointer, 2) => {
                 let _time = a.u();
-                self.pointer_at = (a.f(), a.f());
-                self.events
-                    .push(WinEvent::Motion(self.pointer_at.0, self.pointer_at.1));
+                let (x, y) = (a.f(), a.f());
+                self.pointer_moved(x, y);
             }
             (Obj::Pointer, 3) => {
                 let serial = a.u();
                 let _time = a.u();
                 let (button, state) = (a.u(), a.u());
                 self.serial = serial;
-                let (x, y) = self.pointer_at;
                 if button == 0x110 {
                     // BTN_LEFT
-                    self.events.push(if state == 1 {
-                        WinEvent::Down(x, y)
-                    } else {
-                        WinEvent::Up(x, y)
-                    });
+                    self.pointer_button(state == 1)?;
                 }
             }
             (Obj::Pointer, 4) => {
                 let _time = a.u();
                 let (axis, value) = (a.u(), a.f());
-                if axis == 0 {
+                if axis == 0 && !self.in_bar {
                     // Bir pog'ona ≈ 10–15 birlik; X11'dagidek ~60 px.
                     let (x, y) = self.pointer_at;
-                    self.events.push(WinEvent::Wheel(x, y, value * 5.0));
+                    let k = self.scale as f32;
+                    let y = y - self.bar_h() as f32;
+                    self.events.push(WinEvent::Wheel(x * k, y * k, value * 5.0));
                 }
             }
             (Obj::Keyboard, 0) => {
@@ -831,6 +1087,7 @@ impl Wl {
                 busy: false,
                 offset: one * i,
                 stale: Some((0, 0, w, h)),
+                bar_stale: true,
             });
         }
         self.pool_file = Some(file);
@@ -861,7 +1118,9 @@ impl Wl {
             "      X..X  ",
             "       XX   ",
         ];
-        let (w, h) = (16usize, 24usize);
+        // HiDPI: har bir nuqta `k × k` piksel.
+        let k = self.scale as usize;
+        let (w, h) = (16 * k, 24 * k);
         let mut px = vec![0u8; w * h * 4];
         for (y, row) in ARROW.iter().enumerate() {
             for (x, c) in row.chars().enumerate() {
@@ -870,8 +1129,12 @@ impl Wl {
                     '.' => 0xffff_ffff,
                     _ => continue,
                 };
-                let at = ((y + 1) * w + x + 1) * 4;
-                px[at..at + 4].copy_from_slice(&argb.to_le_bytes());
+                for dy in 0..k {
+                    for dx in 0..k {
+                        let at = (((y + 1) * k + dy) * w + (x + 1) * k + dx) * 4;
+                        px[at..at + 4].copy_from_slice(&argb.to_le_bytes());
+                    }
+                }
             }
         }
         let file = Self::shm_file(px.len() as u64)?;
@@ -896,6 +1159,9 @@ impl Wl {
                 .u(0),
         )?;
         let cs = self.cursor_surface;
+        if self.compositor_version >= 3 {
+            self.send(Msg::new(cs, 8).i(k as i32))?; // set_buffer_scale
+        }
         self.send(Msg::new(cs, 1).u(buffer).i(0).i(0))?; // attach
         self.send(Msg::new(cs, 2).i(0).i(0).i(w as i32).i(h as i32))?;
         self.send(Msg::new(cs, 6))?; // commit
@@ -943,43 +1209,108 @@ impl Window for Wl {
     }
 
     fn present(&mut self, c: &Canvas, region: Region) -> io::Result<bool> {
-        if self.buf_size != (c.w, c.h) {
-            self.alloc_buffers(c.w, c.h)?;
+        let k = self.scale as usize;
+        let bar_px = self.bar_h() as usize * k;
+        let (bw, bh) = (c.w, c.h + bar_px);
+        // Masshtab o'zgarganda eski o'lchamdagi kadr kelishi mumkin: bufer o'lchami
+        // masshtabga bo'linmasa kompozitor xato beradi — bu kadrni tashlaymiz.
+        if bw % k != 0 || bh % k != 0 {
+            return Ok(true);
         }
-        for b in &mut self.bufs {
-            b.stale = Some(match b.stale {
-                None => region,
-                Some(s) => {
-                    let (x0, y0) = (s.0.min(region.0), s.1.min(region.1));
-                    let x1 = (s.0 + s.2).max(region.0 + region.2);
-                    let y1 = (s.1 + s.3).max(region.1 + region.3);
-                    (x0, y0, x1 - x0, y1 - y0)
+        if self.buf_size != (bw, bh) {
+            self.alloc_buffers(bw, bh)?;
+            self.bar_cache = None;
+        }
+        // Sarlavha rangi — ilovaning yuqori chetidan.
+        if self.csd && !c.px.is_empty() {
+            let p = c.px[(2 * c.w + 2).min(c.px.len() - 1)];
+            let bg = crate::raster::Color::rgb((p >> 16) as u8, (p >> 8) as u8, p as u8);
+            if (bg.r, bg.g, bg.b) != (self.bar.bg.r, self.bar.bg.g, self.bar.bg.b) {
+                self.bar.bg = bg;
+                self.bar_cache = None;
+                for b in &mut self.bufs {
+                    b.bar_stale = true;
                 }
-            });
+            }
+        }
+        let empty = region.2 == 0 || region.3 == 0;
+        if !empty {
+            for b in &mut self.bufs {
+                b.stale = Some(match b.stale {
+                    None => region,
+                    Some(s) => {
+                        let (x0, y0) = (s.0.min(region.0), s.1.min(region.1));
+                        let x1 = (s.0 + s.2).max(region.0 + region.2);
+                        let y1 = (s.1 + s.3).max(region.1 + region.3);
+                        (x0, y0, x1 - x0, y1 - y0)
+                    }
+                });
+            }
         }
         let Some(i) = self.bufs.iter().position(|b| !b.busy) else {
             return Ok(false);
         };
-        // Bu buferda eskirgan qatorlarni yozamiz (to'liq kenglikda — bitta yozuv).
-        if let (Some((_, y, _, h)), Some(file)) = (self.bufs[i].stale.take(), &self.pool_file) {
-            let (y0, y1) = (y.min(c.h), (y + h).min(c.h));
-            let mut bytes = Vec::with_capacity((y1 - y0) * c.w * 4);
-            for p in &c.px[y0 * c.w..y1 * c.w] {
+        let Some(file) = &self.pool_file else {
+            return Ok(false);
+        };
+        let offset = self.bufs[i].offset;
+        let to_bytes = |px: &[u32]| {
+            let mut bytes = Vec::with_capacity(px.len() * 4);
+            for p in px {
                 bytes.extend_from_slice(&p.to_le_bytes());
             }
-            file.write_all_at(&bytes, self.bufs[i].offset + (y0 * c.w * 4) as u64)?;
+            bytes
+        };
+        // Bu buferda eskirgan qatorlarni yozamiz (to'liq kenglikda — bitta yozuv).
+        if let Some((_, y, _, h)) = self.bufs[i].stale.take() {
+            let (y0, y1) = (y.min(c.h), (y + h).min(c.h));
+            let bytes = to_bytes(&c.px[y0 * c.w..y1 * c.w]);
+            file.write_all_at(&bytes, offset + ((bar_px + y0) * c.w * 4) as u64)?;
+        }
+        let bar_written = bar_px > 0 && self.bufs[i].bar_stale;
+        if bar_written {
+            let bar = self
+                .bar_cache
+                .get_or_insert_with(|| self.bar.draw(bw, k as f32));
+            file.write_all_at(&to_bytes(&bar.px[..bw * bar_px]), offset)?;
+            self.bufs[i].bar_stale = false;
         }
         let (surface, id) = (self.surface, self.bufs[i].id);
         self.bufs[i].busy = true;
+        if self.applied_scale != self.scale {
+            self.applied_scale = self.scale;
+            self.send(Msg::new(surface, 8).i(k as i32))?; // set_buffer_scale
+        }
         self.send(Msg::new(surface, 1).u(id).i(0).i(0))?; // attach
-        let (x, y, w, h) = region;
-        self.send(
-            Msg::new(surface, 2)
-                .i(x as i32)
-                .i(y as i32)
-                .i(w as i32)
-                .i(h as i32),
-        )?;
+        let mut damage = Vec::new();
+        if !empty {
+            damage.push((region.0, region.1 + bar_px, region.2, region.3));
+        }
+        if bar_written {
+            damage.push((0, 0, bw, bar_px));
+        }
+        for (x, y, w, h) in damage {
+            if self.compositor_version >= 4 {
+                // damage_buffer: bufer piksellarida.
+                self.send(
+                    Msg::new(surface, 9)
+                        .i(x as i32)
+                        .i(y as i32)
+                        .i(w as i32)
+                        .i(h as i32),
+                )?;
+            } else {
+                let (x0, y0) = (x / k, y / k);
+                let (x1, y1) = ((x + w).div_ceil(k), (y + h).div_ceil(k));
+                self.send(
+                    Msg::new(surface, 2)
+                        .i(x0 as i32)
+                        .i(y0 as i32)
+                        .i((x1 - x0) as i32)
+                        .i((y1 - y0) as i32),
+                )?;
+            }
+        }
         let cb = self.new_id(Obj::FrameDone);
         self.send(Msg::new(surface, 3).u(cb))?; // frame
         self.frame_pending = true;

@@ -301,7 +301,13 @@ impl Conn {
 
     fn fill(&mut self) -> io::Result<usize> {
         let mut tmp = [0u8; 4096];
-        let n = self.sock.read(&mut tmp)?;
+        let n = loop {
+            match self.sock.read(&mut tmp) {
+                // Signal uzib qo'ygan bo'lsa — qaytadan.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                r => break r?,
+            }
+        };
         if n == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
