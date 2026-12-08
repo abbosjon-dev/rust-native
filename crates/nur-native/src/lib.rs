@@ -58,6 +58,44 @@ use crate::raster::{Canvas, Color};
 use crate::render::{Builder, Hit};
 use crate::style::Env;
 
+/// Ish stoli qorong'i mavzuni afzal ko'radimi: `GTK_THEME=…:dark`, GNOME
+/// (`gsettings … color-scheme` → `prefer-dark`) yoki KDE (`kdeglobals` dagi
+/// `ColorScheme=…Dark…`). Aniqlab bo'lmasa — yorug'.
+pub fn system_prefers_dark() -> bool {
+    if std::env::var("GTK_THEME").is_ok_and(|t| t.to_lowercase().ends_with(":dark")) {
+        return true;
+    }
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let kde = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".config")))
+        .map(|c| c.join("kdeglobals"));
+    if let Some(text) = kde.and_then(|p| std::fs::read_to_string(p).ok())
+        && let Some(scheme) = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("ColorScheme="))
+    {
+        return scheme.to_lowercase().contains("dark");
+    }
+    gnome_color_scheme().is_some_and(|v| v.contains("dark"))
+}
+
+/// `gsettings get org.gnome.desktop.interface color-scheme` (bo'lsa).
+fn gnome_color_scheme() -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    let bin = std::env::split_paths(&path)
+        .map(|d| d.join("gsettings"))
+        .find(|p| p.is_file())?;
+    let out = std::process::Command::new(bin)
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
 /// Ishga tushirish sozlamalari.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -71,6 +109,8 @@ pub struct Options {
     pub dark: bool,
     /// Ma'lumotlar papkasi nomi (`~/.local/share/nur/<app_id>`); `None` — faqat xotirada.
     pub app_id: Option<String>,
+    /// Mavzu aniq tanlanganmi (`dark()` yoki `NUR_DARK`); aks holda [`run`] tizimnikini oladi.
+    dark_set: bool,
 }
 
 impl Options {
@@ -82,6 +122,7 @@ impl Options {
             height: 760,
             scale: env_scale.unwrap_or(1.0),
             dark: std::env::var("NUR_DARK").is_ok_and(|v| v == "1"),
+            dark_set: std::env::var_os("NUR_DARK").is_some(),
             app_id: Some(title.to_lowercase().replace(' ', "-")),
         }
     }
@@ -99,6 +140,7 @@ impl Options {
 
     pub fn dark(mut self, on: bool) -> Self {
         self.dark = on;
+        self.dark_set = true;
         self
     }
 
@@ -3866,6 +3908,10 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
             "TrueType shrift topilmadi (NUR_FONT=/yo'l/shrift.ttf bilan ko'rsating)",
         )
     })?;
+    let mut opts = opts;
+    if !opts.dark_set {
+        opts.dark = system_prefers_dark();
+    }
     let backend = NativeBackend::new(&opts);
     let reduced = std::env::var_os("NUR_REDUCED_MOTION").is_some_and(|v| v != "0");
     backend.set_reduced_motion(reduced);
