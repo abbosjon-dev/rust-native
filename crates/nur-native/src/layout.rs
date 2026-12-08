@@ -2191,6 +2191,8 @@ fn flex_row(
     }
     let single = lines.len() == 1;
     let mut y = 0.0;
+    // Qatorlar: (boshlanishi, kesishma o'lchami) — `align-content` uchun.
+    let mut placed: Vec<(f32, f32)> = Vec::new();
     for (li, line) in lines.iter().enumerate() {
         let n = line.len();
         let gaps = s.col_gap * n.saturating_sub(1) as f32;
@@ -2315,10 +2317,47 @@ fn flex_row(
                 c.x = ox + content_w - (c.x - ox) - c.w;
             }
         }
+        placed.push((y, line_cross));
         y += line_cross;
         if li + 1 < lines.len() {
             y += s.row_gap;
         }
+    }
+    // `align-content`: aniq balandlikli ko'p qatorli konteynerda bo'sh joy qatorlarga.
+    if let Some(h) = content_h
+        && !single
+        && h - y > 0.01
+    {
+        let free = h - y;
+        let nl = lines.len();
+        let (start, between, stretch) = match s.align_content {
+            Align::Stretch | Align::Auto => (0.0, 0.0, free / nl as f32),
+            other => {
+                let (a, b) = justify(other, free, nl);
+                (a, b, 0.0)
+            }
+        };
+        for (li, line) in lines.iter().enumerate() {
+            let shift = start + li as f32 * (between + stretch);
+            for &k in line {
+                let c = &mut b.children[idx[k]];
+                c.y += shift;
+                if stretch > 0.0 {
+                    let m = c.margins(content_w);
+                    match self_align(s, &c.style) {
+                        Align::Stretch if c.style.height.is_auto() => {
+                            let target = placed[li].1 + stretch - m[0] - m[2];
+                            let w = c.w;
+                            layout(ctx, c, content_w, Some(w), Some(target.max(0.0)), None);
+                        }
+                        Align::Center => c.y += stretch / 2.0,
+                        Align::End => c.y += stretch,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        y = h;
     }
     y
 }

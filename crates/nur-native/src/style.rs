@@ -900,6 +900,8 @@ pub struct Style {
     pub align_items: Align,
     pub align_self: Align,
     pub justify: Align,
+    /// `align-content`: ko'p qatorli flex qatorlari kesishma o'qda (`Stretch` — normal).
+    pub align_content: Align,
     pub grow: f32,
     pub shrink: f32,
     pub basis: Len,
@@ -1231,6 +1233,7 @@ impl Style {
             scroll_margin_top: 0.0,
             scroll_padding_top: 0.0,
             width_fit: 0,
+            align_content: Align::Stretch,
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1672,7 +1675,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 186] = [
+const PROPERTIES: [&str; 188] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1685,6 +1688,7 @@ const PROPERTIES: [&str; 186] = [
     "-webkit-text-fill-color",
     "-webkit-user-select",
     "accent-color",
+    "align-content",
     "align-items",
     "align-self",
     "animation",
@@ -1810,6 +1814,7 @@ const PROPERTIES: [&str; 186] = [
     "padding-left",
     "padding-right",
     "padding-top",
+    "place-content",
     "place-items",
     "place-self",
     "pointer-events",
@@ -1979,6 +1984,13 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "align-items" => s.align_items = align(v),
         "align-self" => s.align_self = align(v),
         "justify-content" => s.justify = align(v),
+        "align-content" => s.align_content = align(v),
+        "place-content" => {
+            let mut it = split_top(v, b' ').into_iter().filter(|x| !x.is_empty());
+            let first = it.next().unwrap_or("normal");
+            s.align_content = align(first);
+            s.justify = align(it.next().unwrap_or(first));
+        }
         "grid-template-columns" => {
             let (cols, fill) = grid_template(v, fs, env);
             s.grid_cols = Rc::new(cols);

@@ -647,6 +647,8 @@ Ro'yxatlar: `<ul>` — `•` (ichma-ich — `◦`), `<ol>` — `1.` (`start`, `<
 foizli `border-radius` (`50%` — doira, qutining kichik tomonidan).
 `-webkit-line-clamp: N` — N qatordan keyin `…` bilan kesiladi; `aspect-ratio` (`16 / 9`) —
 balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
+`align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
+`start`, `center`, `end`, `space-between/around/evenly`.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi
 teriladi — tayanch chizig'i ichidagi birinchi matn qatoriniki (rasmda — pastki chet),
 `vertical-align: middle` ham bor; qator balandligi atomga qarab o'sadi.

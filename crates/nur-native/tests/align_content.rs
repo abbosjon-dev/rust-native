@@ -1,0 +1,57 @@
+//! `align-content` (va `place-content`) ko'p qatorli flex konteynerda.
+
+use nur::el;
+use nur_native::{Headless, Options};
+
+fn tops(ac: &str) -> Option<Vec<(f32, f32)>> {
+    let ac = ac.to_owned();
+    let h = Headless::new(&Options::new("t").ephemeral().size(400, 400), move || {
+        let mut c = el("div")
+            .style("display", "flex")
+            .style("flex-wrap", "wrap")
+            .style("width", "200px")
+            .style("height", "300px");
+        if !ac.is_empty() {
+            c = c.style("align-content", ac.as_str());
+        }
+        for i in 0..4 {
+            c = c.child(
+                el("div")
+                    .attr("id", format!("i{i}"))
+                    .style("width", "100px")
+                    .style("min-height", "50px"),
+            );
+        }
+        el("div").child(c)
+    })?;
+    h.settle();
+    let b = &h.backend;
+    Some(
+        (0..4)
+            .map(|i| {
+                let r = b
+                    .rect_of(b.find_by_attr("id", &format!("i{i}")).unwrap())
+                    .unwrap();
+                (r.y, r.h)
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn align_content_modes() {
+    let Some(normal) = tops("") else {
+        return;
+    };
+    // normal = stretch: ikki qator 150px dan.
+    assert_eq!(normal[0], (0.0, 150.0), "{normal:?}");
+    assert_eq!(normal[2], (150.0, 150.0), "{normal:?}");
+    let start = tops("flex-start").unwrap();
+    assert_eq!((start[0], start[2]), ((0.0, 50.0), (50.0, 50.0)));
+    let center = tops("center").unwrap();
+    assert_eq!((center[0].0, center[2].0), (100.0, 150.0));
+    let between = tops("space-between").unwrap();
+    assert_eq!((between[0].0, between[2].0), (0.0, 250.0));
+    let end = tops("end").unwrap();
+    assert_eq!((end[0].0, end[2].0), (200.0, 250.0));
+}
