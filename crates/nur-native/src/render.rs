@@ -55,6 +55,7 @@ fn anonymous(parent: &Style) -> Style {
         text_align: parent.text_align,
         rtl: parent.rtl,
         nowrap: parent.nowrap,
+        ws: parent.ws,
         ellipsis: parent.ellipsis,
         line_clamp: parent.line_clamp,
         deco: parent.deco,
@@ -368,6 +369,13 @@ impl Builder<'_> {
     fn items(&self, id: NodeId, style: &Rc<Style>) -> Vec<Item> {
         let mut out: Vec<Item> = self.pseudo(id, "before", style).into_iter().collect();
         for &c in &self.dom.node(id).children {
+            if self.dom.is_element(c) && self.dom.tag(c) == "br" {
+                // Qattiq uzilish: `pre-line` uslubli "\n".
+                let mut st = anonymous(style);
+                st.ws = st.ws.max(1);
+                out.push(Item::Text(Run::new("\n".into(), Rc::new(st))));
+                continue;
+            }
             if let Some(t) = self.dom.text(c) {
                 let text = if style.upper {
                     t.to_uppercase()

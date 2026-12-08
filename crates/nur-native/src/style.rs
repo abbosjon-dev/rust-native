@@ -491,6 +491,8 @@ pub struct Style {
     /// `direction: rtl` (yoki `dir="rtl"`): matn o'ngdan, flex qatori teskari.
     pub rtl: bool,
     pub nowrap: bool,
+    /// `white-space`: 0 — normal, 1 — pre-line, 2 — pre-wrap, 3 — pre (meros qilinadi).
+    pub ws: u8,
     pub ellipsis: bool,
     /// `-webkit-line-clamp`: shuncha qatordan keyin `…` bilan kesiladi (0 — yo'q).
     pub line_clamp: u16,
@@ -653,6 +655,7 @@ impl Style {
             text_align: Align::Start,
             rtl: false,
             nowrap: false,
+            ws: 0,
             ellipsis: false,
             line_clamp: 0,
             deco: 0,
@@ -787,6 +790,7 @@ pub fn compute(
         text_align: parent.text_align,
         rtl: parent.rtl,
         nowrap: parent.nowrap,
+        ws: parent.ws,
         deco: parent.deco,
         deco_thick: parent.deco_thick,
         deco_color: parent.deco_color,
@@ -814,6 +818,26 @@ pub fn compute(
             s.family = crate::font::MONO;
             // Brauzer: monospace matn biroz kichikroq (13/16).
             s.font_size = parent.font_size * 0.8125;
+            if tag == "pre" {
+                s.ws = 3;
+                s.nowrap = true;
+                s.margin[0] = Len::px(parent.font_size);
+                s.margin[2] = Len::px(parent.font_size);
+            }
+        }
+        "blockquote" => {
+            s.margin = [
+                Len::px(parent.font_size),
+                Len::px(40.0),
+                Len::px(parent.font_size),
+                Len::px(40.0),
+            ];
+        }
+        "hr" => {
+            s.margin[0] = Len::px(parent.font_size / 2.0);
+            s.margin[2] = Len::px(parent.font_size / 2.0);
+            s.border = [1.0; 4];
+            s.border_color = Color::rgb(192, 192, 192);
         }
         "mark" => {
             s.bg = Color::rgb(255, 255, 0);
@@ -826,6 +850,16 @@ pub fn compute(
         }
         "h2" => {
             s.font_size = parent.font_size * 1.5;
+            s.weight = 700;
+        }
+        "h3" | "h4" | "h5" | "h6" => {
+            s.font_size = parent.font_size
+                * match tag {
+                    "h3" => 1.17,
+                    "h4" => 1.0,
+                    "h5" => 0.83,
+                    _ => 0.67,
+                };
             s.weight = 700;
         }
         "button" | "input" | "select" | "textarea" => {
@@ -1287,7 +1321,15 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "direction" => s.rtl = v == "rtl",
-        "white-space" => s.nowrap = v == "nowrap" || v == "pre",
+        "white-space" => {
+            s.nowrap = v == "nowrap" || v == "pre";
+            s.ws = match v {
+                "pre-line" => 1,
+                "pre-wrap" | "break-spaces" => 2,
+                "pre" => 3,
+                _ => 0,
+            };
+        }
         "-webkit-line-clamp" | "line-clamp" => s.line_clamp = v.parse().unwrap_or(0),
         "text-overflow" => s.ellipsis = v == "ellipsis",
         "text-decoration-line" => s.deco = deco_lines(v),

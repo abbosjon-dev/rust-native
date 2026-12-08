@@ -209,13 +209,25 @@ fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
             out.push((String::new(), ri, false));
             continue;
         }
+        // white-space: 1 — pre-line, 2 — pre-wrap, 3 — pre.
+        let ws = run.style.ws;
         let mut word = String::new();
         for c in run.text.chars() {
-            if c.is_whitespace() && c != '\u{a0}' {
+            if c == '\n' && ws >= 1 {
                 if !word.is_empty() {
                     out.push((std::mem::take(&mut word), ri, false));
                 }
-                if !out.last().is_some_and(|a| a.2) {
+                // Qattiq uzilish.
+                out.push(("\n".to_owned(), ri, false));
+            } else if c.is_whitespace() && c != '\u{a0}' {
+                if !word.is_empty() {
+                    out.push((std::mem::take(&mut word), ri, false));
+                }
+                if ws >= 2 {
+                    // Bo'shliqlar saqlanadi (tab — 8 ta).
+                    let n = if c == '\t' { 8 } else { 1 };
+                    out.push((" ".repeat(n), ri, true));
+                } else if !out.last().is_some_and(|a| a.2) {
                     out.push((" ".to_owned(), ri, true));
                 }
             } else {
@@ -247,7 +259,17 @@ fn para_intrinsic(ctx: &Ctx, runs: &[Run], kids: &[LBox], min: bool) -> f32 {
             .rev()
             .skip_while(|a| a.2)
             .collect();
-        trimmed.into_iter().map(width).sum()
+        // Qattiq uzilishlar: eng uzun qator.
+        let (mut best, mut cur) = (0.0f32, 0.0);
+        for a in trimmed {
+            if a.0 == "\n" {
+                best = best.max(cur);
+                cur = 0.0;
+            } else {
+                cur += width(a);
+            }
+        }
+        best.max(cur)
     }
 }
 
@@ -346,7 +368,24 @@ fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> 
     };
     for (text, run, space) in atoms {
         let s = &runs[run].style;
-        if space && cur.is_empty() {
+        if text == "\n" && !space {
+            // Qattiq uzilish: bo'sh qator ham strut balandligida qoladi.
+            if cur.is_empty() {
+                let (h, b) = line_metrics(ctx, s);
+                lines.push(Line {
+                    y: 0.0,
+                    h,
+                    baseline: b,
+                    w: 0.0,
+                    frags: Vec::new(),
+                });
+            } else {
+                flush(&mut cur, &mut lines);
+            }
+            cur_w = 0.0;
+            continue;
+        }
+        if space && cur.is_empty() && s.ws < 2 {
             continue;
         }
         let w = measure(ctx, &text, s) + runs[run].spacer;

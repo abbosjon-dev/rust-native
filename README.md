@@ -568,6 +568,9 @@ bir necha qatorni egallagan element sig'masa, oxirgi `auto` qatori o'sadi.
 `font-family` — ro'yxatdan birinchi taniladigan oila: `monospace` (Liberation/DejaVu/Noto Mono),
 `serif` (Liberation/DejaVu/Noto Serif) yoki sans; `<code>`, `<kbd>`, `<pre>` — mono (13/16 o'lchamda).
 Oila shriftida harf bo'lmasa — asosiy shrift, so'ng zaxiralar. `NUR_FONT_MONO`, `NUR_FONT_SERIF` (va `_BOLD`) bilan almashtiriladi.
+`white-space`: `pre` (bo'shliq va qatorlar saqlanadi, o'ralmaydi; `<pre>` — standart), `pre-wrap`,
+`pre-line`; `<br>` — qattiq uzilish, bo'sh qatorlar ham balandlik oladi, tab — 8 bo'shliq.
+UA uslublari: `h3`–`h6`, `blockquote`, `hr`.
 `font-style: italic` (`<em>`, `<i>`) — kursiv shrift yuklanmaydi, harf konturi ~11° egiladi
 (sintetik oblique, keshda alohida). `text-shadow` — siljish, rang va xiralik (harflar bitta
 niqobga yig'ilib xiralashtiriladi).
