@@ -1976,17 +1976,18 @@ impl Painter<'_> {
                 self.k,
             );
             // Shaffofsiz fon soyaning o'rtasini baribir yopadi — u yerni chizmaymiz.
-            let covered = (s.bg.a >= 0.999 && opacity >= 0.999 && s.mask.is_none())
-                .then(|| {
-                    let rm = s.radius.iter().copied().fold(0.0, f32::max) * self.km() + 1.0;
-                    Clip {
-                        x0: (self.dx(x) + rm).ceil() as i32,
-                        y0: (self.dy(y) + rm).ceil() as i32,
-                        x1: (self.dx(x + w) - rm).floor() as i32,
-                        y1: (self.dy(y + h) - rm).floor() as i32,
-                    }
-                })
-                .filter(|c| c.x0 < c.x1 && c.y0 < c.y1);
+            let covered =
+                (s.bg.a >= 0.999 && opacity >= 0.999 && s.mask.is_none() && s.bg_clip_box == 0)
+                    .then(|| {
+                        let rm = s.radius.iter().copied().fold(0.0, f32::max) * self.km() + 1.0;
+                        Clip {
+                            x0: (self.dx(x) + rm).ceil() as i32,
+                            y0: (self.dy(y) + rm).ceil() as i32,
+                            x1: (self.dx(x + w) - rm).floor() as i32,
+                            y1: (self.dy(y + h) - rm).floor() as i32,
+                        }
+                    })
+                    .filter(|c| c.x0 < c.x1 && c.y0 < c.y1);
             self.canvas
                 .fill_mask_except(&mask.0, (mask.1, mask.2), color, clip, covered);
         }
@@ -1998,26 +1999,38 @@ impl Painter<'_> {
         } else if s.bg_clip_text {
             // Fon matn ichida chiziladi (`text`).
         } else if let Some(g) = &s.gradient {
+            let (cx, cy, cw, ch, cr) = bg_box(s, (x, y, w, h), s.bg_clip_box);
+            let (gx, gy, gw, gh, _) = bg_box(s, (x, y, w, h), s.bg_origin);
             let mut p = Path::new();
-            self.rrect(&mut p, x, y, w, h, s.radius, false);
-            let shader = self.shader(g, x, y, w, h);
+            self.rrect(&mut p, cx, cy, cw, ch, cr, false);
+            let shader = self.shader(g, gx, gy, gw, gh);
             self.canvas.fill_path_shader(&p, shader, opacity, clip);
         } else if s.bg.is_visible() {
+            let (cx, cy, cw, ch, cr) = bg_box(s, (x, y, w, h), s.bg_clip_box);
             let mut p = Path::new();
-            self.rrect(&mut p, x, y, w, h, s.radius, false);
+            self.rrect(&mut p, cx, cy, cw, ch, cr, false);
             self.canvas.fill_path(&p, s.bg.with_alpha(opacity), clip);
         }
-        if let Some(Image::Raster(r)) = &s.bg_image {
-            self.paint_bg_raster(&r.0, s, x, y, w, h, clip, opacity);
-        } else if let Some(img) = &s.bg_image {
-            let (iw, ih) = s.bg_size.unwrap_or((w, h));
-            let ix = x + s.bg_pos.0.or0(w - iw);
-            let iy = y + s.bg_pos.1.or0(h - ih);
-            let mut inner = clip;
-            if s.radius.iter().any(|r| *r > 0.0) {
-                inner = clip.intersect(self.clip_of(x, y, w, h));
+        if s.bg_image.is_some() {
+            let (ox_, oy_, ow, oh, _) = bg_box(s, (x, y, w, h), s.bg_origin);
+            let (cx, cy, cw, ch, _) = bg_box(s, (x, y, w, h), s.bg_clip_box);
+            let bclip = if s.bg_clip_box != 0 {
+                clip.intersect(self.clip_of(cx, cy, cw, ch))
+            } else {
+                clip
+            };
+            if let Some(Image::Raster(r)) = &s.bg_image {
+                self.paint_bg_raster(&r.0, s, ox_, oy_, ow, oh, bclip, opacity);
+            } else if let Some(img) = &s.bg_image {
+                let (iw, ih) = s.bg_size.unwrap_or((ow, oh));
+                let ix = ox_ + s.bg_pos.0.or0(ow - iw);
+                let iy = oy_ + s.bg_pos.1.or0(oh - ih);
+                let mut inner = bclip;
+                if s.radius.iter().any(|r| *r > 0.0) {
+                    inner = bclip.intersect(self.clip_of(x, y, w, h));
+                }
+                self.paint_image(img, ix, iy, iw, ih, None, opacity, inner);
             }
-            self.paint_image(img, ix, iy, iw, ih, None, opacity, inner);
         }
         // Chegara: tashqi va ichki yumaloq to'rtburchak orasi.
         let bw = s.border;
@@ -3981,6 +3994,33 @@ fn small_caps(text: &str, style: &Rc<Style>, out: &mut Vec<Item>) {
         let st = if cur_small { &small } else { style };
         out.push(Item::Text(Run::new(cur, st.clone())));
     }
+}
+
+/// Fon qutisi (`background-clip` / `background-origin`): 0 — chegara, 1 — padding,
+/// 2 — kontent qutisi; burchak radiuslari mos ravishda kichrayadi.
+fn bg_box(
+    s: &Style,
+    (x, y, w, h): (f32, f32, f32, f32),
+    which: u8,
+) -> (f32, f32, f32, f32, [f32; 4]) {
+    if which == 0 {
+        return (x, y, w, h, s.radius);
+    }
+    let b = s.border;
+    let mut e = [b[0], b[1], b[2], b[3]];
+    if which == 2 {
+        for (i, p) in s.padding.iter().enumerate() {
+            e[i] += p.or0(w);
+        }
+    }
+    let shrink = e.iter().copied().fold(0.0, f32::max);
+    (
+        x + e[3],
+        y + e[0],
+        (w - e[1] - e[3]).max(0.0),
+        (h - e[0] - e[2]).max(0.0),
+        s.radius.map(|r| (r - shrink).max(0.0)),
+    )
 }
 
 #[cfg(test)]

@@ -939,6 +939,10 @@ pub struct Style {
     pub bg_repeat: u8,
     /// `background-clip: text`: fon faqat avlodlar matni ichida ko'rinadi.
     pub bg_clip_text: bool,
+    /// `background-clip`: 0 border-box, 1 padding-box, 2 content-box.
+    pub bg_clip_box: u8,
+    /// `background-origin`: 0 border-box (standart), 1 padding-box, 2 content-box.
+    pub bg_origin: u8,
     /// `-webkit-text-fill-color` (meros): harflar shu rang bilan to'ldiriladi.
     pub text_fill: Option<Color>,
     pub bg_pos: (Len, Len),
@@ -1200,6 +1204,8 @@ impl Style {
             bg_fit: 0,
             bg_repeat: 3,
             bg_clip_text: false,
+            bg_clip_box: 0,
+            bg_origin: 0,
             text_fill: None,
             bg_pos: (
                 Len::Val { px: 0.0, pct: 50.0 },
@@ -1720,7 +1726,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 203] = [
+const PROPERTIES: [&str; 204] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1747,6 +1753,7 @@ const PROPERTIES: [&str; 203] = [
     "background-clip",
     "background-color",
     "background-image",
+    "background-origin",
     "background-position",
     "background-repeat",
     "background-size",
@@ -2339,7 +2346,11 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "border-bottom-right-radius" => set_radius(s, 2, len(v)),
         "border-bottom-left-radius" => set_radius(s, 3, len(v)),
         "background" => background(s, v, env),
-        "background-clip" | "-webkit-background-clip" => s.bg_clip_text = v.trim() == "text",
+        "background-clip" | "-webkit-background-clip" => {
+            s.bg_clip_text = v.trim() == "text";
+            s.bg_clip_box = box_code(v).unwrap_or(0);
+        }
+        "background-origin" => s.bg_origin = box_code(v).unwrap_or(0),
         "-webkit-text-stroke" | "text-stroke" => {
             s.text_stroke = (0.0, None);
             for t in tokens(v) {
@@ -3165,8 +3176,21 @@ fn border(v: &str, current: Color, fs: f32, env: Env) -> (f32, Color) {
     (w, c)
 }
 
+/// `border-box` / `padding-box` / `content-box` kodi.
+fn box_code(v: &str) -> Option<u8> {
+    match v.trim() {
+        "border-box" => Some(0),
+        "padding-box" => Some(1),
+        "content-box" => Some(2),
+        _ => None,
+    }
+}
+
 fn background(s: &mut Style, v: &str, env: Env) {
     s.bg = Color::TRANSPARENT;
+    s.bg_clip_box = 0;
+    s.bg_origin = 0;
+    let mut boxes = 0;
     s.bg_image = None;
     s.gradient = None;
     s.bg_fit = 0;
@@ -3187,7 +3211,14 @@ fn background(s: &mut Style, v: &str, env: Env) {
             s.gradient = Some(std::rc::Rc::new(g));
             continue;
         }
-        if let Some(img) = parse_image(t) {
+        if let Some(b) = box_code(t) {
+            // Birinchisi — origin va clip, ikkinchisi — faqat clip.
+            if boxes == 0 {
+                s.bg_origin = b;
+            }
+            s.bg_clip_box = b;
+            boxes += 1;
+        } else if let Some(img) = parse_image(t) {
             s.bg_image = Some(img);
         } else if let Some(c) = parse_color(t, s.color) {
             s.bg = c;
