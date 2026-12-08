@@ -27,13 +27,16 @@ pub mod raster;
 pub mod render;
 pub mod style;
 pub mod svg;
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+pub mod wayland;
+pub mod window;
 pub mod x11;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use nur::backend::{self, Backend, LogLevel, NodeId};
 use nur::events::{self, Event};
@@ -2068,110 +2071,24 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
     let backend = NativeBackend::new(&opts);
     mount(&backend, app);
     let k = backend.scale();
-    let (mut w, mut h) = (
+    let (w, h) = (
         (opts.width as f32 * k).round() as u16,
         (opts.height as f32 * k).round() as u16,
     );
-    let mut conn = x11::Conn::connect(&opts.title, w, h)?;
-    backend.set_system_clipboard(true);
-    let start = Instant::now();
-    let mut frame: Option<Canvas> = None;
-    let mut frame_at = Instant::now();
-    loop {
-        let wait = backend
-            .next_timer()
-            .map_or(Duration::from_millis(500), |ms| {
-                Duration::from_millis(ms.clamp(1, 500))
-            });
-        let events = conn.poll(if backend.is_dirty() {
-            Duration::from_millis(1)
-        } else if backend.is_animating() {
-            // ~60 kadr/s: oldingi kadrdan beri o'tgan vaqtni hisobga olamiz.
-            let since = frame_at.elapsed();
-            Duration::from_millis(16)
-                .saturating_sub(since)
-                .max(Duration::from_millis(1))
-        } else {
-            wait
-        })?;
-        let mut expose = false;
-        let debug = std::env::var("NUR_DEBUG").is_ok();
-        for e in events {
-            if debug {
-                eprintln!("[{} ms] {e:?}", start.elapsed().as_millis());
+    // Wayland (WAYLAND_DISPLAY bo'lsa), aks holda X11. NUR_BACKEND=x11|wayland bilan
+    // majburlash mumkin.
+    let choice = std::env::var("NUR_BACKEND").unwrap_or_default();
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    if choice != "x11" && (choice == "wayland" || std::env::var_os("WAYLAND_DISPLAY").is_some()) {
+        match wayland::Wl::connect(&opts.title, u32::from(w), u32::from(h)) {
+            Ok(mut win) => return window::event_loop(&mut win, &backend, &fonts),
+            Err(e) if choice == "wayland" || std::env::var_os("DISPLAY").is_none() => {
+                return Err(e);
             }
-            match e {
-                x11::XEvent::Close => return Ok(()),
-                x11::XEvent::Paste(text) => backend.paste_text(&text),
-                x11::XEvent::Expose => expose = true,
-                x11::XEvent::Resize(nw, nh) if (nw, nh) != (w, h) => {
-                    (w, h) = (nw, nh);
-                    backend.set_viewport(f32::from(w) / k, f32::from(h) / k);
-                }
-                x11::XEvent::Resize(..) => {}
-                x11::XEvent::Motion(x, y) => {
-                    backend.pointer_move(f32::from(x) / k, f32::from(y) / k)
-                }
-                x11::XEvent::Leave => backend.pointer_leave(),
-                x11::XEvent::Press(b, x, y) => {
-                    let (x, y) = (f32::from(x) / k, f32::from(y) / k);
-                    match b {
-                        1 => backend.pointer_down(x, y),
-                        4 => backend.wheel(x, y, -60.0),
-                        5 => backend.wheel(x, y, 60.0),
-                        _ => {}
-                    }
-                }
-                x11::XEvent::Release(1, x, y) => {
-                    backend.pointer_up(f32::from(x) / k, f32::from(y) / k)
-                }
-                x11::XEvent::Release(..) => {}
-                x11::XEvent::Key { keysym, state } => {
-                    let shift = state & 1 != 0;
-                    let ctrl = state & 4 != 0;
-                    if let Some(name) = x11::key_name(keysym) {
-                        let text = (name == " ").then_some(' ');
-                        backend.key(name, text, shift, ctrl);
-                    } else if let Some(c) = x11::keysym_char(keysym) {
-                        backend.key(&c.to_string(), Some(c), shift, ctrl);
-                    }
-                }
-            }
-        }
-        // Nusxalash/qo'yish: tizim buferi (CLIPBOARD).
-        if let Some(text) = backend.take_copied() {
-            conn.set_clipboard(text)?;
-        }
-        if backend.take_paste_request()
-            && let Some(text) = conn.request_paste()?
-        {
-            backend.paste_text(&text);
-        }
-        backend.run_timers(start.elapsed().as_millis() as u64);
-        let mut damage = None;
-        if backend.is_dirty() || backend.is_animating() || frame.is_none() {
-            frame_at = Instant::now();
-            let next = backend.render(&fonts);
-            // Faqat o'zgargan to'rtburchak yuboriladi (sichqoncha harakati,
-            // kursor, kichik animatsiyalar — bir necha kilobayt).
-            damage = match &frame {
-                Some(prev) => next.diff(prev),
-                None => Some((0, 0, next.w, next.h)),
-            };
-            frame = Some(next);
-        }
-        if let Some(c) = &frame {
-            let region = if expose {
-                Some((0, 0, c.w, c.h))
-            } else {
-                damage
-            };
-            if let Some(r) = region {
-                if debug {
-                    eprintln!("[{} ms] kadr {:?}", start.elapsed().as_millis(), r);
-                }
-                conn.put_region(c.w, &c.px, r)?;
-            }
+            Err(e) => eprintln!("nur-native: Wayland ishlamadi ({e}), X11 ga o'tamiz"),
         }
     }
+    let _ = choice;
+    let mut conn = x11::Conn::connect(&opts.title, w, h)?;
+    window::event_loop(&mut conn, &backend, &fonts)
 }

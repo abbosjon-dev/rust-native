@@ -574,7 +574,7 @@ impl Conn {
     }
 }
 
-fn char_keysym(c: char) -> u32 {
+pub(crate) fn char_keysym(c: char) -> u32 {
     let u = c as u32;
     if (0x20..0x7f).contains(&u) || (0xa0..0x100).contains(&u) {
         u

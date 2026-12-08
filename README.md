@@ -398,7 +398,7 @@ Qatlamlar qat'iy ajratilgan:
                                          │
                                reactive (signal/effect)
                                          │  Backend trait
-  platforma           web.rs (WASM)   mock.rs (test)   nur-native (X11)
+  platforma           web.rs (WASM)   mock.rs (test)   nur-native (Wayland/X11)
 ```
 
 ### Boshqa OS'larga yo'l
@@ -411,7 +411,7 @@ qo'shish uchun shu traitni amalga oshirish kifoya. Ilova kodi va UI tizimi o'zga
 |---|---|---|
 | Web (WASM) | ✅ ishlaydi | — |
 | Test / SSR | ✅ `mock` backend | — |
-| Linux (X11) | 🧪 prototip — `nur-native` | Wayland, GPU, inkremental chizish |
+| Linux (Wayland, X11) | 🧪 prototip — `nur-native` | GPU, inkremental chizish |
 | Windows / macOS | ⏳ | `nur-native` renderer + Win32 / Cocoa oynasi |
 | Android / iOS | ⏳ | xuddi shu renderer + platforma oynasi/kiritish |
 
@@ -421,7 +421,7 @@ Brauzer ham, webview ham yo'q. Tashqi kutubxona ham yo'q (faqat `std`). Ilova
 (`vazifa::app`) va butun Nur UI o'zgarmasdan, haqiqiy Linux oynasida ishlaydi:
 
 ```bash
-cargo run -p vazifa-native --release              # X11 oyna
+cargo run -p vazifa-native --release              # Wayland yoki X11 oyna
 cargo run -p vazifa-native --release -- --png a.png   # bitta kadrni PNG ga
 ```
 
@@ -449,6 +449,9 @@ crates/nur-native/src/
 ├── svg.rs      SVG path (`d`) — ikonkalar uchun, yoylar bilan
 ├── render.rs   uslub → layout daraxti → chizish, z-index qatlamlari, hit-test
 ├── png.rs      PNG yozuvchi (deflate) — testlar va `--png` uchun
+├── window.rs   umumiy ish sikli: voqealar → backend → kadr → oyna
+├── wayland.rs  Wayland protokoli (libwayland'siz): wl_shm, xdg-shell, XKB
+│               klaviatura xaritasi, tugma takrori, wl_data_device bufer
 ├── x11.rs      X11 protokoli to'g'ridan-to'g'ri socket orqali (libX11 siz)
 └── lib.rs      NativeBackend: voqealar (bubbling, fokus, Tab, label, checkbox,
                 dblclick, sudrash, g'ildirak), taymerlar, ombor, tarix; Headless
@@ -456,7 +459,15 @@ crates/nur-native/src/
 
 Sozlamalar (muhit o'zgaruvchilari): `NUR_SCALE=2` (HiDPI), `NUR_DARK=1`,
 `NUR_FONT` / `NUR_FONT_BOLD` (shrift fayli), `NUR_UTC_OFFSET` (soat), `NUR_DUMP=1`
-(layout daraxtini chiqarish), `NUR_DEBUG=1` (voqealar va kadr vaqti).
+(layout daraxtini chiqarish), `NUR_DEBUG=1` (voqealar va kadr vaqti),
+`NUR_BACKEND=wayland|x11` (oyna tizimini majburlash; standart: `WAYLAND_DISPLAY`
+bo'lsa Wayland, bo'lmasa X11).
+
+Wayland'da ham libc'dan faqat uchta funksiya olinadi (`sendmsg`/`recvmsg` — fayl
+deskriptorlarini uzatish, `pipe2` — bufer). Kompozitor yuborgan XKB xaritasi o'zimiz
+o'qiladi: guruhlar (masalan, lotin/kirill), Shift, CapsLock, Ctrl, AltGr, NumLock.
+Ramkani kompozitor chizadi (`xdg-decoration`); GNOME buni qo'llamaydi — u yerda oyna
+sarlavhasiz ochiladi.
 Ma'lumotlar `~/.local/share/nur/<ilova>/` da, yuklab olingan fayllar `~/Downloads` da.
 
 `Headless` — oynasiz rejim: sinovlarda haqiqiy layout va chizish bilan bosish,
@@ -475,7 +486,7 @@ Matn maydonlarida kursor: ←/→, Home/End, Ctrl+←/→ (so'z bo'yicha), Backs
 (Ctrl bilan — butun so'z), sichqoncha bilan bosilgan joyga kursor qo'yish.
 Belgilash: Shift+strelkalar/Home/End, Ctrl+A, sichqoncha bilan sudrash, ikki marta
 bosish — so'z, uch marta — hammasi (rangi `::selection` dan). Ctrl+C/X/V tizim buferi
-(X11 `CLIPBOARD`) bilan ishlaydi: boshqa dasturlarga nusxalash va ulardan qo'yish.
+(X11 `CLIPBOARD`, Wayland `wl_data_device`) bilan ishlaydi: boshqa dasturlarga nusxalash va ulardan qo'yish.
 
 `::before`/`::after` (`content` bilan) va `transform: translate/scale/rotate` ham ishlaydi
 (aylantirilgan qatlam matn va soyasi bilan birga aylanadi):
@@ -487,7 +498,7 @@ biroz kichrayadi.
 `::-webkit-slider-runnable-track`/`::-webkit-slider-thumb` uslublaridan chiziladi.
 
 **Hozircha yo'q** (prototip): `skew`;
-murakkab matn (RTL, ligatura, emoji); faqat X11 (Wayland — XWayland orqali);
+murakkab matn (RTL, ligatura, emoji); Wayland'da o'z oyna ramkasi va kasr masshtab;
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat
