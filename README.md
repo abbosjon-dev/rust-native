@@ -544,7 +544,9 @@ F1–F12 va Insert nomlari ham `KeyboardEvent.key` kabi keladi. Oyna kattalashti
 holda yopilsa, bu eslab qolinadi: keyingi safar kattalashgan holda ochiladi, oddiy
 holatga qaytganda esa avvalgi o'lchamini oladi (X11: EWMH `_NET_WM_STATE`, openbox
 ostida tekshirilgan; Wayland: `xdg_toplevel.set_maximized`). Eng kichik oyna — 240×240 CSS px
-(X11: `WM_NORMAL_HINTS`, Wayland: `set_min_size`).
+(X11: `WM_NORMAL_HINTS`, Wayland: `set_min_size`). X11'da HiDPI: `NUR_SCALE` berilmasa,
+masshtab `GDK_SCALE` yoki ish stolining `Xft.dpi` (RESOURCE_MANAGER, 192 → 2×)
+qiymatidan olinadi (Wayland'da kompozitor o'zi xabar qiladi).
 
 `backdrop-filter: blur() saturate()` (dialog orqa foni, appbar "muzli oyna"si)
 native'da ham chiziladi: katta xiralik 2× yoki 4× kichraytirilgan holda

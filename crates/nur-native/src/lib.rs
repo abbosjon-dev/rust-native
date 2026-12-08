@@ -3902,6 +3902,26 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
     // Eng kichik oyna: 240 CSS px (Wayland'dagi set_min_size bilan bir xil).
     let min = (240.0 * k).round() as u16;
     let mut conn = x11::Conn::connect(&opts.title, w, h, min)?;
+    // HiDPI: masshtab berilmagan bo'lsa — ish stolining `Xft.dpi` (yoki `GDK_SCALE`).
+    if std::env::var_os("NUR_SCALE").is_none() && (opts.scale - 1.0).abs() < 1e-3 {
+        let gdk = std::env::var("GDK_SCALE")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok());
+        let density = match gdk {
+            Some(g) => Some(g),
+            None => conn.xft_dpi()?.map(|d| d / 96.0),
+        }
+        .filter(|d| (1.05..=4.0).contains(d));
+        if let Some(d) = density {
+            // Oyna shu zichlikka mos kattalashtiriladi; voqealar sikli `Scale` oladi.
+            conn.resize(
+                (f32::from(w) * d).round() as u16,
+                (f32::from(h) * d).round() as u16,
+            )?;
+            conn.set_min_size((f32::from(min) * d).round() as u16)?;
+            conn.density = Some(d);
+        }
+    }
     window::event_loop(&mut conn, &backend, &fonts)
 }
 

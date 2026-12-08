@@ -32,6 +32,8 @@ pub struct Conn {
     net_name: u32,
     /// Oxirgi tugma bosilgandagi modifikatorlar (Shift=1, Control=4).
     pub button_state: u16,
+    /// Aniqlangan ekran zichligi (`Xft.dpi`) — birinchi `poll` da `Scale` bo'lib chiqadi.
+    pub density: Option<f32>,
     targets: u32,
     paste_prop: u32,
     /// Bufer bizda bo'lsa — uning matni.
@@ -99,6 +101,47 @@ fn cookie(display: &str) -> Option<Vec<u8>> {
 
 impl Conn {
     /// Oyna nomi: `_NET_WM_NAME` (UTF-8) va eski `WM_NAME` (Latin-1).
+    /// Ish stoli shrift zichligi: ildiz oynadagi `RESOURCE_MANAGER` dan `Xft.dpi`
+    /// (96 — 1×, 192 — 2×). Yo'q bo'lsa — `None`.
+    pub fn xft_dpi(&mut self) -> io::Result<Option<f32>> {
+        // GetProperty(root, RESOURCE_MANAGER=23, STRING=31).
+        let mut r = vec![20, 0];
+        r.extend_from_slice(&6u16.to_le_bytes());
+        r.extend_from_slice(&self.root.to_le_bytes());
+        r.extend_from_slice(&23u32.to_le_bytes());
+        r.extend_from_slice(&ATOM_STRING.to_le_bytes());
+        r.extend_from_slice(&0u32.to_le_bytes());
+        r.extend_from_slice(&(1u32 << 16).to_le_bytes());
+        self.sock.write_all(&r)?;
+        let reply = self.reply()?;
+        let n = u32::from_le_bytes([reply[16], reply[17], reply[18], reply[19]]) as usize;
+        let text = String::from_utf8_lossy(reply.get(32..32 + n).unwrap_or(&[])).into_owned();
+        Ok(parse_xft_dpi(&text))
+    }
+
+    /// Eng kichik oyna o'lchami: WM_NORMAL_HINTS (WM_SIZE_HINTS, 18 × CARD32),
+    /// flags = PMinSize (16), min_w, min_h.
+    pub fn set_min_size(&mut self, min: u16) -> io::Result<()> {
+        let mut hints = [0u32; 18];
+        hints[0] = 16;
+        hints[5] = u32::from(min);
+        hints[6] = u32::from(min);
+        let bytes: Vec<u8> = hints.iter().flat_map(|v| v.to_le_bytes()).collect();
+        self.set_property(40, 41, 32, &bytes)
+    }
+
+    /// Oyna o'lchamini o'zgartiradi (ConfigureWindow: width, height).
+    pub fn resize(&mut self, w: u16, h: u16) -> io::Result<()> {
+        let mut r = vec![12, 0];
+        r.extend_from_slice(&5u16.to_le_bytes());
+        r.extend_from_slice(&self.window.to_le_bytes());
+        r.extend_from_slice(&(4u16 | 8).to_le_bytes());
+        r.extend_from_slice(&[0, 0]);
+        r.extend_from_slice(&u32::from(w).to_le_bytes());
+        r.extend_from_slice(&u32::from(h).to_le_bytes());
+        self.sock.write_all(&r)
+    }
+
     /// `_NET_WM_STATE_FULLSCREEN`ni almashtirish so'rovi oyna boshqaruvchisiga
     /// (EWMH ClientMessage, ildiz oynaga SendEvent).
     pub fn toggle_fullscreen(&mut self) -> io::Result<()> {
@@ -240,6 +283,7 @@ impl Conn {
             utf8: 0,
             net_name: 0,
             button_state: 0,
+            density: None,
             targets: 0,
             cursor_font: 0,
             cursors: std::collections::HashMap::new(),
@@ -273,13 +317,7 @@ impl Conn {
         c.set_property(c.wm_protocols, 4, 32, &c.wm_delete.to_le_bytes())?;
         c.set_property(39, 31, 8, title.as_bytes())?; // WM_NAME, STRING
         c.set_property(net_name, utf8, 8, title.as_bytes())?;
-        // WM_NORMAL_HINTS (WM_SIZE_HINTS, 18 × CARD32): flags = PMinSize (16), min_w, min_h.
-        let mut hints = [0u32; 18];
-        hints[0] = 16;
-        hints[5] = u32::from(min);
-        hints[6] = u32::from(min);
-        let bytes: Vec<u8> = hints.iter().flat_map(|v| v.to_le_bytes()).collect();
-        c.set_property(40, 41, 32, &bytes)?;
+        c.set_min_size(min)?;
         c.utf8 = utf8;
         c.net_name = net_name;
         c.clipboard = c.intern("CLIPBOARD")?;
@@ -815,6 +853,17 @@ const CYRILLIC: [(u32, char); 30] = [
 ];
 const KOI8: &str = "юабцдефгхийклмнопярстужвьызшэщчъ";
 
+/// `RESOURCE_MANAGER` matnidan `Xft.dpi` qiymati.
+pub fn parse_xft_dpi(text: &str) -> Option<f32> {
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        (k.trim() == "Xft.dpi")
+            .then(|| v.trim().parse::<f32>().ok())
+            .flatten()
+            .filter(|d| (48.0..=480.0).contains(d))
+    })
+}
+
 /// Keysym → kiritiladigan belgi (bo'lsa).
 pub fn keysym_char(ks: u32) -> Option<char> {
     match ks {
@@ -926,6 +975,16 @@ mod tests {
         assert_eq!(keysym_char(0xffad), Some('-'));
         assert_eq!(key_name(0xff96), Some("ArrowLeft"));
         assert_eq!(key_name(0xffc2), Some("F5"));
+    }
+
+    #[test]
+    fn xft_dpi_from_resources() {
+        assert_eq!(
+            parse_xft_dpi("Xcursor.size:\t24\nXft.dpi:\t192\n"),
+            Some(192.0)
+        );
+        assert_eq!(parse_xft_dpi("Xft.antialias: 1"), None);
+        assert_eq!(parse_xft_dpi("Xft.dpi: 0"), None);
     }
 
     #[test]

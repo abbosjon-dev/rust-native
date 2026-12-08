@@ -420,34 +420,48 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
 impl Window for crate::x11::Conn {
     fn poll(&mut self, timeout: Duration) -> io::Result<Vec<WinEvent>> {
         use crate::x11::XEvent;
-        Ok(crate::x11::Conn::poll(self, timeout)?
+        // Aniqlangan zichlik (Xft.dpi) — birinchi voqea bo'lib.
+        let first = self.density.take().map(WinEvent::Scale);
+        Ok(first
             .into_iter()
-            .filter_map(|e| {
-                Some(match e {
-                    XEvent::Expose => WinEvent::Expose,
-                    XEvent::Resize(w, h) => WinEvent::Resize(u32::from(w), u32::from(h)),
-                    XEvent::Motion(x, y) => WinEvent::Motion(f32::from(x), f32::from(y)),
-                    XEvent::Press(1, x, y) => WinEvent::Down(f32::from(x), f32::from(y)),
-                    XEvent::Press(4, x, y) => WinEvent::Wheel(f32::from(x), f32::from(y), -60.0),
-                    XEvent::Press(5, x, y) => WinEvent::Wheel(f32::from(x), f32::from(y), 60.0),
-                    XEvent::Press(6, x, y) => WinEvent::WheelX(f32::from(x), f32::from(y), -60.0),
-                    XEvent::Press(7, x, y) => WinEvent::WheelX(f32::from(x), f32::from(y), 60.0),
-                    XEvent::Release(1, x, y) => WinEvent::Up(f32::from(x), f32::from(y)),
-                    XEvent::Press(2, x, y) => WinEvent::Middle(f32::from(x), f32::from(y)),
-                    XEvent::Press(3, x, y) => WinEvent::Context(f32::from(x), f32::from(y)),
-                    XEvent::Press(8, ..) => WinEvent::Nav(false),
-                    XEvent::Press(9, ..) => WinEvent::Nav(true),
-                    XEvent::Press(..) | XEvent::Release(..) => return None,
-                    XEvent::Key { keysym, state } => WinEvent::Key {
-                        keysym,
-                        shift: state & 1 != 0,
-                        ctrl: state & 4 != 0,
-                    },
-                    XEvent::Leave => WinEvent::Leave,
-                    XEvent::Close => WinEvent::Close,
-                    XEvent::Paste(text) => WinEvent::Paste(text),
-                })
-            })
+            .chain(
+                crate::x11::Conn::poll(self, timeout)?
+                    .into_iter()
+                    .filter_map(|e| {
+                        Some(match e {
+                            XEvent::Expose => WinEvent::Expose,
+                            XEvent::Resize(w, h) => WinEvent::Resize(u32::from(w), u32::from(h)),
+                            XEvent::Motion(x, y) => WinEvent::Motion(f32::from(x), f32::from(y)),
+                            XEvent::Press(1, x, y) => WinEvent::Down(f32::from(x), f32::from(y)),
+                            XEvent::Press(4, x, y) => {
+                                WinEvent::Wheel(f32::from(x), f32::from(y), -60.0)
+                            }
+                            XEvent::Press(5, x, y) => {
+                                WinEvent::Wheel(f32::from(x), f32::from(y), 60.0)
+                            }
+                            XEvent::Press(6, x, y) => {
+                                WinEvent::WheelX(f32::from(x), f32::from(y), -60.0)
+                            }
+                            XEvent::Press(7, x, y) => {
+                                WinEvent::WheelX(f32::from(x), f32::from(y), 60.0)
+                            }
+                            XEvent::Release(1, x, y) => WinEvent::Up(f32::from(x), f32::from(y)),
+                            XEvent::Press(2, x, y) => WinEvent::Middle(f32::from(x), f32::from(y)),
+                            XEvent::Press(3, x, y) => WinEvent::Context(f32::from(x), f32::from(y)),
+                            XEvent::Press(8, ..) => WinEvent::Nav(false),
+                            XEvent::Press(9, ..) => WinEvent::Nav(true),
+                            XEvent::Press(..) | XEvent::Release(..) => return None,
+                            XEvent::Key { keysym, state } => WinEvent::Key {
+                                keysym,
+                                shift: state & 1 != 0,
+                                ctrl: state & 4 != 0,
+                            },
+                            XEvent::Leave => WinEvent::Leave,
+                            XEvent::Close => WinEvent::Close,
+                            XEvent::Paste(text) => WinEvent::Paste(text),
+                        })
+                    }),
+            )
             .collect())
     }
 
