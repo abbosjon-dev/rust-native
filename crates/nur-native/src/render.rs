@@ -805,13 +805,24 @@ impl Painter<'_> {
         let filtered = b.style.filter.filter(|_| {
             is_root || b.style.position == Position::Static && b.style.opacity >= 0.997
         });
-        let Some((m, alpha)) = filtered else {
+        let Some(f) = filtered else {
             self.paint_tree_inner(b, lx, ly, px, py, clip, opacity, layers, is_root);
             return;
         };
+        let k = self.km();
+        // Xiralik va soya element qutisidan tashqariga chiqadi.
+        let mut grow = 3.0 * f.blur / 2.0;
+        if let Some(d) = f.drop {
+            grow = grow.max(3.0 * d.blur / 2.0 + d.x.abs().max(d.y.abs()));
+        }
         let (tx, ty) = (b.style.translate.0.or0(b.w), b.style.translate.1.or0(b.h));
         let area = clip
-            .intersect(self.clip_of(px + tx, py + ty, b.w, b.h))
+            .intersect(self.clip_of(
+                px + tx - grow,
+                py + ty - grow,
+                b.w + 2.0 * grow,
+                b.h + 2.0 * grow,
+            ))
             .intersect(self.canvas.full());
         if area.is_empty() {
             self.paint_tree_inner(b, lx, ly, px, py, clip, opacity, layers, is_root);
@@ -819,7 +830,21 @@ impl Painter<'_> {
         }
         let before = self.canvas.copy_rect(area);
         self.paint_tree_inner(b, lx, ly, px, py, clip, opacity, layers, is_root);
-        self.canvas.filter_changed(area, &before, &m, alpha);
+        // CSS: blur radiusi = σ (`filter: blur()` — standart og'ish).
+        let op = crate::raster::FilterOp {
+            matrix: f.matrix,
+            alpha: f.alpha,
+            blur: f.blur * k,
+            drop: f.drop.map(|d| {
+                (
+                    (d.x * k).round() as i32,
+                    (d.y * k).round() as i32,
+                    d.blur / 2.0 * k,
+                    d.color.with_alpha(opacity),
+                )
+            }),
+        };
+        self.canvas.apply_filter(area, &before, &op);
     }
 
     #[allow(clippy::too_many_arguments)]

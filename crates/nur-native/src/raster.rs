@@ -407,6 +407,52 @@ impl Clip {
     }
 }
 
+/// [`Canvas::apply_filter`] uchun: rang matritsasi, shaffoflik, xiralik (σ, px) va
+/// soya (siljish px, σ px, rang).
+pub struct FilterOp {
+    pub matrix: [f32; 12],
+    pub alpha: f32,
+    pub blur: f32,
+    pub drop: Option<(i32, i32, f32, Color)>,
+}
+
+/// Uch marta box blur (Gaussga yaqin) — `f32` bufer ustida, o'lcham o'zgarmaydi.
+fn box_blur3(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
+    // 3 ta box: kenglik ≈ sqrt(12σ²/3 + 1).
+    let r = (((12.0 * sigma * sigma / 3.0 + 1.0).sqrt() - 1.0) / 2.0)
+        .round()
+        .max(1.0) as usize;
+    let mut tmp = vec![0.0f32; buf.len()];
+    for _ in 0..3 {
+        for y in 0..h {
+            let row = &buf[y * w..(y + 1) * w];
+            let out = &mut tmp[y * w..(y + 1) * w];
+            let mut acc: f32 = row[..r.min(w)].iter().sum();
+            for x in 0..w {
+                if x + r < w {
+                    acc += row[x + r];
+                }
+                if x > r {
+                    acc -= row[x - r - 1];
+                }
+                out[x] = acc / (2 * r + 1) as f32;
+            }
+        }
+        for x in 0..w {
+            let mut acc: f32 = (0..r.min(h)).map(|y| tmp[y * w + x]).sum();
+            for y in 0..h {
+                if y + r < h {
+                    acc += tmp[(y + r) * w + x];
+                }
+                if y > r {
+                    acc -= tmp[(y - r - 1) * w + x];
+                }
+                buf[y * w + x] = acc / (2 * r + 1) as f32;
+            }
+        }
+    }
+}
+
 /// Qoplama niqobi: `w × h`, (x, y) dan boshlab, qiymatlar 0..1.
 pub struct Mask {
     pub x: i32,
@@ -825,29 +871,83 @@ impl Canvas {
         }
     }
 
-    /// CSS `filter`: `area` ichida `before`dan farq qiladigan (element chizgan)
-    /// piksellarga rang matritsasi, so'ng `alpha` bo'yicha avvalgisi bilan aralashtirish.
-    pub fn filter_changed(&mut self, area: Clip, before: &[u32], m: &[f32; 12], alpha: f32) {
+    /// CSS `filter`: `area` ichida `before`dan farq qiladigan (element chizgan) piksellar —
+    /// element. Ularga rang matritsasi, so'ng `blur` (premultiplied), `drop-shadow`
+    /// (alfa niqobi bo'yicha, element ostida) va `alpha` bilan avvalgisiga aralashtirish.
+    pub fn apply_filter(&mut self, area: Clip, before: &[u32], f: &FilterOp) {
         let w = (area.x1 - area.x0) as usize;
-        let lut = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-        let a = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
-        for y in area.y0..area.y1 {
-            let row = y as usize * self.w + area.x0 as usize;
-            let old = &before[(y - area.y0) as usize * w..][..w];
-            for (p, &o) in self.px[row..row + w].iter_mut().zip(old) {
-                if *p == o {
-                    continue;
+        let h = (area.y1 - area.y0) as usize;
+        let after = self.copy_rect(area);
+        let unpack = |p: u32| {
+            [
+                ((p >> 16) & 255) as f32 / 255.0,
+                ((p >> 8) & 255) as f32 / 255.0,
+                (p & 255) as f32 / 255.0,
+            ]
+        };
+        let pack = |c: [f32; 3]| {
+            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+            q(c[0]) << 16 | q(c[1]) << 8 | q(c[2])
+        };
+        let m = &f.matrix;
+        // Element qatlami: rang (premultiplied) va alfa.
+        let mut a = vec![0.0f32; w * h];
+        let mut col = vec![[0.0f32; 3]; w * h];
+        for i in 0..w * h {
+            if after[i] != before[i] {
+                let [r, g, b] = unpack(after[i]);
+                let ch =
+                    |k: usize| (m[k] * r + m[k + 1] * g + m[k + 2] * b + m[k + 3]).clamp(0.0, 1.0);
+                a[i] = 1.0;
+                col[i] = [ch(0), ch(4), ch(8)];
+            }
+        }
+        if f.blur > 0.0 {
+            box_blur3(&mut a, w, h, f.blur);
+            for c in 0..3 {
+                let mut ch: Vec<f32> = col.iter().map(|p| p[c]).collect();
+                box_blur3(&mut ch, w, h, f.blur);
+                for (p, v) in col.iter_mut().zip(ch) {
+                    p[c] = v;
                 }
-                let (r, g, b) = (
-                    ((*p >> 16) & 255) as f32 / 255.0,
-                    ((*p >> 8) & 255) as f32 / 255.0,
-                    (*p & 255) as f32 / 255.0,
-                );
-                let ch = |i: usize| lut(m[i] * r + m[i + 1] * g + m[i + 2] * b + m[i + 3]);
-                let n = [ch(0), ch(4), ch(8)];
-                let oc = [(o >> 16) & 255, (o >> 8) & 255, o & 255];
-                let mix = |i: usize| (oc[i] * (256 - a) + n[i] * a) >> 8;
-                *p = mix(0) << 16 | mix(1) << 8 | mix(2);
+            }
+        }
+        // Orqa fon (+ soya).
+        let mut base: Vec<[f32; 3]> = before.iter().map(|p| unpack(*p)).collect();
+        if let Some((dx, dy, sigma, sc)) = f.drop {
+            let mut sh = vec![0.0f32; w * h];
+            for y in 0..h as i32 {
+                for x in 0..w as i32 {
+                    let (sx, sy) = (x - dx, y - dy);
+                    if sx >= 0 && sy >= 0 && (sx as usize) < w && (sy as usize) < h {
+                        sh[y as usize * w + x as usize] = a[sy as usize * w + sx as usize];
+                    }
+                }
+            }
+            if sigma > 0.0 {
+                box_blur3(&mut sh, w, h, sigma);
+            }
+            for (p, s) in base.iter_mut().zip(&sh) {
+                let k = s * sc.a;
+                for c in 0..3 {
+                    let sc = [sc.r, sc.g, sc.b][c] as f32 / 255.0;
+                    p[c] = p[c] * (1.0 - k) + sc * k;
+                }
+            }
+        }
+        for y in 0..h {
+            let row = (area.y0 as usize + y) * self.w + area.x0 as usize;
+            for x in 0..w {
+                let i = y * w + x;
+                let k = a[i] * f.alpha;
+                let p = &base[i];
+                // `col` — premultiplied (blur'dan keyin) yoki alfa 1 da to'liq.
+                let out = [
+                    p[0] * (1.0 - k) + col[i][0] * f.alpha,
+                    p[1] * (1.0 - k) + col[i][1] * f.alpha,
+                    p[2] * (1.0 - k) + col[i][2] * f.alpha,
+                ];
+                self.px[row + x] = pack(out);
             }
         }
     }

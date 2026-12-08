@@ -573,7 +573,8 @@ belgilanganda `accent-color` foni va oq belgi/nuqta); `accent-color` slayderga h
 `caret-color` matn kursoriga ham ta'sir qiladi.
 `filter: grayscale() sepia() saturate() brightness() contrast() invert() hue-rotate() opacity()`
 — bitta 3×4 rang matritsasiga yig'iladi va element (avlodlari bilan) chizgan piksellarga qo'llanadi
-(`blur()`/`drop-shadow()` hozircha e'tiborsiz).
+; `blur()` — element qatlami (premultiplied) xiralashtiriladi, `drop-shadow()` — element shakli
+(alfa niqobi) bo'yicha soya element ostiga chiziladi.
 Ro'yxatlar: `<ul>` — `•` (ichma-ich — `◦`), `<ol>` — `1.` (`start`, `<li value>`),
 `list-style(-type)`: `none / disc / circle / square / decimal`; marker birinchi qator tayanch chizig'ida.
 `border-style: dashed / dotted` (bir xil qalinlikdagi ramka; yumaloq burchaklarda ham) va

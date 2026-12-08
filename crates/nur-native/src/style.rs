@@ -216,8 +216,20 @@ fn grid_template(v: &str, fs: f32, env: Env) -> (Vec<Track>, u8) {
 
 /// `filter: grayscale() sepia() saturate() brightness() contrast() invert() opacity() hue-rotate()`
 /// — bitta rang matritsasiga yig'iladi (`blur`/`drop-shadow` e'tiborsiz).
+/// CSS `filter` yig'indisi.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Filter {
+    /// Rang matritsasi (3×4, sRGB 0..1).
+    pub matrix: [f32; 12],
+    pub alpha: f32,
+    /// `blur()` radiusi (CSS px).
+    pub blur: f32,
+    /// `drop-shadow()`: element shakli (alfa) bo'yicha soya.
+    pub drop: Option<Shadow>,
+}
+
 #[rustfmt::skip]
-fn filter(v: &str) -> Option<([f32; 12], f32)> {
+fn filter(v: &str, fs: f32, env: Env, current: Color) -> Option<Filter> {
     const ID: [f32; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
     let mul = |a: [f32; 12], b: [f32; 12]| {
         // a ∘ b: avval b, keyin a.
@@ -238,6 +250,7 @@ fn filter(v: &str) -> Option<([f32; 12], f32)> {
         ]
     };
     let (mut m, mut alpha, mut any) = (ID, 1.0, false);
+    let (mut blur, mut drop) = (0.0, None);
     for t in tokens(v) {
         let Some((name, arg)) = t.strip_suffix(')').and_then(|t| t.split_once('(')) else {
             continue;
@@ -287,12 +300,22 @@ fn filter(v: &str) -> Option<([f32; 12], f32)> {
                 any = true;
                 continue;
             }
+            "blur" => {
+                blur = parse_len(arg, fs, env).or0(0.0).max(0.0);
+                any = true;
+                continue;
+            }
+            "drop-shadow" => {
+                drop = shadows(arg, current, fs, env).into_iter().next();
+                any = true;
+                continue;
+            }
             _ => continue,
         };
         m = mul(op, m);
         any = true;
     }
-    any.then_some((m, alpha))
+    any.then_some(Filter { matrix: m, alpha, blur, drop })
 }
 
 fn set_radius(s: &mut Style, i: usize, l: Len) {
@@ -462,7 +485,7 @@ pub struct Style {
     /// `ul`/`ol` ichidamiz (ichma-ich ro'yxat markeri uchun; meros qilinadi).
     pub in_list: bool,
     /// `filter`: rang matritsasi (3×4, sRGB 0..1) va shaffoflik ko'paytuvchisi.
-    pub filter: Option<([f32; 12], f32)>,
+    pub filter: Option<Filter>,
     /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
     pub no_select: bool,
     pub visible: bool,
@@ -1051,7 +1074,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "box-shadow" => s.shadows = shadows(v, s.color, fs, env),
-        "filter" => s.filter = filter(v),
+        "filter" => s.filter = filter(v, fs, env, s.color),
         "list-style" | "list-style-type" => {
             for t in v.split_whitespace() {
                 let kind = match t {

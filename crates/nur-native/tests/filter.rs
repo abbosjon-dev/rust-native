@@ -52,3 +52,24 @@ fn grayscale_invert_and_opacity() {
     // 1.0*0.5 = 0.5 → contrast 2: 0.5*2 - 0.5 = 0.5.
     assert!(px(&h, 40, 40).0.abs_diff(128) <= 1);
 }
+
+#[test]
+fn blur_and_drop_shadow() {
+    let Some(h) = square("blur(4px)") else {
+        return;
+    };
+    // Chet silliq: qizil quti chegarasidan tashqarida ham qizg'ish, ichkarida ham ko'kish.
+    let (r_out, _, _) = px(&h, 17, 40);
+    let (r_in, _, b_in) = px(&h, 22, 40);
+    assert!(r_out > 20, "tashqariga yoyildi: {r_out}");
+    assert!(
+        b_in > 20 && r_in < 250,
+        "ichkarisi aralashgan: {r_in} {b_in}"
+    );
+    assert_eq!(px(&h, 40, 40), (255, 0, 0), "markaz o'zgarmaydi");
+
+    let h = square("drop-shadow(6px 6px 0 rgb(0, 255, 0))").unwrap();
+    assert_eq!(px(&h, 40, 40), (255, 0, 0), "element ustida");
+    assert_eq!(px(&h, 63, 63), (0, 255, 0), "soya o'ngda-pastda");
+    assert_eq!(px(&h, 17, 40), (0, 0, 255), "chapda soya yo'q");
+}
