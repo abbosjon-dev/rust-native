@@ -158,6 +158,7 @@ impl Sheet {
                     Some(p) if !matches!(
                         p,
                         "placeholder"
+                            | "selection"
                             | "before"
                             | "after"
                             | "-webkit-slider-thumb"

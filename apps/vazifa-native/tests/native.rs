@@ -233,3 +233,67 @@ fn caret_editing_keys_and_click() {
     assert_eq!(h.backend.caret(), Some(0));
     assert!(h.backend.find_text(">1. Kitob").is_some());
 }
+
+#[test]
+fn selection_and_clipboard() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    let input = b.focused().expect("autofocus");
+    let k = |key: &str, shift: bool, ctrl: bool| b.key(key, None, shift, ctrl);
+    b.type_text("Non va sut olish");
+    // Shift+Ctrl+← — oxirgi so'z belgilanadi.
+    k("ArrowLeft", true, true);
+    assert_eq!(b.selected_text().as_deref(), Some("olish"));
+    k("ArrowLeft", true, false);
+    assert_eq!(b.selected_text().as_deref(), Some(" olish"));
+    // Ctrl+X: kesib olinadi.
+    k("x", false, true);
+    assert_eq!(b.value_of(input), "Non va sut");
+    assert_eq!(b.clipboard(), " olish");
+    assert_eq!(b.take_copied().as_deref(), Some(" olish"));
+    // Home, keyin Ctrl+V — boshiga qo'yiladi.
+    k("Home", false, false);
+    k("v", false, true);
+    assert_eq!(b.value_of(input), " olishNon va sut");
+    assert_eq!(b.caret(), Some(6));
+    // Ctrl+A va yozish — hammasi almashtiriladi.
+    k("a", false, true);
+    assert_eq!(b.selected_text().as_deref(), Some(" olishNon va sut"));
+    h.render();
+    shot(&h, "08-selection");
+    b.type_text("Kitob o'qish");
+    assert_eq!(b.value_of(input), "Kitob o'qish");
+    assert_eq!(b.selected_text(), None);
+    // Shift+Home, keyin Backspace — belgilangan qism o'chadi.
+    k("ArrowLeft", false, false);
+    k("Home", true, false);
+    k("Backspace", false, false);
+    assert_eq!(b.value_of(input), "h");
+    // Strelka belgilashni yig'adi.
+    b.type_text("Kitob o'qis");
+    k("a", false, true);
+    k("ArrowLeft", false, false);
+    assert_eq!(b.caret(), Some(0));
+    assert_eq!(b.selected_text(), None);
+
+    // Sichqoncha: sudrash va ikki marta bosish.
+    h.render();
+    let r = b.rect_of(input).expect("ko'rinadi");
+    let y = r.y + r.h / 2.0;
+    b.pointer_move(r.x + 1.0, y);
+    b.pointer_down(r.x + 1.0, y);
+    b.pointer_move(r.x + r.w - 2.0, y);
+    b.pointer_up(r.x + r.w - 2.0, y);
+    assert_eq!(b.selected_text().as_deref(), Some("Kitob o'qish"));
+    h.advance(1000);
+    h.render();
+    h.click_at(r.x + 30.0, y);
+    h.click_at(r.x + 30.0, y);
+    assert_eq!(b.selected_text().as_deref(), Some("Kitob"), "so'z");
+    h.click_at(r.x + 30.0, y);
+    assert_eq!(
+        b.selected_text().as_deref(),
+        Some("Kitob o'qish"),
+        "uch marta — hammasi"
+    );
+}

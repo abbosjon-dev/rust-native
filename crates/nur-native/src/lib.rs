@@ -139,6 +139,20 @@ struct St {
     ranges: Vec<(NodeId, f32, f32)>,
     /// Sudralayotgan slayder.
     range_drag: Option<NodeId>,
+    /// Belgilash boshlangan nuqta; belgilangan oraliq — `anchor..caret`.
+    anchor: Option<usize>,
+    /// Sichqoncha bilan matn belgilanmoqda.
+    text_drag: bool,
+    /// Matn maydonida oxirgi bosish: element, vaqt, ketma-ket bosishlar soni.
+    text_click: Option<(NodeId, u64, u8)>,
+    /// Ichki bufer (tizim buferi bo'lmasa yoki headless rejimda).
+    clipboard: String,
+    /// Tizim buferiga yuborilishi kerak bo'lgan matn (backend oladi).
+    copied: Option<String>,
+    /// Ctrl+V bosildi: backend tizim buferidan matnni olib `paste_text` chaqiradi.
+    paste_request: bool,
+    /// Backendda tizim buferi bor (X11/Wayland).
+    system_clipboard: bool,
 }
 
 /// Ochilgan `<select>` ro'yxati.
@@ -243,6 +257,13 @@ impl NativeBackend {
                 text_stops: Vec::new(),
                 ranges: Vec::new(),
                 range_drag: None,
+                anchor: None,
+                text_drag: false,
+                text_click: None,
+                clipboard: String::new(),
+                copied: None,
+                paste_request: false,
+                system_clipboard: false,
             }),
         })
     }
@@ -326,6 +347,7 @@ impl NativeBackend {
                 env,
                 anim: None,
                 caret: None,
+                anchor: None,
             };
             let mut base = style::Style::initial();
             base.font_size = 16.0;
@@ -341,6 +363,7 @@ impl NativeBackend {
             env,
             anim: Some(&st.anim),
             caret: st.caret,
+            anchor: st.anchor,
         };
         let mut root = builder.build_root(st.html);
         let animating = {
@@ -458,6 +481,20 @@ impl NativeBackend {
             self.range_to_x(r, x);
             return;
         }
+        let selecting = {
+            let st = self.st.borrow();
+            st.focus.filter(|_| st.text_drag)
+        };
+        if let Some(field) = selecting {
+            if let Some(c) = self.stop_at(field, x) {
+                let mut st = self.st.borrow_mut();
+                if st.caret != Some(c) {
+                    st.caret = Some(c);
+                    st.dirty = true;
+                }
+            }
+            return;
+        }
         let target = self.hit(x, y);
         let capture = {
             let mut st = self.st.borrow_mut();
@@ -523,24 +560,52 @@ impl NativeBackend {
             self.range_to_x(target, x);
             return;
         }
-        // Matn maydonida bosilgan joyga eng yaqin belgi chegarasiga kursor.
+        // Matn maydonida bosilgan joyga eng yaqin belgi chegarasiga kursor;
+        // sudrash belgilaydi, ikki marta bosish — so'zni, uch marta — hammasini.
+        if let Some(field) = focusable
+            && let Some(caret) = self.stop_at(field, x)
         {
             let mut st = self.st.borrow_mut();
-            let caret = st
-                .text_stops
-                .iter()
-                .find(|(n, ..)| Some(*n) == focusable)
-                .map(|(_, x0, stops)| {
-                    let rel = x - x0;
-                    stops
-                        .iter()
-                        .enumerate()
-                        .min_by(|a, b| (a.1 - rel).abs().total_cmp(&(b.1 - rel).abs()))
-                        .map_or(0, |(i, _)| i)
-                });
-            if caret.is_some() {
-                st.caret = caret;
-            }
+            let now = st.now;
+            let count = match st.text_click {
+                Some((n, t, c)) if n == field && now - t < 450 => c % 3 + 1,
+                _ => 1,
+            };
+            st.text_click = Some((field, now, count));
+            let chars: Vec<char> = st.dom.prop(field, "value").unwrap_or("").chars().collect();
+            let (anchor, caret) = match count {
+                2 => {
+                    // Belgi turi: bo'shliq, so'z (harf/raqam, `_`, `'`) yoki boshqa.
+                    let class = |c: char| {
+                        if c.is_whitespace() {
+                            0
+                        } else if c.is_alphanumeric() || c == '_' || c == '\'' {
+                            1
+                        } else {
+                            2
+                        }
+                    };
+                    let kind = chars
+                        .get(caret)
+                        .or(caret.checked_sub(1).and_then(|i| chars.get(i)))
+                        .map(|c| class(*c));
+                    let same = |c: &char| kind == Some(class(*c));
+                    let mut a = caret;
+                    while a > 0 && same(&chars[a - 1]) {
+                        a -= 1;
+                    }
+                    let mut z = caret;
+                    while z < chars.len() && same(&chars[z]) {
+                        z += 1;
+                    }
+                    (a, z)
+                }
+                3 => (0, chars.len()),
+                _ => (caret, caret),
+            };
+            st.anchor = Some(anchor);
+            st.caret = Some(caret);
+            st.text_drag = count == 1;
         }
         // Sudrash: dastakdan boshlansa, tinglovchi element "ushlaydi" (pointer capture).
         let (handle, listeners) = {
@@ -572,6 +637,7 @@ impl NativeBackend {
     }
 
     pub fn pointer_up(&self, x: f32, y: f32) {
+        self.st.borrow_mut().text_drag = false;
         let dragged = self.st.borrow_mut().range_drag.take();
         if let Some(r) = dragged {
             {
@@ -892,7 +958,10 @@ impl NativeBackend {
             kind.as_str(),
             "text" | "search" | "email" | "password" | "number" | "url" | "tel" | "date"
         );
-        if editable && self.edit_key(target, &value, key, ctrl) {
+        if editable && ctrl && self.clipboard_key(target, &value, &kind, key) {
+            return;
+        }
+        if editable && self.edit_key(target, &value, key, shift, ctrl) {
             return;
         }
         match key {
@@ -956,11 +1025,7 @@ impl NativeBackend {
                     && !ctrl
                     && let Some(c) = text
                 {
-                    let mut chars: Vec<char> = value.chars().collect();
-                    let at = self.caret_in(chars.len());
-                    chars.insert(at, c);
-                    self.st.borrow_mut().caret = Some(at + 1);
-                    self.input_value(target, chars.into_iter().collect());
+                    self.replace_selection(target, &value, &c.to_string());
                 }
             }
         }
@@ -1014,15 +1079,156 @@ impl NativeBackend {
         true
     }
 
+    /// Matn maydonida x ga eng yaqin belgi chegarasi.
+    fn stop_at(&self, field: NodeId, x: f32) -> Option<usize> {
+        let st = self.st.borrow();
+        let (_, x0, stops) = st.text_stops.iter().find(|(n, ..)| *n == field)?;
+        let rel = x - x0;
+        stops
+            .iter()
+            .enumerate()
+            .min_by(|a, b| (a.1 - rel).abs().total_cmp(&(b.1 - rel).abs()))
+            .map(|(i, _)| i)
+    }
+
     fn caret_in(&self, len: usize) -> usize {
         self.st.borrow().caret.unwrap_or(len).min(len)
     }
 
-    /// Matn maydonidagi tahrirlash tugmalari. `true` — tugma ishlatildi.
-    fn edit_key(&self, target: NodeId, value: &str, key: &str, ctrl: bool) -> bool {
+    /// Belgilangan oraliq (`from < to`), bo'lsa.
+    fn selection_in(&self, len: usize) -> Option<(usize, usize)> {
+        let st = self.st.borrow();
+        let c = st.caret.unwrap_or(len).min(len);
+        let a = st.anchor?.min(len);
+        (a != c).then(|| (a.min(c), a.max(c)))
+    }
+
+    /// Belgilangan qismni (yoki kursor o'rnida hech narsani) `insert` bilan almashtiradi.
+    fn replace_selection(&self, target: NodeId, value: &str, insert: &str) {
         let mut chars: Vec<char> = value.chars().collect();
         let len = chars.len();
         let at = self.caret_in(len);
+        let (from, to) = self.selection_in(len).unwrap_or((at, at));
+        chars.splice(from..to, insert.chars());
+        {
+            let mut st = self.st.borrow_mut();
+            st.caret = Some(from + insert.chars().count());
+            st.anchor = None;
+        }
+        self.input_value(target, chars.into_iter().collect());
+    }
+
+    /// Ctrl+A/C/X/V. `true` — tugma ishlatildi.
+    fn clipboard_key(&self, target: NodeId, value: &str, kind: &str, key: &str) -> bool {
+        let len = value.chars().count();
+        match key {
+            "a" | "A" => {
+                let mut st = self.st.borrow_mut();
+                st.anchor = Some(0);
+                st.caret = Some(len);
+                st.dirty = true;
+            }
+            "c" | "C" | "x" | "X" => {
+                // Parolni nusxalab bo'lmaydi (brauzerdagidek).
+                let Some((from, to)) = self.selection_in(len).filter(|_| kind != "password") else {
+                    return true;
+                };
+                let text: String = value.chars().skip(from).take(to - from).collect();
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.clipboard = text.clone();
+                    st.copied = Some(text);
+                }
+                if matches!(key, "x" | "X") {
+                    self.replace_selection(target, value, "");
+                }
+            }
+            "v" | "V" => {
+                let internal = {
+                    let mut st = self.st.borrow_mut();
+                    if st.system_clipboard {
+                        st.paste_request = true;
+                        None
+                    } else {
+                        Some(st.clipboard.clone())
+                    }
+                };
+                if let Some(text) = internal {
+                    self.paste_text(&text);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Fokusdagi matn maydoniga matn qo'yadi (belgilangan qism o'rniga).
+    /// Backend tizim buferidan olgan matnni shu orqali beradi.
+    pub fn paste_text(&self, text: &str) {
+        let (target, value, multiline) = {
+            let st = self.st.borrow();
+            let Some(f) = st.focus else { return };
+            let tag = st.dom.tag(f);
+            let editable = tag == "textarea"
+                || (tag == "input"
+                    && !matches!(
+                        st.dom.attr(f, "type"),
+                        Some("checkbox" | "radio" | "range" | "button" | "submit")
+                    ));
+            if !editable || st.dom.flag(f, "disabled") || st.dom.flag(f, "readonly") {
+                return;
+            }
+            let value = st.dom.prop(f, "value").unwrap_or("").to_owned();
+            (f, value, tag == "textarea")
+        };
+        let text: String = if multiline {
+            text.replace("\r\n", "\n")
+        } else {
+            // Bir qatorli maydon: qator uzilishlari bo'shliqqa aylanadi.
+            text.trim_end_matches(['\r', '\n'])
+                .chars()
+                .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+                .collect()
+        };
+        self.replace_selection(target, &value, &text);
+    }
+
+    /// Nusxalangan (Ctrl+C/X) matn: backend uni tizim buferiga qo'yadi.
+    pub fn take_copied(&self) -> Option<String> {
+        self.st.borrow_mut().copied.take()
+    }
+
+    /// Ctrl+V bosilganmi (tizim buferi yoqilgan bo'lsa).
+    pub fn take_paste_request(&self) -> bool {
+        std::mem::take(&mut self.st.borrow_mut().paste_request)
+    }
+
+    /// Backendda tizim buferi bor: Ctrl+V endi `take_paste_request` orqali so'raladi.
+    pub fn set_system_clipboard(&self, on: bool) {
+        self.st.borrow_mut().system_clipboard = on;
+    }
+
+    /// Ichki bufer matni (sinovlar uchun).
+    pub fn clipboard(&self) -> String {
+        self.st.borrow().clipboard.clone()
+    }
+
+    /// Belgilangan matn (sinovlar uchun).
+    pub fn selected_text(&self) -> Option<String> {
+        let value = {
+            let st = self.st.borrow();
+            st.dom.prop(st.focus?, "value").unwrap_or("").to_owned()
+        };
+        let (from, to) = self.selection_in(value.chars().count())?;
+        Some(value.chars().skip(from).take(to - from).collect())
+    }
+
+    /// Matn maydonidagi tahrirlash tugmalari. `true` — tugma ishlatildi.
+    fn edit_key(&self, target: NodeId, value: &str, key: &str, shift: bool, ctrl: bool) -> bool {
+        let chars: Vec<char> = value.chars().collect();
+        let len = chars.len();
+        let at = self.caret_in(len);
+        let selection = self.selection_in(len);
         // So'z chegarasi: bo'shliqlarni, keyin so'zni o'tkazib yuboramiz.
         let word_left = |mut i: usize| {
             while i > 0 && chars[i - 1].is_whitespace() {
@@ -1042,32 +1248,44 @@ impl NativeBackend {
             }
             i
         };
-        let moved = match key {
-            "ArrowLeft" if ctrl => Some(word_left(at)),
-            "ArrowRight" if ctrl => Some(word_right(at)),
-            "ArrowLeft" => Some(at.saturating_sub(1)),
-            "ArrowRight" => Some((at + 1).min(len)),
-            "Home" => Some(0),
-            "End" => Some(len),
+        let moved = match (key, selection) {
+            // Belgilash bor, Shift'siz strelka — kursor uning chetiga o'tadi.
+            ("ArrowLeft", Some((from, _))) if !shift && !ctrl => Some(from),
+            ("ArrowRight", Some((_, to))) if !shift && !ctrl => Some(to),
+            ("ArrowLeft", _) if ctrl => Some(word_left(at)),
+            ("ArrowRight", _) if ctrl => Some(word_right(at)),
+            ("ArrowLeft", _) => Some(at.saturating_sub(1)),
+            ("ArrowRight", _) => Some((at + 1).min(len)),
+            ("Home", _) => Some(0),
+            ("End", _) => Some(len),
             _ => None,
         };
         if let Some(to) = moved {
             let mut st = self.st.borrow_mut();
+            if shift {
+                st.anchor.get_or_insert(at);
+            } else {
+                st.anchor = None;
+            }
             st.caret = Some(to);
             st.dirty = true;
             return true;
         }
-        let (from, to) = match key {
-            "Backspace" if ctrl => (word_left(at), at),
-            "Backspace" => (at.saturating_sub(1), at),
-            "Delete" if ctrl => (at, word_right(at)),
-            "Delete" => (at, (at + 1).min(len)),
+        let (from, to) = match (key, selection) {
+            ("Backspace" | "Delete", Some(sel)) => sel,
+            ("Backspace", _) if ctrl => (word_left(at), at),
+            ("Backspace", _) => (at.saturating_sub(1), at),
+            ("Delete", _) if ctrl => (at, word_right(at)),
+            ("Delete", _) => (at, (at + 1).min(len)),
             _ => return false,
         };
         if from < to {
-            chars.drain(from..to);
-            self.st.borrow_mut().caret = Some(from);
-            self.input_value(target, chars.into_iter().collect());
+            {
+                let mut st = self.st.borrow_mut();
+                st.anchor = Some(from);
+                st.caret = Some(to);
+            }
+            self.replace_selection(target, value, "");
         }
         true
     }
@@ -1150,6 +1368,7 @@ impl NativeBackend {
                 return;
             }
             st.caret = None;
+            st.anchor = None;
             std::mem::replace(&mut st.focus, node)
         };
         if let Some(o) = old {
@@ -1537,6 +1756,7 @@ impl Backend for NativeBackend {
         // o'sha qiymatni qaytarsa (boshqariladigan maydon) — joyida qoladi.
         if name == "value" && st.focus == Some(node) && st.dom.prop(node, name) != Some(value) {
             st.caret = None;
+            st.anchor = None;
         }
         if let Kind::Element { props, .. } = &mut st.dom.node_mut(node).kind {
             props.insert(name.into(), value.into());
@@ -1853,6 +2073,7 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
         (opts.height as f32 * k).round() as u16,
     );
     let mut conn = x11::Conn::connect(&opts.title, w, h)?;
+    backend.set_system_clipboard(true);
     let start = Instant::now();
     let mut frame: Option<Canvas> = None;
     let mut frame_at = Instant::now();
@@ -1881,6 +2102,7 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
             }
             match e {
                 x11::XEvent::Close => return Ok(()),
+                x11::XEvent::Paste(text) => backend.paste_text(&text),
                 x11::XEvent::Expose => expose = true,
                 x11::XEvent::Resize(nw, nh) if (nw, nh) != (w, h) => {
                     (w, h) = (nw, nh);
@@ -1915,6 +2137,15 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
                     }
                 }
             }
+        }
+        // Nusxalash/qo'yish: tizim buferi (CLIPBOARD).
+        if let Some(text) = backend.take_copied() {
+            conn.set_clipboard(text)?;
+        }
+        if backend.take_paste_request()
+            && let Some(text) = conn.request_paste()?
+        {
+            backend.paste_text(&text);
         }
         backend.run_timers(start.elapsed().as_millis() as u64);
         let mut damage = None;

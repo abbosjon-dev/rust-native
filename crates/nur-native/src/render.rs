@@ -31,6 +31,8 @@ pub struct Builder<'a> {
     pub anim: Option<&'a std::cell::RefCell<crate::anim::Animator>>,
     /// Fokusdagi matn maydonida kursor o'rni (`None` — oxirida).
     pub caret: Option<usize>,
+    /// Belgilash boshlangan nuqta (fokusdagi matn maydonida).
+    pub anchor: Option<usize>,
 }
 
 enum Item {
@@ -199,15 +201,34 @@ impl Builder<'_> {
                 )
             })
             .unwrap_or(style.color.with_alpha(0.5));
-        let caret = (self.state.focus == Some(id)).then(|| {
-            let n = value.chars().count();
-            self.caret.unwrap_or(n).min(n)
+        let n = value.chars().count();
+        let caret = (self.state.focus == Some(id)).then(|| self.caret.unwrap_or(n).min(n));
+        let selection = caret.and_then(|c| {
+            let a = self.anchor?.min(n);
+            if a == c {
+                return None;
+            }
+            let bg = self
+                .sheet
+                .matching(self.state, id, Some("selection"))
+                .iter()
+                .rev()
+                .find(|d| d.name == "background-color" || d.name == "background")
+                .and_then(|d| {
+                    crate::style::parse_color(
+                        &crate::style::substitute(&d.value, &style.vars),
+                        style.color,
+                    )
+                })
+                .unwrap_or(crate::raster::Color::rgba(51, 144, 255, 0.35));
+            Some((a.min(c), a.max(c), bg))
         });
         Control::Text {
             value,
             placeholder: dom.attr(id, "placeholder").unwrap_or("").to_owned(),
             placeholder_color,
             caret,
+            selection,
         }
     }
 
@@ -888,16 +909,19 @@ impl Painter<'_> {
         let asc = f.ascender * s.font_size;
         let desc = -f.descender * s.font_size;
         let baseline = cy + (ch - (asc + desc)) / 2.0 + asc;
+        let mut selection = None;
         let (text, color, caret) = match c {
             Control::Text {
                 value,
                 placeholder,
                 placeholder_color,
                 caret,
+                selection: sel,
             } => {
                 if value.is_empty() {
                     (placeholder.clone(), *placeholder_color, caret.map(|_| 0))
                 } else {
+                    selection = *sel;
                     (value.clone(), s.color, *caret)
                 }
             }
@@ -910,6 +934,23 @@ impl Painter<'_> {
         };
         let (shift, caret_px) = self.record_stops(b, x);
         let caret_px = caret.and(caret_px).or(caret.map(|_| 0.0));
+        if let (Some((from, to, bg)), Some((_, x0, stops))) = (selection, self.text_stops.last()) {
+            let (a, z) = (
+                x0 + stops[from.min(stops.len() - 1)],
+                x0 + stops[to.min(stops.len() - 1)],
+            );
+            let mut path = Path::new();
+            self.rrect(
+                &mut path,
+                a,
+                baseline - asc * 1.05,
+                z - a,
+                (asc + desc) * 1.1,
+                [0.0; 4],
+                false,
+            );
+            self.canvas.fill_path(&path, bg.with_alpha(opacity), inner);
+        }
         self.text(
             &text,
             cx - shift,

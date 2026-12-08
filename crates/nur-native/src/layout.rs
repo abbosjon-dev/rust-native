@@ -45,6 +45,8 @@ pub enum Control {
         placeholder_color: crate::raster::Color,
         /// Fokusda bo'lsa — kursor o'rni (belgilar soni).
         caret: Option<usize>,
+        /// Belgilangan oraliq (belgilar, `from < to`) va uning foni.
+        selection: Option<(usize, usize, crate::raster::Color)>,
     },
     /// `<select>`: tanlangan variant matni.
     Select(String),

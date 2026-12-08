@@ -2,7 +2,8 @@
 //!
 //! Faqat kerakli so'rovlar: ulanish (MIT-MAGIC-COOKIE bilan), `CreateWindow`,
 //! oyna nomi, `WM_DELETE_WINDOW`, `CreateGC`, `PutImage` (rasmni bo'laklab),
-//! `GetKeyboardMapping` va voqealarni o'qish. Hammasi `std::os::unix::net` ustida.
+//! `GetKeyboardMapping`, `CLIPBOARD` (nusxalash/qo'yish) va voqealarni o'qish.
+//! Hammasi `std::os::unix::net` ustida.
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -23,6 +24,14 @@ pub struct Conn {
     gc: u32,
     wm_protocols: u32,
     wm_delete: u32,
+    /// Javob kutilayotganda kelgan voqealar (keyin `poll` qayta ishlaydi).
+    held: Vec<Vec<u8>>,
+    clipboard: u32,
+    utf8: u32,
+    targets: u32,
+    paste_prop: u32,
+    /// Bufer bizda bo'lsa — uning matni.
+    owned: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,10 +41,19 @@ pub enum XEvent {
     Motion(i16, i16),
     Press(u8, i16, i16),
     Release(u8, i16, i16),
-    Key { keysym: u32, state: u16 },
+    Key {
+        keysym: u32,
+        state: u16,
+    },
     Leave,
     Close,
+    /// Tizim buferidan olingan matn (`request_paste` javobi).
+    Paste(String),
 }
+
+/// Ko'p ishlatiladigan oldindan belgilangan atomlar.
+const ATOM_ATOM: u32 = 4;
+const ATOM_STRING: u32 = 31;
 
 fn pad4(n: usize) -> usize {
     (4 - n % 4) % 4
@@ -136,6 +154,12 @@ impl Conn {
             gc: 0,
             wm_protocols: 0,
             wm_delete: 0,
+            held: Vec::new(),
+            clipboard: 0,
+            utf8: 0,
+            targets: 0,
+            paste_prop: 0,
+            owned: None,
         };
         c.window = c.new_id();
         // CreateWindow: fon oq, voqealar: tugma, ko'rsatkich, klaviatura, Expose, o'lcham.
@@ -163,6 +187,10 @@ impl Conn {
         c.set_property(c.wm_protocols, 4, 32, &c.wm_delete.to_le_bytes())?;
         c.set_property(39, 31, 8, title.as_bytes())?; // WM_NAME, STRING
         c.set_property(net_name, utf8, 8, title.as_bytes())?;
+        c.utf8 = utf8;
+        c.clipboard = c.intern("CLIPBOARD")?;
+        c.targets = c.intern("TARGETS")?;
+        c.paste_prop = c.intern("NUR_PASTE")?;
 
         c.gc = c.new_id();
         let mut r = vec![55, 0];
@@ -215,10 +243,21 @@ impl Conn {
     }
 
     fn set_property(&mut self, prop: u32, ty: u32, format: u8, data: &[u8]) -> io::Result<()> {
+        self.change_property(self.window, prop, ty, format, data)
+    }
+
+    fn change_property(
+        &mut self,
+        window: u32,
+        prop: u32,
+        ty: u32,
+        format: u8,
+        data: &[u8],
+    ) -> io::Result<()> {
         let mut r = vec![18, 0];
         let len = 6 + (data.len() + pad4(data.len())) / 4;
         r.extend_from_slice(&(len as u16).to_le_bytes());
-        r.extend_from_slice(&self.window.to_le_bytes());
+        r.extend_from_slice(&window.to_le_bytes());
         r.extend_from_slice(&prop.to_le_bytes());
         r.extend_from_slice(&ty.to_le_bytes());
         r.extend_from_slice(&[format, 0, 0, 0]);
@@ -252,9 +291,9 @@ impl Conn {
                     return Ok(self.buf.drain(..32 + extra).collect());
                 }
                 _ => {
-                    // Voqea: keyinroq o'qish uchun buferda qoldiramiz — oddiylik uchun
-                    // ulanish paytida kelgan voqealar e'tiborsiz (Expose keyin yana keladi).
-                    self.buf.drain(..32);
+                    // Voqea: keyin `poll` qayta ishlaydi.
+                    let e = self.buf.drain(..32).collect();
+                    self.held.push(e);
                 }
             }
         }
@@ -345,40 +384,164 @@ impl Conn {
         }
         self.sock.set_nonblocking(false)?;
         let mut events = Vec::new();
-        while self.buf.len() >= 32 {
-            let e: Vec<u8> = self.buf.drain(..32).collect();
-            let i16_at = |o: usize| i16::from_le_bytes([e[o], e[o + 1]]);
-            let u16_at = |o: usize| u16::from_le_bytes([e[o], e[o + 1]]);
-            match e[0] & 0x7f {
-                0 => eprintln!("nur-native: X11 xatosi {} (so'rov {})", e[1], e[10]),
-                1 => {
-                    let extra = u32::from_le_bytes([e[4], e[5], e[6], e[7]]) as usize * 4;
-                    let skip = extra.min(self.buf.len());
-                    self.buf.drain(..skip);
-                }
-                2 => {
-                    let state = u16_at(28);
-                    events.push(XEvent::Key {
-                        keysym: self.keysym(e[1], state),
-                        state,
-                    });
-                }
-                4 => events.push(XEvent::Press(e[1], i16_at(24), i16_at(26))),
-                5 => events.push(XEvent::Release(e[1], i16_at(24), i16_at(26))),
-                6 => events.push(XEvent::Motion(i16_at(24), i16_at(26))),
-                8 => events.push(XEvent::Leave),
-                12 => events.push(XEvent::Expose),
-                22 => events.push(XEvent::Resize(u16_at(20), u16_at(22))),
-                33 => {
-                    let atom = u32::from_le_bytes([e[12], e[13], e[14], e[15]]);
-                    if atom == self.wm_delete {
-                        events.push(XEvent::Close);
+        loop {
+            let mut raw = std::mem::take(&mut self.held);
+            while self.buf.len() >= 32 {
+                if self.buf[0] == 1 {
+                    // Kutilmagan javob: tashlab yuboramiz.
+                    let extra =
+                        u32::from_le_bytes([self.buf[4], self.buf[5], self.buf[6], self.buf[7]])
+                            as usize
+                            * 4;
+                    if self.buf.len() < 32 + extra {
+                        break;
                     }
+                    self.buf.drain(..32 + extra);
+                    continue;
                 }
-                _ => {}
+                raw.push(self.buf.drain(..32).collect());
+            }
+            if raw.is_empty() {
+                break;
+            }
+            for e in raw {
+                self.event(&e, &mut events)?;
             }
         }
         Ok(events)
+    }
+
+    fn event(&mut self, e: &[u8], events: &mut Vec<XEvent>) -> io::Result<()> {
+        let i16_at = |o: usize| i16::from_le_bytes([e[o], e[o + 1]]);
+        let u16_at = |o: usize| u16::from_le_bytes([e[o], e[o + 1]]);
+        let u32_at = |o: usize| u32::from_le_bytes([e[o], e[o + 1], e[o + 2], e[o + 3]]);
+        match e[0] & 0x7f {
+            0 => eprintln!("nur-native: X11 xatosi {} (so'rov {})", e[1], e[10]),
+            2 => {
+                let state = u16_at(28);
+                events.push(XEvent::Key {
+                    keysym: self.keysym(e[1], state),
+                    state,
+                });
+            }
+            4 => events.push(XEvent::Press(e[1], i16_at(24), i16_at(26))),
+            5 => events.push(XEvent::Release(e[1], i16_at(24), i16_at(26))),
+            6 => events.push(XEvent::Motion(i16_at(24), i16_at(26))),
+            8 => events.push(XEvent::Leave),
+            12 => events.push(XEvent::Expose),
+            22 => events.push(XEvent::Resize(u16_at(20), u16_at(22))),
+            // SelectionClear: bufer boshqa dasturga o'tdi.
+            29 if u32_at(12) == self.clipboard => self.owned = None,
+            // SelectionRequest: boshqa dastur bizdagi matnni so'rayapti.
+            30 => {
+                let (time, requestor, selection, target, prop) =
+                    (u32_at(4), u32_at(12), u32_at(16), u32_at(20), u32_at(24));
+                let prop = if prop == 0 { target } else { prop };
+                let answered = match &self.owned {
+                    Some(text) if selection == self.clipboard => {
+                        if target == self.targets {
+                            let list: Vec<u8> = [self.targets, self.utf8, ATOM_STRING]
+                                .iter()
+                                .flat_map(|a| a.to_le_bytes())
+                                .collect();
+                            self.change_property(requestor, prop, ATOM_ATOM, 32, &list)?;
+                            true
+                        } else if target == self.utf8 || target == ATOM_STRING {
+                            // So'rov chegarasidan oshmasin (katta matn INCR talab qiladi).
+                            let mut end = text.len().min(self.max_request - 64);
+                            while !text.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            let bytes = text.as_bytes()[..end].to_vec();
+                            self.change_property(requestor, prop, target, 8, &bytes)?;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                // SelectionNotify'ni so'ragan dasturga yuboramiz (SendEvent).
+                let mut r = vec![25, 0];
+                r.extend_from_slice(&11u16.to_le_bytes());
+                r.extend_from_slice(&requestor.to_le_bytes());
+                r.extend_from_slice(&0u32.to_le_bytes());
+                let mut ev = vec![31, 0, 0, 0];
+                for v in [
+                    time,
+                    requestor,
+                    selection,
+                    target,
+                    if answered { prop } else { 0 },
+                ] {
+                    ev.extend_from_slice(&v.to_le_bytes());
+                }
+                ev.resize(32, 0);
+                r.extend_from_slice(&ev);
+                self.sock.write_all(&r)?;
+            }
+            // SelectionNotify: `request_paste` javobi tayyor.
+            31 => {
+                let prop = u32_at(20);
+                if prop != 0 {
+                    // GetProperty (delete=1): matnni o'qib, xususiyatni o'chiramiz.
+                    let mut r = vec![20, 1];
+                    r.extend_from_slice(&6u16.to_le_bytes());
+                    r.extend_from_slice(&self.window.to_le_bytes());
+                    r.extend_from_slice(&prop.to_le_bytes());
+                    r.extend_from_slice(&0u32.to_le_bytes()); // AnyPropertyType
+                    r.extend_from_slice(&0u32.to_le_bytes());
+                    r.extend_from_slice(&(1u32 << 20).to_le_bytes());
+                    self.sock.write_all(&r)?;
+                    let reply = self.reply()?;
+                    let ty = u32::from_le_bytes([reply[8], reply[9], reply[10], reply[11]]);
+                    let n =
+                        u32::from_le_bytes([reply[16], reply[17], reply[18], reply[19]]) as usize;
+                    if reply[1] == 8 && (ty == self.utf8 || ty == ATOM_STRING) {
+                        let data = &reply[32..32 + n.min(reply.len() - 32)];
+                        let text = if ty == self.utf8 {
+                            String::from_utf8_lossy(data).into_owned()
+                        } else {
+                            // STRING — Latin-1.
+                            data.iter().map(|&b| char::from(b)).collect()
+                        };
+                        events.push(XEvent::Paste(text));
+                    }
+                }
+            }
+            33 if u32_at(12) == self.wm_delete => events.push(XEvent::Close),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Matnni tizim buferiga qo'yadi (`CLIPBOARD` egasi bo'lamiz).
+    pub fn set_clipboard(&mut self, text: String) -> io::Result<()> {
+        let mut r = vec![22, 0];
+        r.extend_from_slice(&4u16.to_le_bytes());
+        r.extend_from_slice(&self.window.to_le_bytes());
+        r.extend_from_slice(&self.clipboard.to_le_bytes());
+        r.extend_from_slice(&0u32.to_le_bytes()); // CurrentTime
+        self.sock.write_all(&r)?;
+        self.owned = Some(text);
+        Ok(())
+    }
+
+    /// Bufer bizda bo'lsa — matni darhol; aks holda so'rov yuboriladi va javob
+    /// keyinroq [`XEvent::Paste`] bo'lib keladi.
+    pub fn request_paste(&mut self) -> io::Result<Option<String>> {
+        if let Some(text) = &self.owned {
+            return Ok(Some(text.clone()));
+        }
+        let mut r = vec![24, 0];
+        r.extend_from_slice(&6u16.to_le_bytes());
+        r.extend_from_slice(&self.window.to_le_bytes());
+        r.extend_from_slice(&self.clipboard.to_le_bytes());
+        r.extend_from_slice(&self.utf8.to_le_bytes());
+        r.extend_from_slice(&self.paste_prop.to_le_bytes());
+        r.extend_from_slice(&0u32.to_le_bytes());
+        self.sock.write_all(&r)?;
+        Ok(None)
     }
 
     fn keysym(&self, keycode: u8, state: u16) -> u32 {

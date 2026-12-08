@@ -473,6 +473,9 @@ xiralashgan soyalar keshlanadi.
 
 Matn maydonlarida kursor: ←/→, Home/End, Ctrl+←/→ (so'z bo'yicha), Backspace/Delete
 (Ctrl bilan — butun so'z), sichqoncha bilan bosilgan joyga kursor qo'yish.
+Belgilash: Shift+strelkalar/Home/End, Ctrl+A, sichqoncha bilan sudrash, ikki marta
+bosish — so'z, uch marta — hammasi (rangi `::selection` dan). Ctrl+C/X/V tizim buferi
+(X11 `CLIPBOARD`) bilan ishlaydi: boshqa dasturlarga nusxalash va ulardan qo'yish.
 
 `::before`/`::after` (`content` bilan) va `transform: translate/scale/rotate` ham ishlaydi
 (aylantirilgan qatlam matn va soyasi bilan birga aylanadi):
@@ -483,7 +486,7 @@ biroz kichrayadi.
 ←/→ (qadam), PageUp/PageDown (10%), Home/End bilan boshqariladi; trek va tutqich
 `::-webkit-slider-runnable-track`/`::-webkit-slider-thumb` uslublaridan chiziladi.
 
-**Hozircha yo'q** (prototip): matnni belgilash va nusxalash (clipboard); `skew`;
+**Hozircha yo'q** (prototip): `skew`;
 murakkab matn (RTL, ligatura, emoji); faqat X11 (Wayland — XWayland orqali);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
