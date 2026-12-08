@@ -1166,25 +1166,22 @@ impl Painter<'_> {
         let k = self.km();
         let size = s.font_size * k;
         let bold = s.bold();
-        let face = self.fonts.face(bold);
         let color = s.color.with_alpha(opacity);
         if !color.is_visible() {
             return;
         }
-        let mut pen = self.dx(x);
         let by = self.dy(baseline).round() as i32;
-        for ch in text.chars() {
-            let gid = face.glyph_id(ch);
-            let adv = face.advance(gid) * size + s.letter_spacing * k;
-            let gx = pen.round() as i32;
-            let canvas = &mut *self.canvas;
-            self.fonts.glyph_mask(bold, gid, size, |m| {
-                if let Some(m) = m {
-                    canvas.fill_mask_at(m, gx, by, color, clip);
-                }
-            });
-            pen += adv;
-        }
+        self.fonts.draw(
+            self.canvas,
+            text,
+            self.dx(x),
+            by,
+            size,
+            bold,
+            s.letter_spacing * k,
+            color,
+            clip,
+        );
     }
 }
 

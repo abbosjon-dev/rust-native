@@ -442,13 +442,14 @@ crates/nur-native/src/
 │               linear-gradient, box-shadow, SVG ikonkalar (data URL)
 ├── layout.rs   block, flex (grow/shrink/wrap/align/justify/auto margin), grid
 │               (oddiy), absolute/fixed, matnni qatorlarga bo'lish, ellipsis
-├── font.rs     TrueType o'quvchi (cmap 4/12, glyf, composite) + glif keshi
+├── font.rs     TrueType o'quvchi (cmap 4/12, glyf, composite, .ttc), rangli emoji
+│               (CBLC/CBDT), zaxira shriftlar, glif keshi
 ├── anim.rs     @keyframes va transition: vaqt funksiyalari, oraliq qiymatlar
 ├── raster.rs   anti-aliasing'li rasterizator: path, egri chiziqlar, stroke,
 │               yumaloq to'rtburchak, blur soyalar, gradient, kesish maskasi
 ├── svg.rs      SVG path (`d`) — ikonkalar uchun, yoylar bilan
 ├── render.rs   uslub → layout daraxti → chizish, z-index qatlamlari, hit-test
-├── png.rs      PNG yozuvchi (deflate) — testlar va `--png` uchun
+├── png.rs      PNG yozuvchi (deflate) va o'quvchi (inflate) — skrinshot va emoji uchun
 ├── window.rs   umumiy ish sikli: voqealar → backend → kadr → oyna
 ├── deco.rs     oyna sarlavhasi (kompozitor ramka chizmasa)
 ├── wayland.rs  Wayland protokoli (libwayland'siz): wl_shm, xdg-shell, XKB
@@ -459,7 +460,7 @@ crates/nur-native/src/
 ```
 
 Sozlamalar (muhit o'zgaruvchilari): `NUR_SCALE=2` (HiDPI), `NUR_DARK=1`,
-`NUR_FONT` / `NUR_FONT_BOLD` (shrift fayli), `NUR_UTC_OFFSET` (soat), `NUR_DUMP=1`
+`NUR_FONT` / `NUR_FONT_BOLD` (shrift fayli), `NUR_FONT_FALLBACK` (zaxira shriftlar, `:` bilan), `NUR_UTC_OFFSET` (soat), `NUR_DUMP=1`
 (layout daraxtini chiqarish), `NUR_DEBUG=1` (voqealar va kadr vaqti),
 `NUR_BACKEND=wayland|x11` (oyna tizimini majburlash; standart: `WAYLAND_DISPLAY`
 bo'lsa Wayland, bo'lmasa X11).
@@ -502,8 +503,16 @@ biroz kichrayadi.
 ←/→ (qadam), PageUp/PageDown (10%), Home/End bilan boshqariladi; trek va tutqich
 `::-webkit-slider-runnable-track`/`::-webkit-slider-thumb` uslublaridan chiziladi.
 
+Asosiy shriftda yo'q belgilar zaxira shriftlardan olinadi (DejaVu, FreeSans, Noto Color
+Emoji, WenQuanYi — qaysi biri tizimda bo'lsa; har biri birinchi kerak bo'lganda o'qiladi).
+Rangli emoji — shrift ichidagi PNG rasmlar: o'zimizning inflate va PNG o'quvchimiz bilan
+ochiladi va o'lchamga moslab kichraytiriladi. Odatda rangli belgilar (`😀`, `✅`, `⭐`) va
+`U+FE0F` dan oldingilari (`❤️`) rangli, qolganlari (`★`, `✓`) — matn rangida.
+
+![](docs/native-emoji.png)
+
 **Hozircha yo'q** (prototip): `skew`;
-murakkab matn (RTL, ligatura, emoji); Wayland'da kasr masshtab (1.25, 1.5 — butun songa yaxlitlanadi);
+murakkab matn (RTL, ligaturalar; ZWJ emoji ketma-ketliklari — 👨‍👩‍👧 — alohida emojilar bo'lib chiqadi); Wayland'da kasr masshtab (1.25, 1.5 — butun songa yaxlitlanadi);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat

@@ -180,17 +180,17 @@ impl TitleBar {
             let asc = face.ascender * size;
             let desc = -face.descender * size;
             let baseline = ((h as f32 - (asc + desc)) / 2.0 + asc).round() as i32;
-            let mut pen = (w as f32 - tw) / 2.0;
-            for ch in title.chars() {
-                let gid = face.glyph_id(ch);
-                let gx = pen.round() as i32;
-                fonts.glyph_mask(true, gid, size, |m| {
-                    if let Some(m) = m {
-                        c.fill_mask_at(m, gx, baseline, ink, clip);
-                    }
-                });
-                pen += face.advance(gid) * size;
-            }
+            fonts.draw(
+                &mut c,
+                &title,
+                (w as f32 - tw) / 2.0,
+                baseline,
+                size,
+                true,
+                0.0,
+                ink,
+                clip,
+            );
         }
         c
     }

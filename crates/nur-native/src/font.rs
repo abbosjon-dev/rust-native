@@ -4,23 +4,45 @@
 //! `loca`, `glyf` (oddiy va tarkibli harflar). Harf konturi kvadratik egri
 //! chiziqlardan iborat — ularni [`crate::raster::Path`] ga aylantiramiz.
 //! Tayyor harf niqoblari keshda saqlanadi.
+//!
+//! Asosiy shriftda yo'q belgilar (belgilar, xitoycha, emoji) zaxira shriftlardan
+//! olinadi. Rangli emoji (`CBLC`/`CBDT` — Noto Color Emoji) — harf o'rnida PNG rasm:
+//! uni ochib, kerakli o'lchamga kichraytiramiz.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
-use crate::raster::{Clip, Mask, Path, pt, rasterize};
+use crate::raster::{Bitmap, Canvas, Clip, Color, Mask, Path, pt, rasterize};
 
 pub struct Font {
     data: Vec<u8>,
-    units_per_em: f32,
+    pub units_per_em: f32,
     pub ascender: f32,
     pub descender: f32,
     num_h_metrics: u16,
-    long_loca: bool,
-    loca: usize,
-    glyf: usize,
+    /// Konturlar (`loca`, `glyf`, uzun loca) — rangli emoji shriftida yo'q.
+    outlines: Option<(usize, usize, bool)>,
     hmtx: usize,
     cmap: Cmap,
+    color: Option<ColorTables>,
+}
+
+/// Rangli harflar: `CBLC` (indeks) va `CBDT` (PNG ma'lumotlar), tanlangan o'lcham.
+struct ColorTables {
+    cblc: usize,
+    cbdt: usize,
+    /// Tanlangan `BitmapSize` yozuvi (CBLC ichida).
+    strike: usize,
+    ppem: f32,
+}
+
+/// Rangli harf o'lchamlari (`ppem` pikselda): kenglik, balandlik, chap va yuqori chekka.
+#[derive(Debug, Clone, Copy)]
+pub struct BitmapMetrics {
+    pub w: u8,
+    pub h: u8,
+    pub bearing_x: i8,
+    pub bearing_y: i8,
 }
 
 enum Cmap {
@@ -44,10 +66,16 @@ fn u32_at(d: &[u8], o: usize) -> u32 {
 
 impl Font {
     pub fn parse(data: Vec<u8>) -> Option<Font> {
-        let tables = u16_at(&data, 4) as usize;
+        // Shriftlar to'plami (.ttc): birinchi shrift.
+        let base = if data.get(..4)? == b"ttcf" {
+            u32_at(&data, 12) as usize
+        } else {
+            0
+        };
+        let tables = u16_at(&data, base + 4) as usize;
         let mut find = HashMap::new();
         for i in 0..tables {
-            let rec = 12 + 16 * i;
+            let rec = base + 12 + 16 * i;
             let tag = data.get(rec..rec + 4)?;
             find.insert(
                 [tag[0], tag[1], tag[2], tag[3]],
@@ -71,18 +99,98 @@ impl Font {
                 _ => {}
             }
         }
+        let outlines = match (t(b"loca"), t(b"glyf")) {
+            (Some(loca), Some(glyf)) => Some((loca, glyf, i16_at(&data, head + 50) == 1)),
+            _ => None,
+        };
+        // Rangli harflar: eng katta o'lchamdagi to'plamni tanlaymiz.
+        let color = match (t(b"CBLC"), t(b"CBDT")) {
+            (Some(cblc), Some(cbdt)) => (0..u32_at(&data, cblc + 4) as usize)
+                .map(|i| cblc + 8 + 48 * i)
+                .max_by_key(|&rec| data.get(rec + 45).copied().unwrap_or(0))
+                .map(|strike| ColorTables {
+                    cblc,
+                    cbdt,
+                    strike,
+                    ppem: f32::from(data.get(strike + 45).copied().unwrap_or(1).max(1)),
+                }),
+            _ => None,
+        };
+        if outlines.is_none() && color.is_none() {
+            return None;
+        }
         Some(Font {
             units_per_em,
             ascender: f32::from(i16_at(&data, hhea + 4)) / units_per_em,
             descender: f32::from(i16_at(&data, hhea + 6)) / units_per_em,
             num_h_metrics: u16_at(&data, hhea + 34),
-            long_loca: i16_at(&data, head + 50) == 1,
-            loca: t(b"loca")?,
-            glyf: t(b"glyf")?,
+            outlines,
             hmtx: t(b"hmtx")?,
             cmap: cmap?,
+            color,
             data,
         })
+    }
+
+    /// Rangli shriftmi (emoji).
+    pub fn is_color(&self) -> bool {
+        self.color.is_some()
+    }
+
+    /// Rangli harf: PNG ma'lumotlari, o'lchamlari va to'plam `ppem`i.
+    pub fn color_glyph(&self, gid: u16) -> Option<(&[u8], BitmapMetrics, f32)> {
+        let c = self.color.as_ref()?;
+        let d = &self.data;
+        let array = c.cblc + u32_at(d, c.strike) as usize;
+        let count = u32_at(d, c.strike + 8) as usize;
+        let big = |o: usize| BitmapMetrics {
+            h: d.get(o).copied().unwrap_or(0),
+            w: d.get(o + 1).copied().unwrap_or(0),
+            bearing_x: d.get(o + 2).copied().unwrap_or(0) as i8,
+            bearing_y: d.get(o + 3).copied().unwrap_or(0) as i8,
+        };
+        for i in 0..count {
+            let e = array + 8 * i;
+            let (first, last) = (u16_at(d, e), u16_at(d, e + 2));
+            if !(first..=last).contains(&gid) {
+                continue;
+            }
+            let sub = array + u32_at(d, e + 4) as usize;
+            let (index_format, image_format) = (u16_at(d, sub), u16_at(d, sub + 2));
+            let data_at = c.cbdt + u32_at(d, sub + 4) as usize;
+            let k = usize::from(gid - first);
+            // Rasm boshi va (format 2/5 da) indeksdagi o'lchamlar.
+            let (start, shared) = match index_format {
+                1 => (data_at + u32_at(d, sub + 8 + 4 * k) as usize, None),
+                3 => (data_at + u16_at(d, sub + 8 + 2 * k) as usize, None),
+                2 => {
+                    let size = u32_at(d, sub + 8) as usize;
+                    (data_at + k * size, Some(big(sub + 12)))
+                }
+                4 => {
+                    let n = u32_at(d, sub + 8) as usize;
+                    let pos = (0..n).find(|&j| u16_at(d, sub + 12 + 4 * j) == gid)?;
+                    (data_at + u16_at(d, sub + 14 + 4 * pos) as usize, None)
+                }
+                5 => {
+                    let size = u32_at(d, sub + 8) as usize;
+                    let n = u32_at(d, sub + 20) as usize;
+                    let pos = (0..n).find(|&j| u16_at(d, sub + 24 + 2 * j) == gid)?;
+                    (data_at + pos * size, Some(big(sub + 12)))
+                }
+                _ => return None,
+            };
+            let (metrics, png_at) = match image_format {
+                17 => (big(start), start + 5),
+                18 => (big(start), start + 8),
+                19 => (shared?, start),
+                _ => return None,
+            };
+            let len = u32_at(d, png_at) as usize;
+            let png = d.get(png_at + 4..png_at + 4 + len)?;
+            return Some((png, metrics, c.ppem));
+        }
+        None
     }
 
     pub fn glyph_id(&self, c: char) -> u16 {
@@ -139,19 +247,20 @@ impl Font {
     }
 
     fn glyph_range(&self, gid: u16) -> Option<(usize, usize)> {
+        let (loca, glyf, long) = self.outlines?;
         let g = gid as usize;
-        let (a, b) = if self.long_loca {
+        let (a, b) = if long {
             (
-                u32_at(&self.data, self.loca + 4 * g) as usize,
-                u32_at(&self.data, self.loca + 4 * g + 4) as usize,
+                u32_at(&self.data, loca + 4 * g) as usize,
+                u32_at(&self.data, loca + 4 * g + 4) as usize,
             )
         } else {
             (
-                u16_at(&self.data, self.loca + 2 * g) as usize * 2,
-                u16_at(&self.data, self.loca + 2 * g + 2) as usize * 2,
+                u16_at(&self.data, loca + 2 * g) as usize * 2,
+                u16_at(&self.data, loca + 2 * g + 2) as usize * 2,
             )
         };
-        (b > a).then_some((self.glyf + a, self.glyf + b))
+        (b > a).then_some((glyf + a, glyf + b))
     }
 
     /// Harf konturi: `scale` — piksel/birlik, y pastga qaragan, (0,0) — tayanch chiziq.
@@ -318,11 +427,25 @@ impl Font {
     }
 }
 
-/// Oddiy va qalin shrift (ikkinchisi bo'lmasa — birinchisi).
+/// Oddiy va qalin shrift (ikkinchisi bo'lmasa — birinchisi) va zaxira shriftlar.
 pub struct Fonts {
     regular: Font,
     bold: Option<Font>,
-    cache: RefCell<HashMap<(bool, u16, u32), Option<Mask>>>,
+    /// Mavjud zaxira shriftlar ro'yxati; har biri birinchi kerak bo'lganda o'qiladi
+    /// (emoji shrifti ~10 MB, xitoycha ~17 MB).
+    fallback: OnceCell<Vec<(String, OnceCell<Option<Font>>)>>,
+    /// (qalin, belgi, keyingi belgi) → (shrift, harf): har kadrda qayta qidirmaslik uchun.
+    resolved: RefCell<HashMap<ResolveKey, (u8, u16)>>,
+    /// (shrift, harf, o'lcham·8) → tayyor harf.
+    cache: RefCell<HashMap<(u8, u16, u32), Glyph>>,
+}
+
+/// (qalin, belgi, keyingi ko'rinish tanlagichi).
+type ResolveKey = (bool, char, Option<char>);
+
+enum Glyph {
+    Mask(Option<Mask>),
+    Color(Option<Bitmap>),
 }
 
 /// Linux'dagi odatiy joylar. `NUR_FONT` / `NUR_FONT_BOLD` bilan almashtirish mumkin.
@@ -354,11 +477,58 @@ fn load(env: &str, paths: &[&str]) -> Option<Font> {
         .find_map(|p| Font::parse(std::fs::read(p).ok()?))
 }
 
+/// Zaxira shriftlar (tartib bilan): belgilar, emoji, xitoy-yapon-koreys.
+/// `NUR_FONT_FALLBACK=/a.ttf:/b.ttf` bilan ro'yxat boshiga qo'shish mumkin.
+const FALLBACK: &[&str] = &[
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/TTF/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+];
+
+/// Odatda rangli ko'rinadigan belgilar (Unicode `Emoji_Presentation`): bularda
+/// rangli shrift afzal, hatto oddiy shriftda oq-qora nusxasi bo'lsa ham.
+fn emoji_presentation(c: char) -> bool {
+    matches!(c as u32,
+        0x1F004 | 0x1F0CF | 0x1F18E | 0x1F191..=0x1F19A | 0x1F1E6..=0x1F1FF
+        | 0x1F201 | 0x1F21A | 0x1F22F | 0x1F232..=0x1F236 | 0x1F238..=0x1F23A
+        | 0x1F250 | 0x1F251 | 0x1F300..=0x1F320 | 0x1F32D..=0x1F335
+        | 0x1F337..=0x1F37C | 0x1F37E..=0x1F393 | 0x1F3A0..=0x1F3CA
+        | 0x1F3CF..=0x1F3D3 | 0x1F3E0..=0x1F3F0 | 0x1F3F4 | 0x1F3F8..=0x1F43E
+        | 0x1F440 | 0x1F442..=0x1F4FC | 0x1F4FF..=0x1F53D | 0x1F54B..=0x1F54E
+        | 0x1F550..=0x1F567 | 0x1F57A | 0x1F595 | 0x1F596 | 0x1F5A4
+        | 0x1F5FB..=0x1F64F | 0x1F680..=0x1F6C5 | 0x1F6CC | 0x1F6D0..=0x1F6D2
+        | 0x1F6D5..=0x1F6D7 | 0x1F6DC..=0x1F6DF | 0x1F6EB | 0x1F6EC
+        | 0x1F6F4..=0x1F6FC | 0x1F7E0..=0x1F7EB | 0x1F7F0 | 0x1F90C..=0x1F93A
+        | 0x1F93C..=0x1F945 | 0x1F947..=0x1F9FF | 0x1FA70..=0x1FAFF
+        | 0x231A | 0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x25FD | 0x25FE
+        | 0x2614 | 0x2615 | 0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1 | 0x26AA
+        | 0x26AB | 0x26BD | 0x26BE | 0x26C4 | 0x26C5 | 0x26CE | 0x26D4 | 0x26EA
+        | 0x26F2 | 0x26F3 | 0x26F5 | 0x26FA | 0x26FD | 0x2705 | 0x270A | 0x270B
+        | 0x2728 | 0x274C | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797
+        | 0x27B0 | 0x27BF | 0x2B1B | 0x2B1C | 0x2B50 | 0x2B55)
+}
+
+/// Ko'rinmas, kenglik bermaydigan belgilar: variant tanlagichlar, ZWJ va h.k.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}')
+}
+
 impl Fonts {
     pub fn system() -> Option<Fonts> {
         Some(Fonts {
             regular: load("NUR_FONT", REGULAR)?,
             bold: load("NUR_FONT_BOLD", BOLD),
+            fallback: OnceCell::new(),
+            resolved: RefCell::new(HashMap::new()),
             cache: RefCell::new(HashMap::new()),
         })
     }
@@ -370,15 +540,129 @@ impl Fonts {
         }
     }
 
-    /// Matn kengligi (px). `spacing` — harflar orasidagi qo'shimcha masofa.
-    pub fn measure(&self, text: &str, size: f32, bold: bool, spacing: f32) -> f32 {
-        let f = self.face(bold);
-        text.chars()
-            .map(|c| f.advance(f.glyph_id(c)) * size + spacing)
-            .sum()
+    /// Zaxira shriftlar: yo'li bor fayllar (o'qilmagan).
+    fn fallback_list(&self) -> &[(String, OnceCell<Option<Font>>)] {
+        self.fallback.get_or_init(|| {
+            let custom = std::env::var("NUR_FONT_FALLBACK").unwrap_or_default();
+            let mut seen = std::collections::HashSet::new();
+            custom
+                .split(':')
+                .filter(|p| !p.is_empty())
+                .chain(FALLBACK.iter().copied())
+                .filter(|p| {
+                    // Bir xil fayl turli yo'llarda bo'lishi mumkin (havolalar).
+                    std::fs::metadata(p).is_ok_and(|m| seen.insert(m.len()))
+                })
+                .map(|p| (p.to_owned(), OnceCell::new()))
+                .collect()
+        })
     }
 
-    /// Harf niqobi (keshdan). Niqob koordinatalari tayanch nuqtaga nisbatan.
+    /// `i`-zaxira shrift (kerak bo'lganda o'qiladi).
+    fn fallback_font(&self, i: usize) -> Option<&Font> {
+        let (path, cell) = self.fallback_list().get(i)?;
+        cell.get_or_init(|| Font::parse(std::fs::read(path).ok()?))
+            .as_ref()
+    }
+
+    /// 0 — oddiy, 1 — qalin, 2.. — zaxira shriftlar.
+    fn font(&self, idx: u8) -> &Font {
+        match idx {
+            0 => &self.regular,
+            1 => self.face(true),
+            i => self
+                .fallback_font(usize::from(i - 2))
+                .unwrap_or(&self.regular),
+        }
+    }
+
+    /// Belgi qaysi shriftda: asosiysida, bo'lmasa zaxiralarning birinchisida.
+    /// `next` — keyingi belgi: U+FE0F (emoji ko'rinishi) bo'lsa yoki belgi odatda
+    /// rangli bo'lsa (U+FE0E so'ralmagan holda), rangli shrift afzal.
+    fn resolve(&self, bold: bool, c: char, next: Option<char>) -> (u8, u16) {
+        // Faqat ko'rinish tanlagichlari natijaga ta'sir qiladi.
+        let next = next.filter(|n| matches!(n, '\u{FE0E}' | '\u{FE0F}'));
+        let key = (bold, c, next);
+        if let Some(&r) = self.resolved.borrow().get(&key) {
+            return r;
+        }
+        let r = self.resolve_uncached(bold, c, next);
+        self.resolved.borrow_mut().insert(key, r);
+        r
+    }
+
+    fn resolve_uncached(&self, bold: bool, c: char, next: Option<char>) -> (u8, u16) {
+        let emoji = next == Some('\u{FE0F}') || (emoji_presentation(c) && next != Some('\u{FE0E}'));
+        let primary = u8::from(bold && self.bold.is_some());
+        let gid = self.font(primary).glyph_id(c);
+        let find = |color_only: bool| {
+            (0..self.fallback_list().len()).find_map(|i| {
+                let f = self.fallback_font(i)?;
+                if color_only && !f.is_color() {
+                    return None;
+                }
+                let g = f.glyph_id(c);
+                (g != 0).then_some((i as u8 + 2, g))
+            })
+        };
+        if emoji && let Some(found) = find(true) {
+            return found;
+        }
+        if gid != 0 {
+            return (primary, gid);
+        }
+        find(false).unwrap_or((primary, 0))
+    }
+
+    /// Matnni harflarga ajratadi: (shrift, harf) — ko'rinmas belgilarsiz.
+    fn each(&self, text: &str, bold: bool, mut f: impl FnMut(u8, u16)) {
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if invisible(c) {
+                continue;
+            }
+            let (idx, gid) = self.resolve(bold, c, chars.peek().copied());
+            f(idx, gid);
+        }
+    }
+
+    /// Matn kengligi (px). `spacing` — harflar orasidagi qo'shimcha masofa.
+    pub fn measure(&self, text: &str, size: f32, bold: bool, spacing: f32) -> f32 {
+        let mut w = 0.0;
+        self.each(text, bold, |idx, gid| {
+            w += self.font(idx).advance(gid) * size + spacing;
+        });
+        w
+    }
+
+    /// Matnni chizadi: `x` — boshi, `baseline` — tayanch chiziq (piksellarda).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        text: &str,
+        x: f32,
+        baseline: i32,
+        size: f32,
+        bold: bool,
+        spacing: f32,
+        color: Color,
+        clip: Clip,
+    ) {
+        let mut pen = x;
+        self.each(text, bold, |idx, gid| {
+            let gx = pen.round() as i32;
+            self.with_glyph(idx, gid, size, |g| match g {
+                Glyph::Mask(Some(m)) => canvas.fill_mask_at(m, gx, baseline, color, clip),
+                // Rangli harf o'z ranglarida, faqat shaffoflik matnnikidek.
+                Glyph::Color(Some(b)) => canvas.draw_bitmap(b, gx, baseline, color.a, clip),
+                _ => {}
+            });
+            pen += self.font(idx).advance(gid) * size + spacing;
+        });
+    }
+
+    /// Harf niqobi (keshdan, asosiy shriftdan). Niqob koordinatalari tayanch nuqtaga nisbatan.
     pub fn glyph_mask<R>(
         &self,
         bold: bool,
@@ -386,12 +670,30 @@ impl Fonts {
         size: f32,
         f: impl FnOnce(Option<&Mask>) -> R,
     ) -> R {
-        let key = (bold, gid, (size * 8.0).round() as u32);
+        let idx = u8::from(bold && self.bold.is_some());
+        self.with_glyph(idx, gid, size, |g| match g {
+            Glyph::Mask(m) => f(m.as_ref()),
+            Glyph::Color(_) => f(None),
+        })
+    }
+
+    fn with_glyph<R>(&self, idx: u8, gid: u16, size: f32, f: impl FnOnce(&Glyph) -> R) -> R {
+        let key = (idx, gid, (size * 8.0).round() as u32);
         let mut cache = self.cache.borrow_mut();
-        let mask = cache.entry(key).or_insert_with(|| {
-            let face = self.face(bold);
+        let glyph = cache.entry(key).or_insert_with(|| {
+            let face = self.font(idx);
+            if let Some((png, m, ppem)) = face.color_glyph(gid) {
+                return Glyph::Color(crate::png::decode(png).map(|img| {
+                    let s = size / ppem;
+                    let (w, h) = ((img.w as f32 * s).round(), (img.h as f32 * s).round());
+                    let mut b = Bitmap::scaled(img.w, img.h, &img.rgba, w as usize, h as usize);
+                    b.x = (f32::from(m.bearing_x) * s).round() as i32;
+                    b.y = -(f32::from(m.bearing_y) * s).round() as i32;
+                    b
+                }));
+            }
             let path = face.outline(gid, size / face.units_per_em);
-            rasterize(
+            Glyph::Mask(rasterize(
                 &path,
                 Clip {
                     x0: -4096,
@@ -399,9 +701,9 @@ impl Fonts {
                     x1: 4096,
                     y1: 4096,
                 },
-            )
+            ))
         });
-        f(mask.as_ref())
+        f(glyph)
     }
 }
 
@@ -430,5 +732,56 @@ mod tests {
             assert!(center < 0.05, "{center}");
             assert!(m.data.iter().any(|v| *v > 0.99));
         });
+    }
+
+    #[test]
+    fn fallback_fonts_and_color_emoji() {
+        let Some(fonts) = Fonts::system() else {
+            return;
+        };
+        // Ko'rinmas belgilar kenglik bermaydi.
+        let a = fonts.measure("a", 16.0, false, 0.0);
+        assert_eq!(fonts.measure("a\u{FE0F}\u{200D}", 16.0, false, 0.0), a);
+        let n = fonts.fallback_list().len();
+        let has = |idx: u8| n + 2 > usize::from(idx);
+        // Asosiy shriftda yo'q belgi zaxiradan olinadi.
+        let (idx, gid) = fonts.resolve(false, '★', None);
+        if fonts.regular.glyph_id('★') == 0 && n > 0 {
+            assert!(idx >= 2 && gid != 0, "★ zaxiradan");
+            assert!(has(idx));
+        }
+        // Rangli emoji: PNG ochiladi, rasm rangli (kulrang emas).
+        let Some(emoji) = (0..n).find(|&i| fonts.fallback_font(i).is_some_and(Font::is_color))
+        else {
+            eprintln!("emoji shrifti yo'q — test qisqartirildi");
+            return;
+        };
+        let (idx, gid) = fonts.resolve(false, '😀', None);
+        assert_eq!(usize::from(idx), emoji + 2);
+        let mut canvas = Canvas::new(40, 40, Color::WHITE);
+        let clip = canvas.full();
+        fonts.draw(
+            &mut canvas,
+            "😀",
+            4.0,
+            30,
+            24.0,
+            false,
+            0.0,
+            Color::BLACK,
+            clip,
+        );
+        let colored = canvas.px.iter().filter(|&&p| {
+            let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255);
+            r > 180 && g > 120 && b < 90
+        });
+        assert!(colored.count() > 50, "sariq yuz chizilmadi");
+        // Emoji kengligi o'lchamga mos (taxminan 1–1.3 em).
+        let w = fonts.measure("😀", 24.0, false, 0.0);
+        assert!((20.0..34.0).contains(&w), "{w}");
+        // ❤ + U+FE0F: rangli shrift afzal.
+        let (idx, _) = fonts.resolve(false, '❤', Some('\u{FE0F}'));
+        assert_eq!(usize::from(idx), emoji + 2);
+        let _ = gid;
     }
 }

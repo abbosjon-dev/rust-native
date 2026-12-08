@@ -1,7 +1,12 @@
-//! Eng sodda PNG yozuvchi: RGB, siqish — deflate (LZ77 + belgilangan Huffman).
+//! PNG: yozish va o'qish.
 //!
-//! UI rasmlarida bir xil rangli joylar ko'p, shuning uchun hatto shu oddiy
-//! siqish ham faylni o'nlab marta kichraytiradi.
+//! Yozuvchi eng sodda: RGB, siqish — deflate (LZ77 + belgilangan Huffman). UI
+//! rasmlarida bir xil rangli joylar ko'p, shuning uchun hatto shu oddiy siqish ham
+//! faylni o'nlab marta kichraytiradi.
+//!
+//! O'quvchi ([`decode`]) — rangli emoji uchun (Noto Color Emoji harflari PNG
+//! rasmlar): zlib (inflate: saqlangan, belgilangan va dinamik Huffman bloklari),
+//! barcha filtrlar, RGBA/RGB/kulrang/palitra (`tRNS` shaffofligi bilan).
 
 pub fn encode(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     let mut raw = Vec::with_capacity((w * 3 + 1) * h);
@@ -180,6 +185,336 @@ fn zlib(data: &[u8]) -> Vec<u8> {
     b.out
 }
 
+// --- O'qish ------------------------------------------------------------------
+
+/// Bitlarni kichik biti birinchi tartibda o'qish (deflate).
+struct BitReader<'a> {
+    d: &'a [u8],
+    pos: usize,
+    acc: u64,
+    n: u32,
+}
+
+impl BitReader<'_> {
+    fn need(&mut self, k: u32) -> Option<()> {
+        while self.n < k {
+            let b = *self.d.get(self.pos)?;
+            self.pos += 1;
+            self.acc |= u64::from(b) << self.n;
+            self.n += 8;
+        }
+        Some(())
+    }
+
+    fn bits(&mut self, k: u32) -> Option<u32> {
+        if k == 0 {
+            return Some(0);
+        }
+        self.need(k)?;
+        let v = (self.acc & ((1u64 << k) - 1)) as u32;
+        self.acc >>= k;
+        self.n -= k;
+        Some(v)
+    }
+
+    fn align(&mut self) {
+        let r = self.n % 8;
+        self.acc >>= r;
+        self.n -= r;
+    }
+}
+
+/// Kanonik Huffman jadvali: har bir uzunlikdagi kodlar soni va belgilar tartibi.
+struct Huffman {
+    counts: [u16; 16],
+    symbols: Vec<u16>,
+}
+
+impl Huffman {
+    fn new(lengths: &[u8]) -> Huffman {
+        let mut counts = [0u16; 16];
+        for &l in lengths {
+            counts[l as usize] += 1;
+        }
+        counts[0] = 0;
+        let mut offs = [0u16; 16];
+        for i in 1..16 {
+            offs[i] = offs[i - 1] + counts[i - 1];
+        }
+        let mut symbols = vec![0u16; lengths.len()];
+        for (s, &l) in lengths.iter().enumerate() {
+            if l != 0 {
+                symbols[offs[l as usize] as usize] = s as u16;
+                offs[l as usize] += 1;
+            }
+        }
+        Huffman { counts, symbols }
+    }
+
+    fn decode(&self, r: &mut BitReader) -> Option<u16> {
+        let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
+        for len in 1..16 {
+            code |= r.bits(1)? as i32;
+            let count = i32::from(self.counts[len]);
+            if code - first < count {
+                return self.symbols.get((index + code - first) as usize).copied();
+            }
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        None
+    }
+}
+
+/// zlib oqimini ochadi (sarlavha va deflate bloklari; nazorat yig'indisi tekshirilmaydi).
+pub fn inflate_zlib(data: &[u8]) -> Option<Vec<u8>> {
+    if data.len() < 2
+        || data[0] & 0x0f != 8
+        || (u16::from(data[0]) << 8 | u16::from(data[1])) % 31 != 0
+    {
+        return None;
+    }
+    let mut r = BitReader {
+        d: &data[2..],
+        pos: 0,
+        acc: 0,
+        n: 0,
+    };
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let last = r.bits(1)?;
+        match r.bits(2)? {
+            0 => {
+                r.align();
+                let len = r.bits(16)? as usize;
+                let _nlen = r.bits(16)?;
+                for _ in 0..len {
+                    out.push(r.bits(8)? as u8);
+                }
+            }
+            1 => {
+                let mut l = [0u8; 288];
+                l[..144].fill(8);
+                l[144..256].fill(9);
+                l[256..280].fill(7);
+                l[280..].fill(8);
+                let lit = Huffman::new(&l);
+                let dist = Huffman::new(&[5u8; 30]);
+                inflate_block(&mut r, &mut out, &lit, &dist)?;
+            }
+            2 => {
+                let hlit = r.bits(5)? as usize + 257;
+                let hdist = r.bits(5)? as usize + 1;
+                let hclen = r.bits(4)? as usize + 4;
+                const ORDER: [usize; 19] = [
+                    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+                ];
+                let mut cl = [0u8; 19];
+                for &i in ORDER.iter().take(hclen) {
+                    cl[i] = r.bits(3)? as u8;
+                }
+                let clh = Huffman::new(&cl);
+                let mut lengths = Vec::with_capacity(hlit + hdist);
+                while lengths.len() < hlit + hdist {
+                    match clh.decode(&mut r)? {
+                        s @ 0..=15 => lengths.push(s as u8),
+                        16 => {
+                            let prev = *lengths.last()?;
+                            for _ in 0..3 + r.bits(2)? {
+                                lengths.push(prev);
+                            }
+                        }
+                        17 => lengths.extend(std::iter::repeat_n(0, 3 + r.bits(3)? as usize)),
+                        _ => lengths.extend(std::iter::repeat_n(0, 11 + r.bits(7)? as usize)),
+                    }
+                }
+                if lengths.len() > hlit + hdist {
+                    return None;
+                }
+                let lit = Huffman::new(&lengths[..hlit]);
+                let dist = Huffman::new(&lengths[hlit..]);
+                inflate_block(&mut r, &mut out, &lit, &dist)?;
+            }
+            _ => return None,
+        }
+        if last == 1 {
+            return Some(out);
+        }
+    }
+}
+
+fn inflate_block(
+    r: &mut BitReader,
+    out: &mut Vec<u8>,
+    lit: &Huffman,
+    dist: &Huffman,
+) -> Option<()> {
+    loop {
+        let s = lit.decode(r)? as usize;
+        if s < 256 {
+            out.push(s as u8);
+        } else if s == 256 {
+            return Some(());
+        } else {
+            let i = s - 257;
+            let len = *LEN_BASE.get(i)? + r.bits(*LEN_EXTRA.get(i)?)?;
+            let d = dist.decode(r)? as usize;
+            let dist = (*DIST_BASE.get(d)? + r.bits(*DIST_EXTRA.get(d)?)?) as usize;
+            if dist == 0 || dist > out.len() {
+                return None;
+            }
+            let start = out.len() - dist;
+            for k in 0..len as usize {
+                out.push(out[start + k]);
+            }
+        }
+    }
+}
+
+/// O'qilgan rasm: RGBA, har piksel 4 bayt (alfa oldindan ko'paytirilmagan).
+pub struct Image {
+    pub w: usize,
+    pub h: usize,
+    pub rgba: Vec<u8>,
+}
+
+/// PNG faylni o'qiydi (8 bitli yoki palitrali 1/2/4/8 bit; interlace'siz).
+pub fn decode(png: &[u8]) -> Option<Image> {
+    if png.get(..8)? != b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let mut at = 8;
+    let (mut w, mut h, mut depth, mut color) = (0usize, 0usize, 0u8, 0u8);
+    let mut palette: Vec<[u8; 4]> = Vec::new();
+    let mut trns: Vec<u8> = Vec::new();
+    let mut idat = Vec::new();
+    while at + 8 <= png.len() {
+        let len = u32::from_be_bytes(png[at..at + 4].try_into().ok()?) as usize;
+        let kind = &png[at + 4..at + 8];
+        let body = png.get(at + 8..at + 8 + len)?;
+        match kind {
+            b"IHDR" => {
+                w = u32::from_be_bytes(body.get(0..4)?.try_into().ok()?) as usize;
+                h = u32::from_be_bytes(body.get(4..8)?.try_into().ok()?) as usize;
+                depth = *body.get(8)?;
+                color = *body.get(9)?;
+                if *body.get(12)? != 0 {
+                    return None; // interlace
+                }
+            }
+            b"PLTE" => {
+                palette = body
+                    .chunks_exact(3)
+                    .map(|c| [c[0], c[1], c[2], 255])
+                    .collect();
+            }
+            b"tRNS" => trns = body.to_vec(),
+            b"IDAT" => idat.extend_from_slice(body),
+            b"IEND" => break,
+            _ => {}
+        }
+        at += 12 + len;
+    }
+    if w == 0 || h == 0 || w * h > 1 << 26 {
+        return None;
+    }
+    for (p, &a) in palette.iter_mut().zip(&trns) {
+        p[3] = a;
+    }
+    let channels = match color {
+        0 | 3 => 1,
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        _ => return None,
+    };
+    if depth != 8 && !(color == 3 && matches!(depth, 1 | 2 | 4)) {
+        return None;
+    }
+    let bits_pp = channels * depth as usize;
+    let stride = (w * bits_pp).div_ceil(8);
+    let bpp = bits_pp.div_ceil(8);
+    let raw = inflate_zlib(&idat)?;
+    if raw.len() < (stride + 1) * h {
+        return None;
+    }
+    // Filtrlarni ochish.
+    let mut rows = vec![0u8; stride * h];
+    for y in 0..h {
+        let filter = raw[y * (stride + 1)];
+        let src = &raw[y * (stride + 1) + 1..(y + 1) * (stride + 1)];
+        let (done, cur) = rows.split_at_mut(y * stride);
+        let prev = if y > 0 {
+            &done[(y - 1) * stride..]
+        } else {
+            &[][..]
+        };
+        let cur = &mut cur[..stride];
+        for i in 0..stride {
+            let a = if i >= bpp { cur[i - bpp] } else { 0 };
+            let b = prev.get(i).copied().unwrap_or(0);
+            let c = if i >= bpp {
+                prev.get(i - bpp).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let pred = match filter {
+                0 => 0,
+                1 => a,
+                2 => b,
+                3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
+                4 => {
+                    let p = i16::from(a) + i16::from(b) - i16::from(c);
+                    let (pa, pb, pc) = (
+                        (p - i16::from(a)).abs(),
+                        (p - i16::from(b)).abs(),
+                        (p - i16::from(c)).abs(),
+                    );
+                    if pa <= pb && pa <= pc {
+                        a
+                    } else if pb <= pc {
+                        b
+                    } else {
+                        c
+                    }
+                }
+                _ => return None,
+            };
+            cur[i] = src[i].wrapping_add(pred);
+        }
+    }
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let row = &rows[y * stride..(y + 1) * stride];
+        for x in 0..w {
+            let px = match color {
+                6 => [row[x * 4], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]],
+                2 => {
+                    let (r, g, b) = (row[x * 3], row[x * 3 + 1], row[x * 3 + 2]);
+                    let transparent = trns.len() >= 6 && [trns[1], trns[3], trns[5]] == [r, g, b];
+                    [r, g, b, if transparent { 0 } else { 255 }]
+                }
+                4 => [row[x * 2], row[x * 2], row[x * 2], row[x * 2 + 1]],
+                0 => {
+                    let v = row[x];
+                    let transparent = trns.len() >= 2 && trns[1] == v;
+                    [v, v, v, if transparent { 0 } else { 255 }]
+                }
+                _ => {
+                    let per = 8 / depth as usize;
+                    let byte = row[x / per];
+                    let shift = 8 - depth as usize * (x % per + 1);
+                    let idx = (byte >> shift) & ((1u16 << depth) - 1) as u8;
+                    palette.get(idx as usize).copied().unwrap_or([0, 0, 0, 0])
+                }
+            };
+            rgba.extend_from_slice(&px);
+        }
+    }
+    Some(Image { w, h, rgba })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +522,44 @@ mod tests {
     #[test]
     fn crc_matches_reference() {
         assert_eq!(crc32(b"IEND"), 0xAE42_6082);
+    }
+
+    #[test]
+    fn decode_reads_back_what_encode_wrote() {
+        let (w, h) = (37, 23);
+        let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 7 % 251) as u8).collect();
+        let img = decode(&encode(w, h, &rgb)).expect("o'qildi");
+        assert_eq!((img.w, img.h), (w, h));
+        for i in 0..w * h {
+            assert_eq!(&img.rgba[i * 4..i * 4 + 3], &rgb[i * 3..i * 3 + 3]);
+            assert_eq!(img.rgba[i * 4 + 3], 255);
+        }
+    }
+
+    #[test]
+    fn inflate_stored_and_dynamic_blocks() {
+        // Saqlangan blok: "abc".
+        let stored = [0x78, 0x01, 0x01, 0x03, 0x00, 0xfc, 0xff, b'a', b'b', b'c'];
+        assert_eq!(inflate_zlib(&stored).as_deref(), Some(&b"abc"[..]));
+        // Dinamik Huffman: Python'da `zlib.compress(matn, 9)` natijasi.
+        let dynamic = [
+            0x78, 0xda, 0x6d, 0xd2, 0x4b, 0x0e, 0xc2, 0x40, 0x0c, 0x03, 0xd0, 0xab, 0xcc, 0x05,
+            0x90, 0xe8, 0x74, 0x3e, 0x19, 0x71, 0x1a, 0x16, 0x5d, 0x14, 0x89, 0xa9, 0x54, 0x01,
+            0xe7, 0x67, 0x07, 0x9b, 0xb7, 0xb5, 0xe2, 0xd8, 0xb1, 0x33, 0xdf, 0xe7, 0x65, 0xde,
+            0x5f, 0xfb, 0x67, 0x4b, 0xd7, 0xb4, 0x3d, 0x8f, 0xc7, 0x7e, 0x4b, 0xf3, 0x8f, 0x2d,
+            0xc0, 0x0a, 0xb0, 0x21, 0x6e, 0x03, 0x98, 0x2b, 0xc0, 0x55, 0x93, 0x45, 0x3b, 0x9b,
+            0xc4, 0x43, 0x2e, 0x57, 0x89, 0x8b, 0x5d, 0x3a, 0xc0, 0x9e, 0x45, 0x97, 0x8c, 0xb4,
+            0x9b, 0x26, 0x07, 0x2f, 0x97, 0xcd, 0xce, 0x26, 0xb4, 0xb3, 0x8a, 0x3e, 0x98, 0x26,
+            0x5b, 0x63, 0xbd, 0xdc, 0x29, 0x7a, 0x95, 0xcf, 0x50, 0x1e, 0x3a, 0x3d, 0x2b, 0xf7,
+            0x10, 0xbd, 0x4a, 0x3c, 0x2b, 0x8f, 0xe0, 0xcf, 0xf0, 0x3d, 0x64, 0x69, 0xd1, 0x64,
+            0x28, 0xce, 0xf6, 0x03, 0xbf, 0xd3, 0x5f, 0x1b, 0xc5,
+        ];
+        assert_eq!((dynamic[2] >> 1) & 3, 2, "dinamik blok");
+        let expected: String = (0..40)
+            .map(|i| format!("nur-native {} emoji; ", i * i % 97))
+            .collect();
+        let out = inflate_zlib(&dynamic).expect("ochildi");
+        assert_eq!(out, expected.as_bytes());
     }
 
     #[test]

@@ -319,6 +319,61 @@ pub struct Mask {
     pub data: Vec<f32>,
 }
 
+/// Rangli rasm (emoji): oldindan alfa'ga ko'paytirilgan RGBA, `x, y` — siljish
+/// (masalan, harf uchun tayanch nuqtaga nisbatan).
+pub struct Bitmap {
+    pub x: i32,
+    pub y: i32,
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<[u8; 4]>,
+}
+
+impl Bitmap {
+    /// Oddiy RGBA rasmni `dw × dh` ga kichraytiradi (maydon bo'yicha o'rtacha —
+    /// katta emoji kichik o'lchamda ham silliq chiqadi).
+    pub fn scaled(sw: usize, sh: usize, rgba: &[u8], dw: usize, dh: usize) -> Bitmap {
+        let (dw, dh) = (dw.max(1), dh.max(1));
+        let (fx, fy) = (sw as f32 / dw as f32, sh as f32 / dh as f32);
+        let mut px = Vec::with_capacity(dw * dh);
+        for y in 0..dh {
+            let (y0, y1) = (y as f32 * fy, (y + 1) as f32 * fy);
+            for x in 0..dw {
+                let (x0, x1) = (x as f32 * fx, (x + 1) as f32 * fx);
+                let mut acc = [0f32; 4];
+                let mut total = 0.0;
+                let mut sy = y0.floor() as usize;
+                while (sy as f32) < y1 && sy < sh {
+                    let wy = (y1.min(sy as f32 + 1.0) - y0.max(sy as f32)).max(0.0);
+                    let mut sx = x0.floor() as usize;
+                    while (sx as f32) < x1 && sx < sw {
+                        let wx = (x1.min(sx as f32 + 1.0) - x0.max(sx as f32)).max(0.0);
+                        let wgt = wx * wy;
+                        let i = (sy * sw + sx) * 4;
+                        let a = f32::from(rgba[i + 3]) / 255.0;
+                        acc[0] += f32::from(rgba[i]) * a * wgt;
+                        acc[1] += f32::from(rgba[i + 1]) * a * wgt;
+                        acc[2] += f32::from(rgba[i + 2]) * a * wgt;
+                        acc[3] += a * 255.0 * wgt;
+                        total += wgt;
+                        sx += 1;
+                    }
+                    sy += 1;
+                }
+                let t = if total > 0.0 { 1.0 / total } else { 0.0 };
+                px.push(acc.map(|v| (v * t).round().clamp(0.0, 255.0) as u8));
+            }
+        }
+        Bitmap {
+            x: 0,
+            y: 0,
+            w: dw,
+            h: dh,
+            px,
+        }
+    }
+}
+
 /// Yo'lni `clip` ichida qoplama niqobiga aylantiradi.
 pub fn rasterize(path: &Path, clip: Clip) -> Option<Mask> {
     let (bx0, by0, bx1, by1) = path.bounds()?;
@@ -606,6 +661,41 @@ impl Canvas {
             self.fill_mask(&mask, g.2);
         }
         self.gradient = None;
+    }
+
+    /// Rangli rasmni (`Bitmap`) `dx, dy` ga chizadi; `opacity` — umumiy shaffoflik.
+    pub fn draw_bitmap(&mut self, b: &Bitmap, dx: i32, dy: i32, opacity: f32, clip: Clip) {
+        let clip = clip.intersect(self.full());
+        let (ox, oy) = (b.x + dx, b.y + dy);
+        let (c0, c1) = ((clip.x0 - ox).max(0), (clip.x1 - ox).min(b.w as i32));
+        let (r0, r1) = ((clip.y0 - oy).max(0), (clip.y1 - oy).min(b.h as i32));
+        for row in r0..r1 {
+            let y = oy + row;
+            for col in c0..c1 {
+                let x = ox + col;
+                let [r, g, bl, a] = b.px[row as usize * b.w + col as usize];
+                if a == 0 {
+                    continue;
+                }
+                let k = match &self.clip_mask {
+                    Some(m) => opacity * m.at(x, y),
+                    None => opacity,
+                };
+                if k <= 0.002 {
+                    continue;
+                }
+                // Oldindan ko'paytirilgan alfa: natija = manba·k + fon·(1 − a·k).
+                let inv = 1.0 - f32::from(a) / 255.0 * k;
+                let p = &mut self.px[y as usize * self.w + x as usize];
+                let (dr, dg, db) = ((*p >> 16) & 255, (*p >> 8) & 255, *p & 255);
+                let mix = |s: u8, d: u32| {
+                    (f32::from(s) * k + d as f32 * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u32
+                };
+                *p = (mix(r, dr) << 16) | (mix(g, dg) << 8) | mix(bl, db);
+            }
+        }
     }
 
     fn blend(&mut self, x: usize, y: usize, c: Color, cov: f32) {

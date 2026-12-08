@@ -297,3 +297,21 @@ fn selection_and_clipboard() {
         "uch marta — hammasi"
     );
 }
+
+#[test]
+fn emoji_symbols_and_cjk() {
+    let Some(h) = start() else { return };
+    for title in [
+        "Tug'ilgan kun 🎂🎉",
+        "Kitob o'qish 📚 ★★★",
+        "学习中文 — 30 daqiqa",
+        "Yugurish 🏃 ❤️ ✅",
+    ] {
+        add(&h, title);
+    }
+    h.advance(0);
+    for title in ["Tug'ilgan kun 🎂🎉", "学习中文 — 30 daqiqa"] {
+        assert!(h.backend.find_text(title).is_some(), "{title}");
+    }
+    shot(&h, "09-emoji");
+}
