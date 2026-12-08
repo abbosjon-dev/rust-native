@@ -294,6 +294,10 @@ enum Obj {
     DecorationManager,
     Decoration,
     Output,
+    Viewporter,
+    Viewport,
+    FractionalManager,
+    Fractional,
 }
 
 struct Buf {
@@ -347,9 +351,17 @@ pub struct Wl {
     cursor_surface: u32,
     compositor_version: u32,
     /// Bufer masshtabi (HiDPI): kompozitor tavsiyasi yoki ekran masshtabi.
-    scale: u32,
-    applied_scale: u32,
+    /// Kasrli (1.25, 1.5) — faqat `wp_fractional_scale_v1` + `wp_viewporter` bilan.
+    scale: f32,
+    applied_scale: f32,
     preferred_scale: Option<u32>,
+    /// `wp_fractional_scale_v1.preferred_scale` (÷120).
+    fraction: Option<f32>,
+    viewporter: u32,
+    viewport: u32,
+    fractional_manager: u32,
+    /// Ko'rinish o'lchami (`wp_viewport.set_destination`, mantiqiy px).
+    applied_dest: (u32, u32),
     outputs: HashMap<u32, u32>,
     entered: Vec<u32>,
     // O'z sarlavhamiz (kompozitor ramka chizmasa).
@@ -418,9 +430,14 @@ impl Wl {
             size: (w, h),
             cursor_surface: 0,
             compositor_version: 1,
-            scale: 1,
-            applied_scale: 1,
+            scale: 1.0,
+            applied_scale: 1.0,
             preferred_scale: None,
+            fraction: None,
+            viewporter: 0,
+            viewport: 0,
+            fractional_manager: 0,
+            applied_dest: (0, 0),
             outputs: HashMap::new(),
             entered: Vec::new(),
             csd: false,
@@ -460,6 +477,12 @@ impl Wl {
                 "wl_data_device_manager" => (Obj::DeviceManager, 3),
                 "zxdg_decoration_manager_v1" => (Obj::DecorationManager, 1),
                 "wl_output" => (Obj::Output, 2),
+                "wp_viewporter" if std::env::var("NUR_NO_FRACTIONAL").is_err() => {
+                    (Obj::Viewporter, 1)
+                }
+                "wp_fractional_scale_manager_v1" if std::env::var("NUR_NO_FRACTIONAL").is_err() => {
+                    (Obj::FractionalManager, 1)
+                }
                 _ => continue,
             };
             let id = wl.new_id(obj);
@@ -483,6 +506,8 @@ impl Wl {
                 Obj::WmBase => wl.wm_base = id,
                 Obj::Seat => wl.seat = id,
                 Obj::DeviceManager => wl.device_manager = id,
+                Obj::Viewporter => wl.viewporter = id,
+                Obj::FractionalManager => wl.fractional_manager = id,
                 _ => wl.decoration_manager = id,
             }
         }
@@ -500,6 +525,16 @@ impl Wl {
         wl.surface = wl.new_id(Obj::Surface);
         let (comp, surface) = (wl.compositor, wl.surface);
         wl.send(Msg::new(comp, 0).u(surface))?;
+        // Kasrli masshtab: bufer kerakli o'lchamda, kompozitor uni oyna
+        // o'lchamiga moslaydi (`set_destination`), `set_buffer_scale` ishlatilmaydi.
+        if wl.viewporter != 0 && wl.fractional_manager != 0 {
+            wl.viewport = wl.new_id(Obj::Viewport);
+            let (vp, v) = (wl.viewporter, wl.viewport);
+            wl.send(Msg::new(vp, 1).u(v).u(surface))?; // get_viewport
+            let fr = wl.new_id(Obj::Fractional);
+            let fm = wl.fractional_manager;
+            wl.send(Msg::new(fm, 1).u(fr).u(surface))?; // get_fractional_scale
+        }
         wl.xdg_surface = wl.new_id(Obj::XdgSurface);
         let (base, xs) = (wl.wm_base, wl.xdg_surface);
         wl.send(Msg::new(base, 2).u(xs).u(surface))?;
@@ -536,12 +571,17 @@ impl Wl {
         if self.csd { deco::HEIGHT as u32 } else { 0 }
     }
 
+    /// Mantiqiy px → fizik px.
+    fn phys(&self, v: u32) -> usize {
+        (v as f32 * self.scale).round() as usize
+    }
+
     /// Ilova qismining fizik o'lchami haqida xabar.
     fn emit_size(&mut self) {
         let (w, h) = self.size;
         let h = h.saturating_sub(self.bar_h()).max(1);
-        self.events
-            .push(WinEvent::Resize(w * self.scale, h * self.scale));
+        let (pw, ph) = (self.phys(w) as u32, self.phys(h) as u32);
+        self.events.push(WinEvent::Resize(pw, ph));
     }
 
     /// Sarlavhani qayta chizish kerak.
@@ -561,14 +601,18 @@ impl Wl {
             .filter_map(|o| self.outputs.get(o))
             .copied()
             .max();
-        let scale = self
+        let whole = self
             .preferred_scale
             .or(from_outputs)
             .unwrap_or(1)
-            .clamp(1, 4);
-        if scale != self.scale && self.compositor_version >= 3 {
+            .clamp(1, 4) as f32;
+        let (scale, allowed) = match self.fraction {
+            Some(f) if self.viewport != 0 => (f.clamp(0.5, 4.0), true),
+            _ => (whole, self.compositor_version >= 3),
+        };
+        if (scale - self.scale).abs() > 0.001 && allowed {
             self.scale = scale;
-            self.events.push(WinEvent::Scale(scale as f32));
+            self.events.push(WinEvent::Scale(scale));
             self.emit_size();
             self.invalidate_bar();
             self.draw_cursor()?;
@@ -594,7 +638,7 @@ impl Wl {
                 self.bar.hover = None;
                 self.invalidate_bar();
             }
-            let k = self.scale as f32;
+            let k = self.scale;
             self.events
                 .push(WinEvent::Motion(x * k, (y - self.bar_h() as f32) * k));
         }
@@ -624,7 +668,7 @@ impl Wl {
 
     fn pointer_button(&mut self, pressed: bool) -> io::Result<()> {
         let (x, y) = self.pointer_at;
-        let k = self.scale as f32;
+        let k = self.scale;
         let (cx, cy) = (x * k, (y - self.bar_h() as f32) * k);
         if !pressed {
             if self.content_pressed {
@@ -857,6 +901,10 @@ impl Wl {
                 }
                 self.update_scale()?;
             }
+            (Obj::Fractional, 0) => {
+                self.fraction = Some(a.u() as f32 / 120.0);
+                self.update_scale()?;
+            }
             (Obj::Surface, 2) if object == self.surface => {
                 self.preferred_scale = Some(a.i().max(1) as u32);
                 self.update_scale()?;
@@ -915,7 +963,7 @@ impl Wl {
                 if axis == 0 && !self.in_bar {
                     // Bir pog'ona ≈ 10–15 birlik; X11'dagidek ~60 px.
                     let (x, y) = self.pointer_at;
-                    let k = self.scale as f32;
+                    let k = self.scale;
                     let y = y - self.bar_h() as f32;
                     self.events.push(WinEvent::Wheel(x * k, y * k, value * 5.0));
                 }
@@ -1118,8 +1166,8 @@ impl Wl {
             "      X..X  ",
             "       XX   ",
         ];
-        // HiDPI: har bir nuqta `k × k` piksel.
-        let k = self.scale as usize;
+        // HiDPI: har bir nuqta `k × k` piksel (kasrli masshtabda — yuqoriga yaxlitlab).
+        let k = self.scale.ceil().max(1.0) as usize;
         let (w, h) = (16 * k, 24 * k);
         let mut px = vec![0u8; w * h * 4];
         for (y, row) in ARROW.iter().enumerate() {
@@ -1209,12 +1257,18 @@ impl Window for Wl {
     }
 
     fn present(&mut self, c: &Canvas, region: Region) -> io::Result<bool> {
-        let k = self.scale as usize;
-        let bar_px = self.bar_h() as usize * k;
+        let fractional = self.viewport != 0;
+        let s = self.scale;
+        let k = s.round().max(1.0) as usize;
+        let bar_px = self.phys(self.bar_h());
         let (bw, bh) = (c.w, c.h + bar_px);
-        // Masshtab o'zgarganda eski o'lchamdagi kadr kelishi mumkin: bufer o'lchami
-        // masshtabga bo'linmasa kompozitor xato beradi — bu kadrni tashlaymiz.
-        if bw % k != 0 || bh % k != 0 {
+        // Masshtab o'zgarganda eski o'lchamdagi kadr kelishi mumkin: butun masshtabda
+        // bufer o'lchami unga bo'linmasa kompozitor xato beradi, kasrlida esa kadr
+        // cho'zilib ko'rinadi — bu kadrni tashlaymiz.
+        let content_h = self.size.1.saturating_sub(self.bar_h()).max(1);
+        if (!fractional && (bw % k != 0 || bh % k != 0))
+            || (fractional && (bw, c.h) != (self.phys(self.size.0), self.phys(content_h)))
+        {
             return Ok(true);
         }
         if self.buf_size != (bw, bh) {
@@ -1269,15 +1323,19 @@ impl Window for Wl {
         }
         let bar_written = bar_px > 0 && self.bufs[i].bar_stale;
         if bar_written {
-            let bar = self
-                .bar_cache
-                .get_or_insert_with(|| self.bar.draw(bw, k as f32));
+            let bar = self.bar_cache.get_or_insert_with(|| self.bar.draw(bw, s));
             file.write_all_at(&to_bytes(&bar.px[..bw * bar_px]), offset)?;
             self.bufs[i].bar_stale = false;
         }
         let (surface, id) = (self.surface, self.bufs[i].id);
         self.bufs[i].busy = true;
-        if self.applied_scale != self.scale {
+        if fractional {
+            if self.applied_dest != self.size {
+                self.applied_dest = self.size;
+                let (v, (w, h)) = (self.viewport, self.size);
+                self.send(Msg::new(v, 2).i(w as i32).i(h as i32))?; // set_destination
+            }
+        } else if self.applied_scale != self.scale {
             self.applied_scale = self.scale;
             self.send(Msg::new(surface, 8).i(k as i32))?; // set_buffer_scale
         }
@@ -1300,8 +1358,12 @@ impl Window for Wl {
                         .i(h as i32),
                 )?;
             } else {
-                let (x0, y0) = (x / k, y / k);
-                let (x1, y1) = ((x + w).div_ceil(k), (y + h).div_ceil(k));
+                let to = |v: usize, up: bool| {
+                    let l = v as f32 / s;
+                    (if up { l.ceil() } else { l.floor() }) as usize
+                };
+                let (x0, y0) = (to(x, false), to(y, false));
+                let (x1, y1) = (to(x + w, true), to(y + h, true));
                 self.send(
                     Msg::new(surface, 2)
                         .i(x0 as i32)

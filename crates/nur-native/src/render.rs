@@ -509,13 +509,13 @@ impl Painter<'_> {
         // paint_tree o'z shaffofligini ko'paytiradi; guruhda uni bekor qilamiz.
         let inner = if group { opacity / own } else { opacity };
         // `rotate`: qatlam yashirin kanvaslarda chiziladi, keyin aylantiriladi.
-        let rotate = if std::mem::take(&mut self.no_rotate) {
-            0.0
+        let linear = if std::mem::take(&mut self.no_rotate) {
+            None
         } else {
-            b.style.rotate
+            b.style.linear()
         };
-        if rotate.rem_euclid(360.0).abs() > 0.01 {
-            self.paint_rotated(b, (lx, ly, px, py), clip, opacity, rotate);
+        if let Some(m) = linear {
+            self.paint_rotated(b, (lx, ly, px, py), clip, opacity, m);
             return;
         }
         // `scale`: qatlam element markaziga nisbatan kattalashadi/kichrayadi.
@@ -550,7 +550,7 @@ impl Painter<'_> {
         (lx, ly, px, py): (f32, f32, f32, f32),
         clip: Clip,
         opacity: f32,
-        degrees: f32,
+        m: [f32; 4],
     ) {
         let (w, h) = (self.canvas.w, self.canvas.h);
         let full = self.canvas.full();
@@ -583,11 +583,9 @@ impl Painter<'_> {
         // Aylanish markazi — element markazi (piksellarda).
         let cx = self.dx(px + b.style.translate.0.or0(b.w) + b.w / 2.0);
         let cy = self.dy(py + b.style.translate.1.or0(b.h) + b.h / 2.0);
-        let rad = degrees.to_radians();
         self.canvas
-            .composite_rotated(&layers[0], &layers[1], (cx, cy), rad, clip);
-        // Bosish maydonlari: aylantirilgan to'rtburchakni o'rab turuvchi quti.
-        let (sin, cos) = rad.sin_cos();
+            .composite_linear(&layers[0], &layers[1], (cx, cy), m, clip);
+        // Bosish maydonlari: o'zgartirilgan to'rtburchakni o'rab turuvchi quti.
         let (ccx, ccy) = (cx / self.k, cy / self.k);
         for mut hit in hits {
             let r = hit.rect;
@@ -599,7 +597,7 @@ impl Painter<'_> {
             ]
             .map(|(x, y)| {
                 let (dx, dy) = (x - ccx, y - ccy);
-                (ccx + dx * cos - dy * sin, ccy + dx * sin + dy * cos)
+                (ccx + m[0] * dx + m[1] * dy, ccy + m[2] * dx + m[3] * dy)
             });
             let x0 = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
             let y0 = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
@@ -636,7 +634,8 @@ impl Painter<'_> {
             && (s.position != Position::Static
                 || s.opacity < 0.997
                 || s.scale != (1.0, 1.0)
-                || s.rotate != 0.0)
+                || s.rotate != 0.0
+                || s.skew != (0.0, 0.0))
         {
             let order = layers.len();
             layers.push(Layer {

@@ -169,11 +169,32 @@ pub struct Style {
     pub scale: (f32, f32),
     /// `transform: rotate(...)` — gradusda, soat yo'nalishida.
     pub rotate: f32,
+    /// `transform: skew(...)` — gradusda (x, y).
+    pub skew: (f32, f32),
     pub animation: Option<crate::anim::AnimSpec>,
     pub transitions: Vec<crate::anim::TransSpec>,
 }
 
 impl Style {
+    /// `rotate` va `skew` birgalikda: 2×2 matritsa `[a, b, c, d]` —
+    /// `(x, y) → (a·x + b·y, c·x + d·y)`. O'zgarish bo'lmasa — `None`.
+    pub fn linear(&self) -> Option<[f32; 4]> {
+        let rot = self.rotate.rem_euclid(360.0);
+        let (kx, ky) = self.skew;
+        if (rot.abs() < 0.01 || (rot - 360.0).abs() < 0.01) && kx == 0.0 && ky == 0.0 {
+            return None;
+        }
+        let (sin, cos) = self.rotate.to_radians().sin_cos();
+        let (tx, ty) = (kx.to_radians().tan(), ky.to_radians().tan());
+        // R · K, K = [1, tx; ty, 1].
+        Some([
+            cos - sin * ty,
+            cos * tx - sin,
+            sin + cos * ty,
+            sin * tx + cos,
+        ])
+    }
+
     /// Hujjat ildizi uchun boshlang'ich qiymatlar.
     pub fn initial() -> Style {
         Style {
@@ -237,6 +258,7 @@ impl Style {
             translate: (Len::ZERO, Len::ZERO),
             scale: (1.0, 1.0),
             rotate: 0.0,
+            skew: (0.0, 0.0),
             animation: None,
             transitions: Vec::new(),
         }
@@ -613,19 +635,22 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "text-overflow" => s.ellipsis = v == "ellipsis",
         "text-decoration" | "text-decoration-line" => s.strike = v.contains("line-through"),
         "text-transform" => s.upper = v == "uppercase",
-        "transform" => (s.translate, s.scale, s.rotate) = transform(v, fs, env),
+        "transform" => (s.translate, s.scale, s.rotate, s.skew) = transform(v, fs, env),
         "animation" => s.animation = crate::anim::parse_animation(v),
         "transition" => s.transitions = crate::anim::parse_transition(v),
         _ => {}
     }
 }
 
-/// `translate(x, y)`, `translateX/Y()`, `scale(x[, y])`, `scaleX/Y()`; boshqalari
-/// (rotate, skew) e'tiborsiz.
-fn transform(v: &str, fs: f32, env: Env) -> ((Len, Len), (f32, f32), f32) {
+/// `translate(x, y)`, `translateX/Y()`, `scale(x[, y])`, `scaleX/Y()`, `rotate()`,
+/// `skew(x[, y])`, `skewX/Y()`.
+type Transform = ((Len, Len), (f32, f32), f32, (f32, f32));
+
+fn transform(v: &str, fs: f32, env: Env) -> Transform {
     let mut out = (Len::ZERO, Len::ZERO);
     let mut scale = (1.0f32, 1.0f32);
     let mut rotate = 0.0f32;
+    let mut skew = (0.0f32, 0.0f32);
     for t in tokens(v) {
         let Some((name, rest)) = t.split_once('(') else {
             continue;
@@ -656,10 +681,19 @@ fn transform(v: &str, fs: f32, env: Env) -> ((Len, Len), (f32, f32), f32) {
             "scaleX" => scale.0 = num(0).unwrap_or(1.0),
             "scaleY" => scale.1 = num(0).unwrap_or(1.0),
             "rotate" | "rotateZ" => rotate += angle(rest.trim_end_matches(')').trim()),
+            "skew" | "skewX" | "skewY" => {
+                let parts = split_top(rest.trim_end_matches(')'), b',');
+                let a = |i: usize| parts.get(i).map_or(0.0, |p| angle(p.trim()));
+                match name {
+                    "skewX" => skew.0 += a(0),
+                    "skewY" => skew.1 += a(0),
+                    _ => skew = (skew.0 + a(0), skew.1 + a(1)),
+                }
+            }
             _ => {}
         }
     }
-    (out, scale, rotate)
+    (out, scale, rotate, skew)
 }
 
 /// Burchak → gradus: `deg`, `rad`, `turn`, `grad`.

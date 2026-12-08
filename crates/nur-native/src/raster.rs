@@ -811,18 +811,23 @@ impl Canvas {
         (y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
     }
 
-    /// Aylantirilgan qatlamni qo'shadi. `black` va `white` — qatlam qora va oq fonda
+    /// O'zgartirilgan (aylantirilgan, qiyshaytirilgan) qatlamni qo'shadi. `black` va `white` — qatlam qora va oq fonda
     /// chizilgan holda: ularning farqidan shaffoflik tiklanadi (`a = 1 − (W − B)`,
     /// `B` esa oldindan ko'paytirilgan rang). `(cx, cy)` atrofida `angle` radianga
-    /// aylantiriladi, bilinear interpolatsiya bilan.
-    pub fn composite_rotated(
+    /// `m` matritsa bilan o'zgartiriladi (`d → m·d`), bilinear interpolatsiya bilan.
+    pub fn composite_linear(
         &mut self,
         black: &Canvas,
         white: &Canvas,
         (cx, cy): (f32, f32),
-        angle: f32,
+        m: [f32; 4],
         clip: Clip,
     ) {
+        let det = m[0] * m[3] - m[1] * m[2];
+        if det.abs() < 1e-6 {
+            return;
+        }
+        let inv = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det];
         // Qatlam egallagan to'rtburchak (manba).
         let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
         for y in 0..black.h {
@@ -839,10 +844,9 @@ impl Canvas {
         if x0 >= x1 {
             return;
         }
-        let (sin, cos) = angle.sin_cos();
         let rot = |x: f32, y: f32| {
             let (dx, dy) = (x - cx, y - cy);
-            (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+            (cx + m[0] * dx + m[1] * dy, cy + m[2] * dx + m[3] * dy)
         };
         // Natija chegarasi: manba burchaklarini aylantiramiz.
         let corners = [
@@ -889,8 +893,8 @@ impl Canvas {
             for x in bx0..bx1 {
                 // Teskari aylantirish: natija pikseli markazi → manba.
                 let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-                let sx = cx + px * cos + py * sin;
-                let sy = cy - px * sin + py * cos;
+                let sx = cx + inv[0] * px + inv[1] * py;
+                let sy = cy + inv[2] * px + inv[3] * py;
                 let b = sample(black, 0, sx, sy);
                 let w = sample(white, 0x00FF_FFFF, sx, sy);
                 let a = (1.0 - ((w[0] - b[0]) + (w[1] - b[1]) + (w[2] - b[2])) / (3.0 * 255.0))

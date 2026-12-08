@@ -474,7 +474,9 @@ o'zimiz chizamiz: nom, yig'ish/kattalashtirish/yopish tugmalari, sudrab surish, 
 marta bosib kattalashtirish, chetlaridan o'lchamni o'zgartirish. Rangi ilovaning yuqori
 chetidan olinadi (`NUR_CSD=1` — har doim o'zimiz chizamiz). HiDPI: masshtab
 kompozitordan (`preferred_buffer_scale` yoki ekran `scale`) olinadi, oyna boshqa
-ekranga o'tsa ham.
+ekranga o'tsa ham. Kasrli masshtab (1.25, 1.5 — `wp_fractional_scale_v1` va
+`wp_viewporter` bilan: sway, KDE, GNOME) — bufer aynan kerakli o'lchamda chiziladi,
+xiralashmaydi (`NUR_NO_FRACTIONAL=1` — o'chirish).
 Ma'lumotlar `~/.local/share/nur/<ilova>/` da, yuklab olingan fayllar `~/Downloads` da.
 
 `Headless` — oynasiz rejim: sinovlarda haqiqiy layout va chizish bilan bosish,
@@ -495,7 +497,7 @@ Belgilash: Shift+strelkalar/Home/End, Ctrl+A, sichqoncha bilan sudrash, ikki mar
 bosish — so'z, uch marta — hammasi (rangi `::selection` dan). Ctrl+C/X/V tizim buferi
 (X11 `CLIPBOARD`, Wayland `wl_data_device`) bilan ishlaydi: boshqa dasturlarga nusxalash va ulardan qo'yish.
 
-`::before`/`::after` (`content` bilan) va `transform: translate/scale/rotate` ham ishlaydi
+`::before`/`::after` (`content` bilan) va `transform: translate/scale/rotate/skew` ham ishlaydi
 (aylantirilgan qatlam matn va soyasi bilan birga aylanadi):
 masalan, faol yorliq ostidagi chiziq `scaleX` bilan o'sib chiqadi, tugma bosilganda
 biroz kichrayadi.
@@ -515,8 +517,8 @@ tugmalar (1️⃣). Kursor bunday emojini bitta belgidek aylanib o'tadi.
 
 ![](docs/native-emoji.png)
 
-**Hozircha yo'q** (prototip): `skew`;
-murakkab matn (RTL, lotin ligaturalari, arab/hind yozuvlari shakllanishi); Wayland'da kasr masshtab (1.25, 1.5 — butun songa yaxlitlanadi);
+**Hozircha yo'q** (prototip):
+murakkab matn (RTL, lotin ligaturalari, arab/hind yozuvlari shakllanishi);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat

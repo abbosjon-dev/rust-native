@@ -209,6 +209,7 @@ struct Vals {
     sx: f32,
     sy: f32,
     rot: f32,
+    skew: (f32, f32),
     bg: Color,
     color: Color,
     border: Color,
@@ -236,6 +237,7 @@ impl Vals {
             sx: s.scale.0,
             sy: s.scale.1,
             rot: s.rotate,
+            skew: s.skew,
             bg: s.bg,
             color: s.color,
             border: s.border_color,
@@ -249,6 +251,7 @@ impl Vals {
         s.translate = (self.tx, self.ty);
         s.scale = (self.sx, self.sy);
         s.rotate = self.rot;
+        s.skew = self.skew;
         s.bg = self.bg;
         s.color = self.color;
         s.border_color = self.border;
@@ -265,6 +268,7 @@ impl Vals {
                     && self.sx == o.sx
                     && self.sy == o.sy
                     && self.rot == o.rot
+                    && self.skew == o.skew
             }
             BG => self.bg == o.bg,
             COLOR => self.color == o.color,
@@ -284,6 +288,10 @@ impl Vals {
                 self.sx = a.sx + (b.sx - a.sx) * t;
                 self.sy = a.sy + (b.sy - a.sy) * t;
                 self.rot = a.rot + (b.rot - a.rot) * t;
+                self.skew = (
+                    a.skew.0 + (b.skew.0 - a.skew.0) * t,
+                    a.skew.1 + (b.skew.1 - a.skew.1) * t,
+                );
             }
             BG => self.bg = a.bg.mix(b.bg, t),
             COLOR => self.color = a.color.mix(b.color, t),

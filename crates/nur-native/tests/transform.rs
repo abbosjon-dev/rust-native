@@ -1,4 +1,4 @@
-//! `transform: rotate/scale` — piksellar darajasida tekshiruv.
+//! `transform: rotate/scale/skew` — piksellar darajasida tekshiruv.
 
 use nur::el;
 use nur_native::{Headless, Options};
@@ -45,6 +45,32 @@ fn rotate_45_is_diamond() {
     // Diagonal bo'ylab cho'zilgan: (150+28, 150+28) qizil, (150+40, 150) emas.
     assert!(red(&h, 178, 178));
     assert!(!red(&h, 190, 150));
+}
+
+#[test]
+fn skew_x_slants_vertical_edges() {
+    let Some(h) = boxed("skewX(45deg)") else {
+        return;
+    };
+    // x' = x + tan(45°)·y (markazdan): yuqorisi chapga, pasti o'ngga siljiydi.
+    assert!(red(&h, 86, 134) && !red(&h, 86, 166));
+    assert!(red(&h, 214, 166) && !red(&h, 214, 134));
+    assert!(red(&h, 150, 150));
+}
+
+#[test]
+fn skew_y_and_rotate_combine() {
+    let Some(h) = boxed("skewY(20deg)") else {
+        return;
+    };
+    // y' = y + tan(20°)·x: o'ng uchi pastga (≈ +18 px), chap uchi yuqoriga.
+    assert!(red(&h, 195, 180) && !red(&h, 105, 180));
+    assert!(red(&h, 105, 120) && !red(&h, 195, 120));
+    // skew(0) va rotate(0) — o'zgarishsiz.
+    let Some(h) = boxed("rotate(0deg) skew(0deg, 0deg)") else {
+        return;
+    };
+    assert!(red(&h, 101, 131) && red(&h, 199, 169) && !red(&h, 150, 175));
 }
 
 #[test]
