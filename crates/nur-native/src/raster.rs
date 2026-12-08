@@ -195,6 +195,29 @@ impl Path {
         }
     }
 
+    /// Yo'l bitta o'qlarga parallel to'rtburchakmi: (x0, y0, x1, y1).
+    pub fn as_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        let [c] = self.contours.as_slice() else {
+            return None;
+        };
+        let pts: &[Point] = match c.len() {
+            4 => c,
+            5 if dist(c[0], c[4]) < 1e-4 => &c[..4],
+            _ => return None,
+        };
+        let (x0, y0, x1, y1) = self.bounds()?;
+        let corner = |p: &Point| {
+            ((p.x - x0).abs() < 1e-4 || (p.x - x1).abs() < 1e-4)
+                && ((p.y - y0).abs() < 1e-4 || (p.y - y1).abs() < 1e-4)
+        };
+        // To'rtta burchak, qo'shnilari bir o'qda.
+        let axis = (0..4).all(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % 4]);
+            (a.x - b.x).abs() < 1e-4 || (a.y - b.y).abs() < 1e-4
+        });
+        (pts.iter().all(corner) && axis).then_some((x0, y0, x1, y1))
+    }
+
     fn bounds(&self) -> Option<(f32, f32, f32, f32)> {
         let mut it = self.contours.iter().flatten();
         let first = it.next()?;
@@ -515,47 +538,63 @@ impl Canvas {
         if !color.is_visible() {
             return;
         }
+        if let Some(r) = path.as_rect() {
+            self.fill_rect(r, color, clip);
+            return;
+        }
         if let Some(mask) = rasterize(path, clip.intersect(self.full())) {
             self.fill_mask(&mask, color);
         }
     }
 
     pub fn fill_mask(&mut self, m: &Mask, color: Color) {
-        for row in 0..m.h {
-            let y = m.y + row as i32;
-            if y < 0 || y >= self.h as i32 {
-                continue;
-            }
-            for col in 0..m.w {
-                let x = m.x + col as i32;
-                if x < 0 || x >= self.w as i32 {
-                    continue;
-                }
-                let cov = m.data[row * m.w + col];
-                if cov > 0.002 {
-                    self.blend(x as usize, y as usize, color, cov);
-                }
-            }
-        }
+        let full = self.full();
+        self.fill_mask_at(m, 0, 0, color, full);
     }
 
     /// Niqobni (masalan, harf) siljitib chizadi.
     pub fn fill_mask_at(&mut self, m: &Mask, dx: i32, dy: i32, color: Color, clip: Clip) {
         let clip = clip.intersect(self.full());
-        for row in 0..m.h {
-            let y = m.y + dy + row as i32;
-            if y < clip.y0 || y >= clip.y1 {
+        let (ox, oy) = (m.x + dx, m.y + dy);
+        let (c0, c1) = ((clip.x0 - ox).max(0), (clip.x1 - ox).min(m.w as i32));
+        let (r0, r1) = ((clip.y0 - oy).max(0), (clip.y1 - oy).min(m.h as i32));
+        if c0 >= c1 || r0 >= r1 {
+            return;
+        }
+        // Tez yo'l: kesish niqobi va gradient yo'q — butun sonli aralashtirish.
+        let simple = self.clip_mask.is_none() && self.gradient.is_none();
+        let solid = (u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b);
+        let (cr, cg, cb) = (u32::from(color.r), u32::from(color.g), u32::from(color.b));
+        let (c0, c1) = (c0 as usize, c1 as usize);
+        for row in r0..r1 {
+            let y = (oy + row) as usize;
+            let src = &m.data[row as usize * m.w + c0..row as usize * m.w + c1];
+            if !simple {
+                for (i, &cov) in src.iter().enumerate() {
+                    if cov > 0.002 {
+                        self.blend((ox as usize).wrapping_add(c0 + i), y, color, cov);
+                    }
+                }
                 continue;
             }
-            for col in 0..m.w {
-                let x = m.x + dx + col as i32;
-                if x < clip.x0 || x >= clip.x1 {
+            let start = y * self.w + (ox + c0 as i32) as usize;
+            let dst = &mut self.px[start..start + (c1 - c0)];
+            for (p, &cov) in dst.iter_mut().zip(src) {
+                if cov <= 0.002 {
                     continue;
                 }
-                let cov = m.data[row * m.w + col];
-                if cov > 0.002 {
-                    self.blend(x as usize, y as usize, color, cov);
+                let a = color.a * cov;
+                if a >= 0.998 {
+                    *p = solid;
+                    continue;
                 }
+                let a = (a * 256.0) as u32;
+                let inv = 256 - a;
+                let d = *p;
+                let (dr, dg, db) = ((d >> 16) & 255, (d >> 8) & 255, d & 255);
+                *p = (((cr * a + dr * inv) >> 8) << 16)
+                    | (((cg * a + dg * inv) >> 8) << 8)
+                    | ((cb * a + db * inv) >> 8);
             }
         }
     }
@@ -592,6 +631,70 @@ impl Canvas {
         let (dr, dg, db) = ((*p >> 16) & 255, (*p >> 8) & 255, *p & 255);
         let mix = |s: u8, d: u32| (f32::from(s) * a + d as f32 * (1.0 - a)).round() as u32;
         *p = (mix(c.r, dr) << 16) | (mix(c.g, dg) << 8) | mix(c.b, db);
+    }
+
+    /// O'qlarga parallel to'rtburchak (piksellarda, kasr chetlari bilan): niqobsiz.
+    fn fill_rect(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), color: Color, clip: Clip) {
+        let clip = clip.intersect(self.full());
+        let (ix0, iy0) = (
+            (x0.floor() as i32).max(clip.x0),
+            (y0.floor() as i32).max(clip.y0),
+        );
+        let (ix1, iy1) = (
+            (x1.ceil() as i32).min(clip.x1),
+            (y1.ceil() as i32).min(clip.y1),
+        );
+        if ix0 >= ix1 || iy0 >= iy1 {
+            return;
+        }
+        // Qoplama = gorizontal ulush × vertikal ulush (to'rtburchak uchun aniq).
+        let span =
+            |a: f32, b: f32, i: i32| (b.min(i as f32 + 1.0) - a.max(i as f32)).clamp(0.0, 1.0);
+        let w = (ix1 - ix0) as usize;
+        let cols: Vec<f32> = (ix0..ix1).map(|x| span(x0, x1, x)).collect();
+        let mut data = vec![0.0f32; w * (iy1 - iy0) as usize];
+        for (r, y) in (iy0..iy1).enumerate() {
+            let cy = span(y0, y1, y);
+            for (d, c) in data[r * w..(r + 1) * w].iter_mut().zip(&cols) {
+                *d = c * cy;
+            }
+        }
+        let m = Mask {
+            x: ix0,
+            y: iy0,
+            w,
+            h: (iy1 - iy0) as usize,
+            data,
+        };
+        self.fill_mask_at(&m, 0, 0, color, clip);
+    }
+
+    /// Guruh shaffofligi: `clip` ichida hozirgi rasmni `before` bilan aralashtiradi
+    /// (`alpha` — yangi chizilganning ulushi).
+    pub fn blend_with(&mut self, before: &[u32], alpha: f32, clip: Clip) {
+        let a = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
+        let (x0, y0) = (clip.x0.max(0) as usize, clip.y0.max(0) as usize);
+        let (x1, y1) = (
+            (clip.x1.max(0) as usize).min(self.w),
+            (clip.y1.max(0) as usize).min(self.h),
+        );
+        if x0 >= x1 {
+            return;
+        }
+        for y in y0..y1 {
+            let (s, e) = (y * self.w + x0, y * self.w + x1);
+            for (p, &o) in self.px[s..e].iter_mut().zip(&before[s..e]) {
+                let n = *p;
+                if n == o {
+                    continue;
+                }
+                let ch = |sh: u32| {
+                    let (nv, ov) = ((n >> sh) & 255, (o >> sh) & 255);
+                    ((nv * a + ov * (256 - a)) >> 8) << sh
+                };
+                *p = ch(16) | ch(8) | ch(0);
+            }
+        }
     }
 
     /// RGB baytlar (PNG uchun).

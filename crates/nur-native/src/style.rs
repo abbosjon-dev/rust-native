@@ -165,6 +165,8 @@ pub struct Style {
     pub gradient: Option<(f32, Color, Color)>,
     /// `transform: translate(...)` — foizlar elementning o'z o'lchamidan.
     pub translate: (Len, Len),
+    pub animation: Option<crate::anim::AnimSpec>,
+    pub transitions: Vec<crate::anim::TransSpec>,
 }
 
 impl Style {
@@ -229,6 +231,8 @@ impl Style {
             place_items: None,
             gradient: None,
             translate: (Len::ZERO, Len::ZERO),
+            animation: None,
+            transitions: Vec::new(),
         }
     }
 
@@ -373,6 +377,11 @@ pub fn compute(
         s.justify = a;
     }
     s
+}
+
+/// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
+pub fn apply_decl(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
+    apply(s, k, v, parent, env);
 }
 
 fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
@@ -599,6 +608,8 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "text-decoration" | "text-decoration-line" => s.strike = v.contains("line-through"),
         "text-transform" => s.upper = v == "uppercase",
         "transform" => s.translate = translate(v, fs, env),
+        "animation" => s.animation = crate::anim::parse_animation(v),
+        "transition" => s.transitions = crate::anim::parse_transition(v),
         _ => {}
     }
 }

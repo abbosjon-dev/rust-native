@@ -6,7 +6,7 @@
 //! - psevdo-klasslar: `:hover :active :focus :focus-visible :focus-within :disabled
 //!   :enabled :checked :first-child :last-child :root :empty :not() :is() :where()`;
 //! - `::placeholder` (faqat rang); boshqa psevdo-elementlar e'tiborsiz qoldiriladi;
-//! - `@media` (`prefers-color-scheme`, `min-width`, `max-width`), `@keyframes` o'tkaziladi;
+//! - `@media` (`prefers-color-scheme`, `min-width`, `max-width`), `@keyframes`;
 //! - o'ziga xoslik (specificity), tartib, `!important`, inline uslublar.
 
 use std::collections::HashMap;
@@ -82,9 +82,13 @@ struct Rule {
     decls: std::rc::Rc<Vec<Decl>>,
 }
 
+/// `@keyframes` nomi → kalit kadrlar (ulush 0..1 va e'lonlar), ulush bo'yicha tartiblangan.
+pub type Keyframes = HashMap<String, Vec<(f32, Vec<Decl>)>>;
+
 /// Uslublar to'plami (bir nechta `add_stylesheet` birlashadi).
 #[derive(Default)]
 pub struct Sheet {
+    pub keyframes: Keyframes,
     rules: Vec<Rule>,
     by_class: HashMap<String, Vec<usize>>,
     by_tag: HashMap<String, Vec<usize>>,
@@ -131,7 +135,14 @@ impl Sheet {
                         self.parse_block(body, media);
                     }
                 }
-                // @keyframes, @supports, @font-face… — o'tkazib yuboriladi.
+                if let Some(name) = at
+                    .strip_prefix("keyframes")
+                    .or_else(|| at.strip_prefix("-webkit-keyframes"))
+                {
+                    self.keyframes
+                        .insert(name.trim().to_owned(), parse_keyframes(body));
+                }
+                // @supports, @font-face… — o'tkazib yuboriladi.
                 continue;
             }
             let decls = std::rc::Rc::new(parse_decls(body));
@@ -302,6 +313,31 @@ fn parse_decls(body: &str) -> Vec<Decl> {
             })
         })
         .collect()
+}
+
+fn parse_keyframes(css: &str) -> Vec<(f32, Vec<Decl>)> {
+    let mut frames = Vec::new();
+    let mut i = 0;
+    while let Some(open) = find_unquoted(css, i, b'{') {
+        let close = matching_brace(css, open);
+        let decls = parse_decls(&css[open + 1..close.min(css.len())]);
+        for sel in css[i..open].split(',') {
+            let offset = match sel.trim() {
+                "from" => Some(0.0),
+                "to" => Some(1.0),
+                p => p
+                    .strip_suffix('%')
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .map(|v| v / 100.0),
+            };
+            if let Some(o) = offset {
+                frames.push((o, decls.clone()));
+            }
+        }
+        i = close + 1;
+    }
+    frames.sort_by(|a, b| a.0.total_cmp(&b.0));
+    frames
 }
 
 fn media_matches(q: &str, m: Media) -> bool {

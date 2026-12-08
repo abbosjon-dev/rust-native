@@ -411,7 +411,7 @@ qo'shish uchun shu traitni amalga oshirish kifoya. Ilova kodi va UI tizimi o'zga
 |---|---|---|
 | Web (WASM) | ✅ ishlaydi | — |
 | Test / SSR | ✅ `mock` backend | — |
-| Linux (X11) | 🧪 prototip — `nur-native` | animatsiyalar, Wayland, GPU |
+| Linux (X11) | 🧪 prototip — `nur-native` | Wayland, GPU, inkremental chizish |
 | Windows / macOS | ⏳ | `nur-native` renderer + Win32 / Cocoa oynasi |
 | Android / iOS | ⏳ | xuddi shu renderer + platforma oynasi/kiritish |
 
@@ -443,6 +443,7 @@ crates/nur-native/src/
 ├── layout.rs   block, flex (grow/shrink/wrap/align/justify/auto margin), grid
 │               (oddiy), absolute/fixed, matnni qatorlarga bo'lish, ellipsis
 ├── font.rs     TrueType o'quvchi (cmap 4/12, glyf, composite) + glif keshi
+├── anim.rs     @keyframes va transition: vaqt funksiyalari, oraliq qiymatlar
 ├── raster.rs   anti-aliasing'li rasterizator: path, egri chiziqlar, stroke,
 │               yumaloq to'rtburchak, blur soyalar, gradient, kesish maskasi
 ├── svg.rs      SVG path (`d`) — ikonkalar uchun, yoylar bilan
@@ -464,10 +465,16 @@ yozish va skrinshot (`NUR_SHOTS=papka cargo test -p vazifa-native`).
 `<select>` bosilganda o'zimiz chizgan ochiladigan ro'yxat chiqadi (sichqoncha, ↑/↓,
 Enter, Escape; tashqarida bosish yopadi).
 
-**Hozircha yo'q** (prototip): animatsiya va transition'lar; `::before`/`::after`;
+Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
+panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,
+`translate`, kenglik/balandlik), `cubic-bezier` vaqt funksiyalari bilan. Shaffoflik
+brauzerdagidek guruhga qo'llanadi. Animatsiya paytida oyna ~60 kadr/s ga intiladi;
+xiralashgan soyalar keshlanadi.
+
+**Hozircha yo'q** (prototip): `transform: scale/rotate`; `::before`/`::after`;
 slayder tutqichi;
 murakkab matn (RTL, ligatura, emoji); faqat X11 (Wayland — XWayland orqali);
-har kadrda to'liq qayta layout (birinchi kadr ~70 ms, keyingilari tezroq).
+har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat
 

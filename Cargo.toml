@@ -26,3 +26,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Native renderer (rasterizatsiya, layout) debug rejimda ham tez bo'lsin: testlar va
+# `cargo run` ko'p kadr chizadi.
+[profile.dev.package.nur-native]
+opt-level = 2

@@ -1,0 +1,483 @@
+//! # Animatsiyalar: `@keyframes` va `transition`
+//!
+//! Brauzerdagidek ishlaydi, lekin faqat chizish uchun muhim xossalar uchun:
+//! shaffoflik, siljish (`translate`), fon / matn / chegara rangi, kenglik va
+//! balandlik. Har kadrda hisoblangan uslub [`Animator::apply`] orqali o'tadi:
+//!
+//! - **transition** — qiymat o'zgarsa, eski ko'rinayotgan qiymatdan yangisiga
+//!   `duration` davomida silliq o'tadi (yarim yo'lda yana o'zgarsa — shu joydan);
+//! - **animation** — element paydo bo'lganda (yoki `animation-name` o'zgarganda)
+//!   kalit kadrlar bo'yicha bir marta o'ynaydi.
+//!
+//! `prefers-reduced-motion` so'rovi mos kelmaydi, ya'ni harakat yoqilgan.
+
+use std::collections::{HashMap, HashSet};
+
+use nur::backend::NodeId;
+
+use crate::css::{Decl, Keyframes};
+use crate::raster::Color;
+use crate::style::{self, Env, Len, Style};
+
+/// Vaqt funksiyasi: `cubic-bezier(x1, y1, x2, y2)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Easing(pub f32, pub f32, pub f32, pub f32);
+
+impl Easing {
+    pub const EASE: Easing = Easing(0.25, 0.1, 0.25, 1.0);
+    pub const LINEAR: Easing = Easing(0.0, 0.0, 1.0, 1.0);
+
+    pub fn parse(v: &str) -> Option<Easing> {
+        Some(match v {
+            "ease" => Self::EASE,
+            "linear" => Self::LINEAR,
+            "ease-in" => Easing(0.42, 0.0, 1.0, 1.0),
+            "ease-out" => Easing(0.0, 0.0, 0.58, 1.0),
+            "ease-in-out" => Easing(0.42, 0.0, 0.58, 1.0),
+            _ => {
+                let args = v.strip_prefix("cubic-bezier(")?.strip_suffix(')')?;
+                let n: Vec<f32> = args
+                    .split(',')
+                    .filter_map(|a| a.trim().parse().ok())
+                    .collect();
+                if n.len() != 4 {
+                    return None;
+                }
+                Easing(n[0].clamp(0.0, 1.0), n[1], n[2].clamp(0.0, 1.0), n[3])
+            }
+        })
+    }
+
+    /// Vaqt ulushi `x` (0..1) → harakat ulushi.
+    pub fn at(self, x: f32) -> f32 {
+        let x = x.clamp(0.0, 1.0);
+        if self == Self::LINEAR {
+            return x;
+        }
+        let Easing(x1, y1, x2, y2) = self;
+        let bez = |a: f32, b: f32, t: f32| {
+            let u = 1.0 - t;
+            3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+        };
+        // x(t) = x ni Nyuton usuli bilan yechamiz, kerak bo'lsa — ikkiga bo'lish.
+        let mut t = x;
+        for _ in 0..8 {
+            let err = bez(x1, x2, t) - x;
+            if err.abs() < 1e-4 {
+                return bez(y1, y2, t);
+            }
+            let u = 1.0 - t;
+            let d = 3.0 * u * u * x1 + 6.0 * u * t * (x2 - x1) + 3.0 * t * t * (1.0 - x2);
+            if d.abs() < 1e-6 {
+                break;
+            }
+            t = (t - err / d).clamp(0.0, 1.0);
+        }
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..30 {
+            t = (lo + hi) / 2.0;
+            if bez(x1, x2, t) < x {
+                lo = t;
+            } else {
+                hi = t;
+            }
+        }
+        bez(y1, y2, t)
+    }
+}
+
+/// `animation: <nom> <davomiylik> <vaqt funksiyasi> <kechikish>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimSpec {
+    pub name: String,
+    pub dur: f32,
+    pub delay: f32,
+    pub ease: Easing,
+}
+
+/// `transition` ro'yxatining bitta bandi.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransSpec {
+    pub prop: String,
+    pub dur: f32,
+    pub delay: f32,
+    pub ease: Easing,
+}
+
+/// `.2s`, `200ms` → millisekund.
+fn time(v: &str) -> Option<f32> {
+    if let Some(ms) = v.strip_suffix("ms") {
+        ms.parse().ok()
+    } else {
+        v.strip_suffix('s')?.parse::<f32>().ok().map(|s| s * 1000.0)
+    }
+}
+
+/// Bitta band: vaqtlar, vaqt funksiyasi va qolgan so'zlar.
+fn parts(v: &str) -> (Vec<f32>, Easing, Vec<String>) {
+    let (mut times, mut ease, mut words) = (Vec::new(), Easing::EASE, Vec::new());
+    for t in style::tokens(v) {
+        if let Some(ms) = time(&t) {
+            times.push(ms);
+        } else if let Some(e) = Easing::parse(&t) {
+            ease = e;
+        } else {
+            words.push(t);
+        }
+    }
+    (times, ease, words)
+}
+
+pub fn parse_animation(v: &str) -> Option<AnimSpec> {
+    // Bir nechta animatsiyadan faqat birinchisi.
+    let first = crate::css::split_top(v, b',').into_iter().next()?.trim();
+    let (times, ease, words) = parts(first);
+    const KEYWORDS: [&str; 12] = [
+        "none",
+        "infinite",
+        "forwards",
+        "backwards",
+        "both",
+        "normal",
+        "reverse",
+        "alternate",
+        "alternate-reverse",
+        "running",
+        "paused",
+        "initial",
+    ];
+    let name = words
+        .into_iter()
+        .find(|w| !KEYWORDS.contains(&w.as_str()) && w.parse::<f32>().is_err())?;
+    let dur = times.first().copied().unwrap_or(0.0);
+    (dur > 0.0).then(|| AnimSpec {
+        name,
+        dur,
+        delay: times.get(1).copied().unwrap_or(0.0),
+        ease,
+    })
+}
+
+pub fn parse_transition(v: &str) -> Vec<TransSpec> {
+    crate::css::split_top(v, b',')
+        .into_iter()
+        .filter_map(|item| {
+            let (times, ease, words) = parts(item.trim());
+            let prop = words.into_iter().next().unwrap_or_else(|| "all".into());
+            let dur = times.first().copied().unwrap_or(0.0);
+            (prop != "none" && dur > 0.0).then(|| TransSpec {
+                prop,
+                dur,
+                delay: times.get(1).copied().unwrap_or(0.0),
+                ease,
+            })
+        })
+        .collect()
+}
+
+// ───────────────────────── Animatsiya qilinadigan qiymatlar ─────────────────────────
+
+const PROPS: usize = 7;
+const OPACITY: usize = 0;
+const TRANSFORM: usize = 1;
+const BG: usize = 2;
+const COLOR: usize = 3;
+const BORDER: usize = 4;
+const WIDTH: usize = 5;
+const HEIGHT: usize = 6;
+
+/// CSS xossa nomi → bizning indekslarimiz.
+fn covers(prop: &str, i: usize) -> bool {
+    match prop {
+        "all" => true,
+        "opacity" => i == OPACITY,
+        "transform" | "translate" => i == TRANSFORM,
+        "background" | "background-color" => i == BG,
+        "color" => i == COLOR,
+        "border" | "border-color" => i == BORDER,
+        "width" => i == WIDTH,
+        "height" => i == HEIGHT,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Vals {
+    opacity: f32,
+    tx: Len,
+    ty: Len,
+    bg: Color,
+    color: Color,
+    border: Color,
+    width: Len,
+    height: Len,
+}
+
+fn lerp_len(a: Len, b: Len, t: f32) -> Len {
+    match (a, b) {
+        (Len::Val { px: p0, pct: q0 }, Len::Val { px: p1, pct: q1 }) => Len::Val {
+            px: p0 + (p1 - p0) * t,
+            pct: q0 + (q1 - q0) * t,
+        },
+        // `auto` bilan oraliq qiymat yo'q — darhol yangisi.
+        _ => b,
+    }
+}
+
+impl Vals {
+    fn of(s: &Style) -> Self {
+        Self {
+            opacity: s.opacity,
+            tx: s.translate.0,
+            ty: s.translate.1,
+            bg: s.bg,
+            color: s.color,
+            border: s.border_color,
+            width: s.width,
+            height: s.height,
+        }
+    }
+
+    fn write(&self, s: &mut Style) {
+        s.opacity = self.opacity;
+        s.translate = (self.tx, self.ty);
+        s.bg = self.bg;
+        s.color = self.color;
+        s.border_color = self.border;
+        s.width = self.width;
+        s.height = self.height;
+    }
+
+    fn same(&self, o: &Vals, i: usize) -> bool {
+        match i {
+            OPACITY => self.opacity == o.opacity,
+            TRANSFORM => self.tx == o.tx && self.ty == o.ty,
+            BG => self.bg == o.bg,
+            COLOR => self.color == o.color,
+            BORDER => self.border == o.border,
+            WIDTH => self.width == o.width,
+            _ => self.height == o.height,
+        }
+    }
+
+    /// `i`-xossani `a` → `b` orasida `t` ulushda.
+    fn lerp(&mut self, a: &Vals, b: &Vals, i: usize, t: f32) {
+        match i {
+            OPACITY => self.opacity = a.opacity + (b.opacity - a.opacity) * t,
+            TRANSFORM => {
+                self.tx = lerp_len(a.tx, b.tx, t);
+                self.ty = lerp_len(a.ty, b.ty, t);
+            }
+            BG => self.bg = a.bg.mix(b.bg, t),
+            COLOR => self.color = a.color.mix(b.color, t),
+            BORDER => self.border = a.border.mix(b.border, t),
+            WIDTH => self.width = lerp_len(a.width, b.width, t),
+            _ => self.height = lerp_len(a.height, b.height, t),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Tr {
+    from: Vals,
+    to: Vals,
+    start: f32,
+    dur: f32,
+    delay: f32,
+    ease: Easing,
+}
+
+impl Tr {
+    /// Ulush (0..1) yoki `None` — tugagan.
+    fn progress(&self, now: f32) -> Option<f32> {
+        let el = now - self.start - self.delay;
+        (el < self.dur).then(|| self.ease.at((el / self.dur).max(0.0)))
+    }
+}
+
+struct NodeTrans {
+    target: Vals,
+    running: [Option<Tr>; PROPS],
+}
+
+impl NodeTrans {
+    /// Hozir ko'rinayotgan qiymatlar.
+    fn shown(&self, now: f32) -> Vals {
+        let mut v = self.target;
+        for (i, tr) in self.running.iter().enumerate() {
+            if let Some(tr) = tr
+                && let Some(t) = tr.progress(now)
+            {
+                v.lerp(&tr.from, &tr.to, i, t);
+            }
+        }
+        v
+    }
+}
+
+struct Running {
+    name: String,
+    start: f32,
+    done: bool,
+}
+
+/// Barcha elementlarning animatsiya holati (kadrdan kadrga saqlanadi).
+#[derive(Default)]
+pub struct Animator {
+    now: f32,
+    trans: HashMap<NodeId, NodeTrans>,
+    anims: HashMap<NodeId, Running>,
+    seen: HashSet<NodeId>,
+    active: bool,
+}
+
+impl Animator {
+    pub fn begin_frame(&mut self, now: u64) {
+        self.now = now as f32;
+        self.seen.clear();
+        self.active = false;
+    }
+
+    /// Kadr tugadi: ko'rinmay qolgan elementlar unutiladi (qayta paydo bo'lsa —
+    /// animatsiya boshidan, brauzerdagidek).
+    pub fn end_frame(&mut self) {
+        let seen = &self.seen;
+        self.trans.retain(|id, _| seen.contains(id));
+        self.anims.retain(|id, _| seen.contains(id));
+    }
+
+    /// Kamida bitta animatsiya davom etyaptimi (keyingi kadr kerak).
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Hisoblangan uslubga animatsiyalarning joriy holatini qo'llaydi.
+    pub fn apply(&mut self, id: NodeId, s: &mut Style, keyframes: &Keyframes, env: Env) {
+        self.seen.insert(id);
+        let now = self.now;
+        let target = Vals::of(s);
+        let mut shown = target;
+        // ── transition ──
+        if !s.transitions.is_empty() || self.trans.contains_key(&id) {
+            let e = self.trans.entry(id).or_insert(NodeTrans {
+                target,
+                running: [None; PROPS],
+            });
+            if e.target != target {
+                let current = e.shown(now);
+                for i in 0..PROPS {
+                    if e.target.same(&target, i) {
+                        continue;
+                    }
+                    let spec = s.transitions.iter().rev().find(|t| covers(&t.prop, i));
+                    e.running[i] = spec.map(|t| Tr {
+                        from: current,
+                        to: target,
+                        start: now,
+                        dur: t.dur,
+                        delay: t.delay,
+                        ease: t.ease,
+                    });
+                }
+                e.target = target;
+            }
+            for (i, slot) in e.running.iter_mut().enumerate() {
+                if let Some(tr) = slot {
+                    match tr.progress(now) {
+                        Some(t) => {
+                            shown.lerp(&tr.from, &tr.to, i, t);
+                            self.active = true;
+                        }
+                        None => *slot = None,
+                    }
+                }
+            }
+        }
+        // ── @keyframes ──
+        match &s.animation {
+            Some(spec) if keyframes.contains_key(&spec.name) => {
+                let r = self.anims.entry(id).or_insert_with(|| Running {
+                    name: spec.name.clone(),
+                    start: now,
+                    done: false,
+                });
+                if r.name != spec.name {
+                    *r = Running {
+                        name: spec.name.clone(),
+                        start: now,
+                        done: false,
+                    };
+                }
+                let el = now - r.start - spec.delay;
+                if !r.done && el >= spec.dur {
+                    r.done = true;
+                }
+                if !r.done && el >= 0.0 {
+                    let frames = &keyframes[&spec.name];
+                    let p = el / spec.dur;
+                    // Atrofdagi ikki kalit kadr.
+                    let next = frames
+                        .iter()
+                        .position(|(o, _)| *o >= p)
+                        .unwrap_or(frames.len() - 1);
+                    let prev = next.saturating_sub(1);
+                    let (o0, d0) = &frames[prev];
+                    let (o1, d1) = &frames[next];
+                    let local = if o1 > o0 { (p - o0) / (o1 - o0) } else { 1.0 };
+                    let t = spec.ease.at(local);
+                    let mut base = s.clone();
+                    shown.write(&mut base);
+                    let a = frame_vals(&base, d0, env);
+                    let b = frame_vals(&base, d1, env);
+                    for i in 0..PROPS {
+                        shown.lerp(&a, &b, i, t);
+                    }
+                    self.active = true;
+                }
+            }
+            _ => {
+                self.anims.remove(&id);
+            }
+        }
+        shown.write(s);
+    }
+}
+
+/// Kalit kadr e'lonlari qo'llangan qiymatlar (yo'qlari — elementning o'zidan).
+fn frame_vals(base: &Style, decls: &[Decl], env: Env) -> Vals {
+    let mut s = base.clone();
+    for d in decls {
+        let v = style::substitute(&d.value, &s.vars);
+        style::apply_decl(&mut s, &d.name, v.trim(), base, env);
+    }
+    Vals::of(&s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn easing_endpoints_and_shape() {
+        for e in [Easing::EASE, Easing::LINEAR, Easing(0.2, 0.8, 0.2, 1.0)] {
+            assert!(e.at(0.0).abs() < 1e-3);
+            assert!((e.at(1.0) - 1.0).abs() < 1e-3);
+        }
+        // ease-out: boshida tez.
+        assert!(Easing::parse("ease-out").unwrap().at(0.25) > 0.35);
+        assert!((Easing::LINEAR.at(0.3) - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_shorthands() {
+        let a = parse_animation("nur-pop .24s cubic-bezier(.2,.9,.25,1.05)").unwrap();
+        assert_eq!(a.name, "nur-pop");
+        assert!((a.dur - 240.0).abs() < 1e-3);
+        assert!(parse_animation("none").is_none());
+        let t = parse_transition("background-color .2s,color 200ms ease-in,transform .08s");
+        assert_eq!(t.len(), 3);
+        assert_eq!(t[1].prop, "color");
+        assert!((t[2].dur - 80.0).abs() < 1e-3);
+        assert!(parse_transition("none").is_empty());
+    }
+}

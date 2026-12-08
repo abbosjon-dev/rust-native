@@ -16,6 +16,7 @@ fn main() {
             eprintln!("shrift topilmadi");
             std::process::exit(1);
         };
+        h.settle();
         if let Err(e) = h.save_png(path) {
             eprintln!("{e}");
             std::process::exit(1);

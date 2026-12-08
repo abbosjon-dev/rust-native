@@ -17,6 +17,7 @@ fn start() -> Option<Headless> {
 }
 
 fn shot(h: &Headless, name: &str) {
+    h.settle();
     if let Ok(dir) = std::env::var("NUR_SHOTS") {
         h.save_png(&format!("{dir}/{name}.png")).expect("png");
     } else {

@@ -17,6 +17,7 @@
 //! - [`run`] — oynada ishga tushirish (Linux, X11);
 //! - [`Headless`] — oynasiz: testlar va skrinshotlar uchun.
 
+pub mod anim;
 pub mod css;
 pub mod dom;
 pub mod font;
@@ -130,6 +131,8 @@ struct St {
     saved: Vec<(String, String)>,
     today: Option<String>,
     popup: Option<PopupState>,
+    anim: RefCell<anim::Animator>,
+    animating: bool,
 }
 
 /// Ochilgan `<select>` ro'yxati.
@@ -228,12 +231,19 @@ impl NativeBackend {
                 saved: Vec::new(),
                 today: None,
                 popup: None,
+                anim: RefCell::new(anim::Animator::default()),
+                animating: false,
             }),
         })
     }
 
     pub fn is_dirty(&self) -> bool {
         self.st.borrow().dirty
+    }
+
+    /// Animatsiya davom etyapti — keyingi kadr kerak.
+    pub fn is_animating(&self) -> bool {
+        self.st.borrow().animating
     }
 
     pub fn logs(&self) -> Vec<(LogLevel, String)> {
@@ -304,26 +314,37 @@ impl NativeBackend {
                 sheet: &st.sheet,
                 state: &state,
                 env,
+                anim: None,
             };
             let mut base = style::Style::initial();
             base.font_size = 16.0;
             b.style_of(st.html, &base).font_size
         };
         let env = Env { root_font, ..env };
+        let t0 = Instant::now();
+        st.anim.borrow_mut().begin_frame(st.now);
         let builder = Builder {
             dom: &st.dom,
             sheet: &st.sheet,
             state: &state,
             env,
+            anim: Some(&st.anim),
         };
         let mut root = builder.build_root(st.html);
+        let animating = {
+            let mut a = st.anim.borrow_mut();
+            a.end_frame();
+            a.is_active()
+        };
         let viewport = Rect {
             x: 0.0,
             y: 0.0,
             w: vw,
             h: vh,
         };
+        let t1 = Instant::now();
         render::layout_root(&mut root, fonts, viewport);
+        let t2 = Instant::now();
         if std::env::var("NUR_DUMP").is_ok() {
             let mut out = String::new();
             render::dump(&root, &st.dom, 0, &mut out);
@@ -375,8 +396,17 @@ impl NativeBackend {
                 },
             );
         }
+        if std::env::var("NUR_DEBUG").is_ok() {
+            eprintln!(
+                "  uslub {:?}, layout {:?}, chizish {:?}",
+                t1 - t0,
+                t2 - t1,
+                t2.elapsed()
+            );
+        }
         st.hits = hits;
         st.dirty = false;
+        st.animating = animating;
         canvas
     }
 
@@ -1563,6 +1593,17 @@ impl Headless {
         self.backend.find_text(text).is_some_and(|n| self.click(n))
     }
 
+    /// Animatsiyalar tugaguncha kadrlarni 16 ms qadam bilan chizadi (ko'pi bilan 2 s).
+    pub fn settle(&self) {
+        self.render();
+        let mut left = 2000;
+        while self.backend.is_animating() && left > 0 {
+            self.advance(16);
+            self.render();
+            left -= 16;
+        }
+    }
+
     pub fn advance(&self, ms: u64) {
         let now = self.backend.now() + ms;
         self.backend.run_timers(now);
@@ -1586,6 +1627,7 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
     let mut conn = x11::Conn::connect(&opts.title, w, h)?;
     let start = Instant::now();
     let mut frame: Option<Canvas> = None;
+    let mut frame_at = Instant::now();
     loop {
         let wait = backend
             .next_timer()
@@ -1594,6 +1636,12 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
             });
         let events = conn.poll(if backend.is_dirty() {
             Duration::from_millis(1)
+        } else if backend.is_animating() {
+            // ~60 kadr/s: oldingi kadrdan beri o'tgan vaqtni hisobga olamiz.
+            let since = frame_at.elapsed();
+            Duration::from_millis(16)
+                .saturating_sub(since)
+                .max(Duration::from_millis(1))
         } else {
             wait
         })?;
@@ -1641,7 +1689,8 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
             }
         }
         backend.run_timers(start.elapsed().as_millis() as u64);
-        if backend.is_dirty() || frame.is_none() {
+        if backend.is_dirty() || backend.is_animating() || frame.is_none() {
+            frame_at = Instant::now();
             frame = Some(backend.render(&fonts));
             expose = true;
         }

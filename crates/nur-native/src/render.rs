@@ -6,6 +6,7 @@
 //! 3. [`Painter`] — chizish (CSS tartibida: fon → chegara → kontent → bolalar,
 //!    joylashgan elementlar `z-index` bo'yicha keyin) va bosish maydonlari.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -26,6 +27,8 @@ pub struct Builder<'a> {
     pub sheet: &'a Sheet,
     pub state: &'a State<'a>,
     pub env: Env,
+    /// Animatsiyalar (yo'q bo'lsa — uslub o'zgarishsiz).
+    pub anim: Option<&'a std::cell::RefCell<crate::anim::Animator>>,
 }
 
 enum Item {
@@ -85,7 +88,13 @@ impl Builder<'_> {
     }
 
     fn element(&self, id: NodeId, parent: &Rc<Style>) -> Vec<Item> {
-        let style = self.style_of(id, parent);
+        let mut style = self.style_of(id, parent);
+        if let Some(anim) = self.anim
+            && style.display != Display::None
+        {
+            anim.borrow_mut()
+                .apply(id, &mut style, &self.sheet.keyframes, self.env);
+        }
         match style.display {
             Display::None => Vec::new(),
             Display::Contents => {
@@ -328,11 +337,22 @@ impl Painter<'_> {
         clip: Clip,
         opacity: f32,
     ) {
+        // Guruh shaffofligi (`opacity < 1`): butun qatlam to'liq chiziladi, keyin
+        // oldingi rasm bilan bir marta aralashtiriladi — ichki elementlar bir-biri
+        // orqali ko'rinmaydi (brauzerdagidek).
+        let own = b.style.opacity;
+        let group = own < 0.997 && opacity * own > 0.003;
+        let before = group.then(|| self.canvas.px.clone());
+        // paint_tree o'z shaffofligini ko'paytiradi; guruhda uni bekor qilamiz.
+        let inner = if group { opacity / own } else { opacity };
         let mut layers = Vec::new();
-        self.paint_tree(b, lx, ly, px, py, clip, opacity, &mut layers, true);
+        self.paint_tree(b, lx, ly, px, py, clip, inner, &mut layers, true);
         layers.sort_by_key(|l| (l.z, l.order));
         for l in layers {
             self.paint_stack(l.b, l.lx, l.ly, l.px, l.py, l.clip, l.opacity);
+        }
+        if let Some(before) = before {
+            self.canvas.blend_with(&before, own, clip);
         }
     }
 
@@ -350,10 +370,15 @@ impl Painter<'_> {
         is_root: bool,
     ) {
         let s = &b.style;
-        if !is_root && s.position != Position::Static {
+        // Joylashgan element va shaffof element — alohida qatlam (stacking context).
+        if !is_root && (s.position != Position::Static || s.opacity < 0.997) {
             let order = layers.len();
             layers.push(Layer {
-                z: s.z,
+                z: if s.position == Position::Static {
+                    0
+                } else {
+                    s.z
+                },
                 order,
                 b,
                 lx,
@@ -365,10 +390,9 @@ impl Painter<'_> {
             });
             return;
         }
+        // Shaffof element chizilmaydi, lekin bosiladi (brauzerdagidek).
         let opacity = opacity * s.opacity;
-        if opacity <= 0.003 {
-            return;
-        }
+        let painted = opacity > 0.003;
         // `transform: translate()` — faqat chizish va bosish joyini suradi.
         let (px, py) = (px + s.translate.0.or0(b.w), py + s.translate.1.or0(b.h));
         if s.visible
@@ -387,7 +411,7 @@ impl Painter<'_> {
                 scroll: s.scroll && b.content_bottom > b.h + 0.5,
             });
         }
-        if s.visible {
+        if s.visible && painted {
             self.paint_box(b, px, py, clip, opacity);
         }
         let mut child_clip = clip;
@@ -449,6 +473,7 @@ impl Painter<'_> {
         self.canvas.clip_mask = saved_mask;
         if let Some((w, color, off)) = s.outline
             && w > 0.0
+            && painted
         {
             let r = s.radius.map(|r| r + off + w);
             let mut p = Path::new();
@@ -481,35 +506,22 @@ impl Painter<'_> {
     fn paint_box(&mut self, b: &LBox, x: f32, y: f32, clip: Clip, opacity: f32) {
         let s = &b.style;
         let (w, h) = (b.w, b.h);
-        // Soyalar (tashqi): yoyiq (spread) aniq, xiralik (blur) — bir necha qatlam bilan.
+        // Soyalar (tashqi): yoyiq (spread) aniq, xiralik (blur) — keshdagi niqob bilan.
         for sh in s.shadows.iter().rev().filter(|sh| !sh.inset) {
             let grow = sh.spread;
-            let mut p = Path::new();
-            self.rrect(
-                &mut p,
-                x + sh.x - grow,
-                y + sh.y - grow,
-                w + 2.0 * grow,
-                h + 2.0 * grow,
-                s.radius.map(|r| (r + grow).max(0.0)),
-                false,
-            );
             let color = sh.color.with_alpha(opacity);
+            let r = s.radius.map(|r| (r + grow).max(0.0));
+            let (sx, sy) = (x + sh.x - grow, y + sh.y - grow);
+            let (sw, shh) = (w + 2.0 * grow, h + 2.0 * grow);
             if sh.blur < 0.5 {
+                let mut p = Path::new();
+                self.rrect(&mut p, sx, sy, sw, shh, r, false);
                 self.canvas.fill_path(&p, color, clip);
                 continue;
             }
-            // CSS: blur radiusi = 2σ. Niqob katta maydonda chiziladi, keyin xiralashadi.
-            let wide = Clip {
-                x0: -100_000,
-                y0: -100_000,
-                x1: 100_000,
-                y1: 100_000,
-            };
-            if let Some(mask) = crate::raster::rasterize(&p, wide) {
-                let blurred = crate::raster::blur(&mask, sh.blur / 2.0 * self.k);
-                self.canvas.fill_mask_at(&blurred, 0, 0, color, clip);
-            }
+            let mask = shadow_mask(sx * self.k, sy * self.k, sw, shh, r, sh.blur, self.k);
+            self.canvas
+                .fill_mask_at(&mask.0, mask.1, mask.2, color, clip);
         }
         // Ikonka (mask): fon rangi bilan SVG chiziladi, to'rtburchak emas.
         if let Some(img) = &s.mask {
@@ -880,6 +892,63 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
             p.canvas.fill_path(&tick, pop.accent, panel_clip);
         }
     }
+}
+
+type ShadowKey = (i32, i32, [i32; 4], i32);
+
+thread_local! {
+    /// Xiralashtirilgan soya niqoblari: shakl o'zgarmasa (animatsiyada ham) qayta
+    /// hisoblanmaydi — faqat joyi suriladi.
+    static SHADOWS: RefCell<HashMap<ShadowKey, Rc<crate::raster::Mask>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Soya niqobi va uni chizish siljishi (piksel). `x`, `y` — piksellarda.
+fn shadow_mask(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: [f32; 4],
+    blur: f32,
+    k: f32,
+) -> (Rc<crate::raster::Mask>, i32, i32) {
+    // Soya xira — butun pikselga yaxlitlash ko'rinmaydi, lekin animatsiyada
+    // (kasr siljishlarda) kesh ishlashini ta'minlaydi.
+    let q = |v: f32| (v * 4.0).round() as i32;
+    let (ix, iy) = (x.round(), y.round());
+    let key = (q(w * k), q(h * k), r.map(|v| q(v * k)), q(blur * k));
+    let mask = SHADOWS.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(m) = c.get(&key) {
+            return m.clone();
+        }
+        if c.len() > 512 {
+            c.clear();
+        }
+        let mut p = Path::new();
+        p.rounded_rect(0.0, 0.0, w * k, h * k, r.map(|v| v * k), false);
+        let wide = Clip {
+            x0: -100_000,
+            y0: -100_000,
+            x1: 100_000,
+            y1: 100_000,
+        };
+        // CSS: blur radiusi = 2σ.
+        let m = crate::raster::rasterize(&p, wide)
+            .map(|m| crate::raster::blur(&m, blur / 2.0 * k))
+            .unwrap_or(crate::raster::Mask {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+                data: Vec::new(),
+            });
+        let m = Rc::new(m);
+        c.insert(key, m.clone());
+        m
+    });
+    (mask, ix as i32, iy as i32)
 }
 
 /// Joylash: oqim + absolute/fixed.
