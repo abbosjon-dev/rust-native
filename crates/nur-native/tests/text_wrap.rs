@@ -153,3 +153,35 @@ fn small_caps() {
     // "AB" kichraytirilgan: oddiy "S"dan bitta harf kengligi kichikroq.
     assert!(w("AB") / 2.0 < w("S"), "{} {}", w("AB"), w("S"));
 }
+
+#[test]
+fn text_emphasis_marks() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 100), || {
+        el("p")
+            .attr("id", "p")
+            .style("font-size", "28px")
+            .style("margin", "30px 0 0")
+            .style("text-emphasis", "filled dot rgb(255, 0, 0)")
+            .child("Ab")
+    }) else {
+        return;
+    };
+    h.settle();
+    let r = h.backend.text_rects()[0].1;
+    let c = h.render();
+    let k = c.w as f32 / 300.0;
+    let reds: Vec<(usize, usize)> = (0..c.h)
+        .flat_map(|y| (0..c.w).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let p = c.px[y * c.w + x];
+            (p >> 16) & 255 > 200 && (p >> 8) & 255 < 80 && p & 255 < 80
+        })
+        .collect();
+    assert!(!reds.is_empty());
+    // Belgilar matn tepasida va ikki guruhda (har harf ustida).
+    let top = (r.y + r.h * 0.3) * k;
+    assert!(reds.iter().all(|&(_, y)| (y as f32) < top), "{r:?}");
+    let mid = (r.x + r.w / 2.0) * k;
+    assert!(reds.iter().any(|&(x, _)| (x as f32) < mid));
+    assert!(reds.iter().any(|&(x, _)| (x as f32) > mid));
+}

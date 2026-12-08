@@ -1035,6 +1035,8 @@ pub struct Style {
     pub deco_thick: f32,
     /// `-webkit-text-stroke`: qalinlik va rang (`None` — `currentColor`).
     pub text_stroke: (f32, Option<Color>),
+    /// `text-emphasis`: belgi, rang (`None` — matn rangi), pastda (`under`).
+    pub emphasis: Option<Rc<(String, Option<Color>, bool)>>,
     /// `font-variant-caps`: 1 — small-caps, 2 — all-small-caps.
     pub small_caps: u8,
     /// `text-underline-offset` (`None` — avtomatik).
@@ -1282,6 +1284,7 @@ impl Style {
             deco_thick: 0.0,
             deco_offset: None,
             small_caps: 0,
+            emphasis: None,
             text_stroke: (0.0, None),
             list_inside: false,
             bar_colors: None,
@@ -1467,6 +1470,7 @@ pub fn compute(
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
         small_caps: parent.small_caps,
+        emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
         list_inside: parent.list_inside,
         bar_colors: parent.bar_colors,
@@ -1749,7 +1753,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 206] = [
+const PROPERTIES: [&str; 210] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1935,6 +1939,10 @@ const PROPERTIES: [&str; 206] = [
     "text-decoration-line",
     "text-decoration-style",
     "text-decoration-thickness",
+    "text-emphasis",
+    "text-emphasis-color",
+    "text-emphasis-position",
+    "text-emphasis-style",
     "text-indent",
     "text-overflow",
     "text-shadow",
@@ -2397,6 +2405,66 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                         _ => len(&t).or0(0.0),
                     };
                 }
+            }
+        }
+        "text-emphasis"
+        | "-webkit-text-emphasis"
+        | "text-emphasis-style"
+        | "-webkit-text-emphasis-style" => {
+            let under = s.emphasis.as_ref().is_some_and(|e| e.2);
+            let mut color = s.emphasis.as_ref().and_then(|e| e.1);
+            let (mut fill, mut shape, mut text) = (None, None, None);
+            for t in tokens(v) {
+                match t.as_str() {
+                    "none" => {}
+                    "filled" => fill = Some(true),
+                    "open" => fill = Some(false),
+                    "dot" | "circle" | "double-circle" | "triangle" | "sesame" => {
+                        shape = Some(t.clone());
+                    }
+                    q if q.starts_with('"') || q.starts_with('\'') => {
+                        text = Some(q.trim_matches(['"', '\'']).to_owned());
+                    }
+                    _ => {
+                        if k.ends_with("emphasis") {
+                            color = parse_color(&t, s.color).or(color);
+                        }
+                    }
+                }
+            }
+            let mark = text.or_else(|| {
+                if fill.is_none() && shape.is_none() {
+                    return None;
+                }
+                let filled = fill.unwrap_or(true);
+                Some(
+                    match (shape.as_deref().unwrap_or("circle"), filled) {
+                        ("dot", true) => "•",
+                        ("dot", false) => "◦",
+                        ("circle", true) => "●",
+                        ("circle", false) => "○",
+                        ("double-circle", true) => "◉",
+                        ("double-circle", false) => "◎",
+                        ("triangle", true) => "▲",
+                        ("triangle", false) => "△",
+                        (_, true) => "﹅",
+                        (_, false) => "﹆",
+                    }
+                    .to_owned(),
+                )
+            });
+            s.emphasis = mark.map(|m| Rc::new((m, color, under)));
+        }
+        "text-emphasis-color" | "-webkit-text-emphasis-color" => {
+            if let Some(e) = &s.emphasis {
+                let c = parse_color(v, s.color);
+                s.emphasis = Some(Rc::new((e.0.clone(), c, e.2)));
+            }
+        }
+        "text-emphasis-position" | "-webkit-text-emphasis-position" => {
+            if let Some(e) = &s.emphasis {
+                let under = v.split_whitespace().any(|t| t == "under");
+                s.emphasis = Some(Rc::new((e.0.clone(), e.1, under)));
             }
         }
         "-webkit-text-stroke-width" => s.text_stroke.0 = len(v).or0(0.0),

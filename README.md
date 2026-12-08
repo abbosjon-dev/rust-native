@@ -663,6 +663,7 @@ Konteyner birliklari: `cqw`/`cqi`, `cqh`/`cqb`, `cqmin`/`cqmax` (eng yaqin konte
 `@starting-style { ... }` — element birinchi paydo bo'lganda (yoki `display: none`dan chiqqanda) `transition` shu uslubdan boshlanadi.
 `@font-face { font-family; src: url(fayl.ttf); font-weight }` — fayldan shrift oilasi (TrueType/OpenType; qalin varianti alohida qoida bilan), `font-family` nomi bilan tanlanadi.
 `@property --nom { inherits; initial-value }` — ro'yxatdan o'tgan maxsus xossalar: boshlang'ich qiymat va `inherits: false` (bolalarga o'tmaydi).
+`text-emphasis: filled circle rang` (`-style`, `-color`, `-position: under`; `"*"` kabi matnli belgi) — har bir harf ustida/ostida belgi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

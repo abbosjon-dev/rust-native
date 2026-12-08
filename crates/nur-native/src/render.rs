@@ -72,6 +72,7 @@ fn anonymous(parent: &Style) -> Style {
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
         small_caps: parent.small_caps,
+        emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
         list_inside: parent.list_inside,
         bar_colors: parent.bar_colors,
@@ -2119,6 +2120,10 @@ impl Painter<'_> {
                             let base = y + line.y + line.baseline - rs.shift;
                             self.decorate(rs, x + f.x, base, f.w, opacity, clip);
                         }
+                        if let Some(e) = &rs.emphasis {
+                            let base = y + line.y + line.baseline - rs.shift;
+                            self.emphasize(rs, e, &f.text, x + f.x, base, opacity, clip);
+                        }
                     }
                 }
             }
@@ -2572,6 +2577,50 @@ impl Painter<'_> {
                 false,
             );
             self.canvas.fill_path(&inner, white, clip);
+        }
+    }
+
+    /// `text-emphasis`: har bir ko'rinadigan belgi ustida (yoki ostida) kichik belgi.
+    #[allow(clippy::too_many_arguments)]
+    fn emphasize(
+        &mut self,
+        rs: &Style,
+        (mark, color, under): &(String, Option<Color>, bool),
+        text: &str,
+        x: f32,
+        base: f32,
+        opacity: f32,
+        clip: Clip,
+    ) {
+        let fs = rs.font_size;
+        let ms = Style {
+            font_size: fs * 0.5,
+            color: color.unwrap_or(rs.color),
+            text_fill: None,
+            deco: 0,
+            text_stroke: (0.0, None),
+            text_shadow: None,
+            emphasis: None,
+            letter_spacing: 0.0,
+            ..rs.clone()
+        };
+        let mw = self.fonts.measure(mark, ms.font_size, ms.face(), 0.0);
+        let y = if *under {
+            base + fs * 0.25 + ms.font_size * 0.8
+        } else {
+            base - fs * 0.85
+        };
+        for (i, ch) in text.char_indices() {
+            if ch.is_whitespace() || ch.is_ascii_punctuation() {
+                continue;
+            }
+            let pre = self
+                .fonts
+                .measure(&text[..i], fs, rs.face(), rs.letter_spacing);
+            let cw = self
+                .fonts
+                .measure(&text[i..i + ch.len_utf8()], fs, rs.face(), 0.0);
+            self.text(mark, x + pre + (cw - mw) / 2.0, y, &ms, opacity, clip);
         }
     }
 
