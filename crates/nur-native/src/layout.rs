@@ -160,6 +160,8 @@ pub struct LBox {
     pub content_bottom: f32,
     /// `<li>` markeri: `•`, `◦`, `▪` yoki raqam (`"3."`).
     pub marker: Option<String>,
+    /// `li::marker` uslubi (rang, shrift o'lchami/qalinligi).
+    pub marker_style: Option<Rc<Style>>,
 }
 
 impl LBox {
@@ -175,6 +177,7 @@ impl LBox {
             h: 0.0,
             content_bottom: 0.0,
             marker: None,
+            marker_style: None,
         }
     }
 

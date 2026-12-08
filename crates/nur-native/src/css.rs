@@ -161,6 +161,8 @@ pub struct Sheet {
     other: Vec<usize>,
     /// `@layer` nomlari — e'lon tartibida.
     layers: Vec<String>,
+    /// Qoidalarda uchragan psevdo-elementlar (`marker`, `first-letter`…).
+    pseudos: Vec<String>,
 }
 
 /// Selektorlarni tekshirish uchun joriy holat.
@@ -302,6 +304,8 @@ impl Sheet {
                     p,
                     "placeholder"
                         | "selection"
+                        | "marker"
+                        | "first-letter"
                         | "before"
                         | "after"
                         | "-webkit-slider-thumb"
@@ -311,6 +315,11 @@ impl Sheet {
                 continue;
             }
             let idx = self.rules.len();
+            if let Some(p) = &selector.pseudo_element
+                && !self.pseudos.contains(p)
+            {
+                self.pseudos.push(p.clone());
+            }
             let key = &selector.parts[0].0;
             if let Some(c) = key.classes.first() {
                 self.by_class.entry(c.clone()).or_default().push(idx);
@@ -326,6 +335,11 @@ impl Sheet {
                 decls: decls.clone(),
             });
         }
+    }
+
+    /// Shu psevdo-element uchun biror qoida bormi (arzon oldindan tekshiruv).
+    pub fn has_pseudo(&self, name: &str) -> bool {
+        self.pseudos.iter().any(|p| p == name)
     }
 
     /// Elementga mos e'lonlar, kaskad tartibida (oxirgisi g'olib).

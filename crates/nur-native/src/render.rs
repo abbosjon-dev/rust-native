@@ -274,6 +274,21 @@ impl Builder<'_> {
         let mut b = LBox::new(Some(id), style.clone(), kind_for(&style));
         if tag == "li" && style.display == Display::Block {
             b.marker = self.list_marker(id, &style);
+            // `li::marker`: rang, shrift, `content` (o'z matni).
+            if self.sheet.has_pseudo("marker") {
+                let decls = self.sheet.matching(self.state, id, Some("marker"));
+                if !decls.is_empty() {
+                    if let Some(c) = decls.iter().rev().find(|d| d.name == "content") {
+                        let c = c.value.trim();
+                        b.marker = match c {
+                            "normal" => b.marker.take(),
+                            "none" => None,
+                            _ => Some(content_text(self.dom, id, c, &self.counters.borrow())),
+                        };
+                    }
+                    b.marker_style = Some(Rc::new(compute("span", &decls, &[], &style, self.env)));
+                }
+            }
         }
         b.children = self.children(id, &style, is_flex);
         // `order`: flex/grid bolalari shu tartibda joylanadi va chiziladi.
@@ -508,9 +523,57 @@ impl Builder<'_> {
             }
         }
         out.extend(self.pseudo(id, "after", style));
+        if style.display != Display::Inline && self.sheet.has_pseudo("first-letter") {
+            self.first_letter(id, &mut out);
+        }
         // Shu element ichida ochilgan hisoblagichlar ko'lami tugadi.
         self.counters.borrow_mut().retain(|c| c.2 != id);
         out
+    }
+
+    /// `::first-letter`: birinchi matn bo'lagining birinchi harfi (oldidagi va
+    /// ortidagi tinish belgilari bilan) alohida uslubda.
+    fn first_letter(&self, id: NodeId, out: &mut Vec<Item>) {
+        let Some(i) = out.iter().position(|it| match it {
+            Item::Text(r) => !r.text.trim().is_empty(),
+            Item::Box(_) => true,
+        }) else {
+            return;
+        };
+        let Item::Text(run) = &out[i] else {
+            return;
+        };
+        let decls = self.sheet.matching(self.state, id, Some("first-letter"));
+        if decls.is_empty() {
+            return;
+        }
+        let text = run.text.clone();
+        let lead = text.len() - text.trim_start().len();
+        let rest = &text[lead..];
+        let punct = |c: char| c.is_ascii_punctuation() || "«»“”„‘’".contains(c);
+        let mut end = 0;
+        let mut letter = false;
+        for (j, c) in rest.char_indices() {
+            if punct(c) {
+                end = j + c.len_utf8();
+            } else if !letter && !c.is_whitespace() {
+                letter = true;
+                end = j + c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let fl = Rc::new(compute("span", &decls, &[], &run.style, self.env));
+        let base = run.style.clone();
+        let mut parts = Vec::new();
+        if lead > 0 {
+            parts.push(Item::Text(Run::new(text[..lead].to_owned(), base.clone())));
+        }
+        parts.push(Item::Text(Run::new(rest[..end].to_owned(), fl)));
+        if end < rest.len() {
+            parts.push(Item::Text(Run::new(rest[end..].to_owned(), base)));
+        }
+        out.splice(i..=i, parts);
     }
 
     /// `counter-reset` → `counter-set` → `counter-increment` (CSS tartibi).
@@ -2079,15 +2142,32 @@ impl Painter<'_> {
                 b.style.clone(),
             )
         });
-        let mut ms = (*ts).clone();
-        ms.color = s.color;
-        ms.deco = 0;
-        ms.italic = false;
+        let ms = match &b.marker_style {
+            Some(m) => {
+                let mut ms = (**m).clone();
+                ms.deco = 0;
+                ms
+            }
+            None => {
+                let mut ms = (*ts).clone();
+                ms.color = s.color;
+                ms.deco = 0;
+                ms.italic = false;
+                ms
+            }
+        };
         let w = self
             .fonts
             .measure(m, ms.font_size, ms.face(), ms.letter_spacing);
         // Brauzer: marker va matn orasida ~0.5em.
-        let gap = if m.ends_with('.') { 0.3 } else { 0.55 } * ms.font_size;
+        // `content: "→ "` — oraliq matnning o'zida.
+        let gap = if m.ends_with(char::is_whitespace) {
+            0.0
+        } else if m.ends_with('.') {
+            0.3
+        } else {
+            0.55
+        } * ms.font_size;
         self.text(m, left - gap - w, base, &ms, opacity, clip);
     }
 
