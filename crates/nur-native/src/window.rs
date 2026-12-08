@@ -160,8 +160,36 @@ fn rezoom(
     Some(k)
 }
 
-/// Keysym → `NativeBackend::key` chaqiruvi.
-fn key(backend: &NativeBackend, keysym: u32, shift: bool, ctrl: bool) {
+/// Keysym → `NativeBackend::key` chaqiruvi. `dead` — kutilayotgan o'lik tugma
+/// (´, ¨, ^ ...): keyingi harf bilan birlashtiriladi (´ + e → é).
+fn key(backend: &NativeBackend, dead: &mut Option<u32>, keysym: u32, shift: bool, ctrl: bool) {
+    if !ctrl && crate::x11::is_dead(keysym) {
+        if let Some(prev) = dead.take() {
+            // Oldingisi urg'u bo'lib yoziladi; ikki marta bosilgani shu bilan tugaydi.
+            backend.type_text(&crate::x11::compose(prev, None));
+            if prev == keysym {
+                return;
+            }
+        }
+        *dead = Some(keysym);
+        return;
+    }
+    if let Some(prev) = *dead {
+        let c = crate::x11::keysym_char(keysym);
+        let name = crate::x11::key_name(keysym);
+        if c.is_none() && name.is_none() {
+            // Shift kabi modifikator — kutish davom etadi.
+            return;
+        }
+        *dead = None;
+        if !ctrl && let Some(c) = c {
+            backend.type_text(&crate::x11::compose(prev, Some(c)));
+            return;
+        }
+        if name != Some("Escape") {
+            backend.type_text(&crate::x11::compose(prev, None));
+        }
+    }
     if let Some(name) = crate::x11::key_name(keysym) {
         let text = (name == " ").then_some(' ');
         backend.key(name, text, shift, ctrl);
@@ -185,6 +213,7 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
         backend.set_scale(k);
     }
 
+    let mut dead: Option<u32> = None;
     let start = Instant::now();
     let mut frame: Option<Canvas> = None;
     let mut frame_at = Instant::now();
@@ -270,7 +299,7 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                     keysym,
                     shift,
                     ctrl,
-                } => key(backend, keysym, shift, ctrl),
+                } => key(backend, &mut dead, keysym, shift, ctrl),
                 WinEvent::Paste(text) => backend.paste_text(&text),
                 WinEvent::Scale(s) => {
                     density = s;

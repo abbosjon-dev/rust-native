@@ -533,6 +533,11 @@ ortiqcha belgi yozilmaydi, qo'yilgan (paste) matn sig'ganicha qisqartiriladi.
 tushiriladi, Ctrl+Z qaytaradi), son bo'lmagan harflar yozilmaydi. Escape sahifadagi
 matn belgilashni olib tashlaydi.
 
+O'lik tugmalar (dead keys, masalan `us intl` tartibi): ´ + e → é, ¨ + O → Ö,
+˘ + g → ğ; bo'sh joy yoki tugmani ikki marta bosish urg'u belgisining o'zini
+yozadi. X11'da klaviatura tartibi o'zgarsa (`setxkbmap`, MappingNotify), xarita
+qayta o'qiladi.
+
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,
 `translate`, kenglik/balandlik), `cubic-bezier` vaqt funksiyalari bilan. Shaffoflik

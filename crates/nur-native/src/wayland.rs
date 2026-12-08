@@ -1052,8 +1052,10 @@ impl Wl {
                 self.serial = serial;
                 if state == 1 {
                     let keysym = self.press(key);
-                    let modifier =
-                        (0xffe1..=0xffee).contains(&keysym) || (0xfe01..=0xfe0f).contains(&keysym);
+                    // Modifikatorlar va o'lik tugmalar takrorlanmaydi.
+                    let modifier = (0xffe1..=0xffee).contains(&keysym)
+                        || (0xfe01..=0xfe0f).contains(&keysym)
+                        || crate::x11::is_dead(keysym);
                     self.held = (!modifier && self.repeat.0 > 0).then(|| {
                         (
                             key,
@@ -1961,7 +1963,7 @@ const CYRILLIC: [(&str, char); 41] = [
     ("o_bar", 'ө'),
 ];
 
-const NAMED: [(&str, u32); 47] = [
+const NAMED: [(&str, u32); 57] = [
     ("BackSpace", 0xff08),
     ("Tab", 0xff09),
     ("ISO_Left_Tab", 0xfe20),
@@ -2009,6 +2011,16 @@ const NAMED: [(&str, u32); 47] = [
     ("quoteleft", 0x60),
     ("Byelorussian_shortu", 0x6ae),
     ("Byelorussian_SHORTU", 0x6be),
+    ("dead_grave", 0xfe50),
+    ("dead_acute", 0xfe51),
+    ("dead_circumflex", 0xfe52),
+    ("dead_tilde", 0xfe53),
+    ("dead_macron", 0xfe54),
+    ("dead_breve", 0xfe55),
+    ("dead_diaeresis", 0xfe57),
+    ("dead_abovering", 0xfe58),
+    ("dead_caron", 0xfe5a),
+    ("dead_cedilla", 0xfe5b),
 ];
 
 /// XKB keysym nomi → qiymati (noma'lum bo'lsa 0).
@@ -2138,6 +2150,7 @@ xkb_symbols "(unnamed)" {
         assert_eq!(keysym_from_name("asciitilde"), u32::from('~'));
         assert_eq!(keysym_from_name("odiaeresis"), 0xf6);
         assert_eq!(keysym_from_name("U2019"), 0x0100_2019);
+        assert_eq!(keysym_from_name("dead_acute"), 0xfe51);
         let ch = |n| crate::x11::keysym_char(keysym_from_name(n));
         assert_eq!(ch("Cyrillic_ka_descender"), Some('қ'));
         assert_eq!(ch("Cyrillic_GHE_BAR"), Some('Ғ'));

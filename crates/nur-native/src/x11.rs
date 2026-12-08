@@ -18,6 +18,7 @@ pub struct Conn {
     pub depth: u8,
     max_request: usize,
     min_keycode: u8,
+    max_keycode: u8,
     keysyms_per: usize,
     keymap: Vec<u32>,
     pub window: u32,
@@ -168,6 +169,7 @@ impl Conn {
             depth,
             max_request,
             min_keycode,
+            max_keycode,
             keysyms_per: 0,
             keymap: Vec::new(),
             window: 0,
@@ -226,18 +228,7 @@ impl Conn {
         r.extend_from_slice(&0u32.to_le_bytes());
         c.sock.write_all(&r)?;
 
-        // Klaviatura xaritasi: keycode → keysym'lar.
-        let count = max_keycode - min_keycode + 1;
-        let mut r = vec![101, 0];
-        r.extend_from_slice(&2u16.to_le_bytes());
-        r.extend_from_slice(&[min_keycode, count, 0, 0]);
-        c.sock.write_all(&r)?;
-        let reply = c.reply()?;
-        c.keysyms_per = reply[1] as usize;
-        c.keymap = reply[32..]
-            .chunks_exact(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect();
+        c.load_keymap()?;
 
         c.sock.write_all(&{
             let mut r = vec![8, 0];
@@ -518,6 +509,8 @@ impl Conn {
             6 => events.push(XEvent::Motion(i16_at(24), i16_at(26))),
             8 => events.push(XEvent::Leave),
             12 => events.push(XEvent::Expose),
+            // MappingNotify (Keyboard): tartib o'zgardi (setxkbmap, xdotool) — qayta o'qiymiz.
+            34 if e[4] == 1 => self.load_keymap()?,
             22 => events.push(XEvent::Resize(u16_at(20), u16_at(22))),
             // SelectionClear: bufer boshqa dasturga o'tdi.
             29 if u32_at(12) == self.clipboard => self.owned = None,
@@ -666,6 +659,22 @@ impl Conn {
         Ok(None)
     }
 
+    /// Klaviatura xaritasi: keycode → keysym'lar (boshida va MappingNotify'da).
+    fn load_keymap(&mut self) -> io::Result<()> {
+        let count = self.max_keycode - self.min_keycode + 1;
+        let mut r = vec![101, 0];
+        r.extend_from_slice(&2u16.to_le_bytes());
+        r.extend_from_slice(&[self.min_keycode, count, 0, 0]);
+        self.sock.write_all(&r)?;
+        let reply = self.reply()?;
+        self.keysyms_per = reply[1] as usize;
+        self.keymap = reply[32..]
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        Ok(())
+    }
+
     fn keysym(&self, keycode: u8, state: u16) -> u32 {
         let per = self.keysyms_per.max(1);
         let Some(row) = (keycode.wrapping_sub(self.min_keycode) as usize)
@@ -755,6 +764,49 @@ pub fn keysym_char(ks: u32) -> Option<char> {
     }
 }
 
+/// O'lik tugmalar (dead keys): keysym → (alohida yozilgandagi belgi, juftlar jadvali).
+/// Jadval: "asos natija asos natija ...".
+const DEAD: &[(u32, char, &str)] = &[
+    (0xfe50, '`', "aàeèiìoòuùAÀEÈIÌOÒUÙnǹNǸ"),
+    (
+        0xfe51,
+        '´',
+        "aáeéiíoóuúyýAÁEÉIÍOÓUÚYÝcćCĆnńNŃsśSŚzźZŹgǵGǴlĺLĹrŕRŔ",
+    ),
+    (0xfe52, '^', "aâeêiîoôuûAÂEÊIÎOÔUÛcĉCĈgĝGĜsŝSŜ"),
+    (0xfe53, '~', "aãoõnñAÃOÕNÑiĩIĨuũUŨ"),
+    (0xfe54, '¯', "aāeēiīoōuūAĀEĒIĪOŌUŪ"),
+    (0xfe55, '˘', "aăgğoŏuŭAĂGĞOŎUŬ"),
+    (0xfe57, '¨', "aäeëiïoöuüyÿAÄEËIÏOÖUÜ"),
+    (0xfe58, '°', "aåuůAÅUŮ"),
+    (0xfe5a, 'ˇ', "cčsšzžrřnňeěCČSŠZŽRŘNŇEĚ"),
+    (0xfe5b, '¸', "cçsşCÇSŞ"),
+];
+
+/// O'lik tugma keysym'i bo'lsa, `true`.
+pub fn is_dead(ks: u32) -> bool {
+    DEAD.iter().any(|(k, ..)| *k == ks)
+}
+
+/// O'lik tugma + keyingi belgi → yozilajak matn. Bo'sh joy yoki o'sha tugmaning
+/// o'zi — urg'u belgisining o'zi; jadvalda yo'q juft — urg'u va belgi alohida.
+pub fn compose(dead: u32, next: Option<char>) -> String {
+    let Some((_, accent, pairs)) = DEAD.iter().find(|(k, ..)| *k == dead) else {
+        return next.map(String::from).unwrap_or_default();
+    };
+    let Some(c) = next else {
+        return accent.to_string();
+    };
+    if c == ' ' {
+        return accent.to_string();
+    }
+    let chars: Vec<char> = pairs.chars().collect();
+    chars
+        .chunks(2)
+        .find(|p| p[0] == c)
+        .map_or_else(|| format!("{accent}{c}"), |p| p[1].to_string())
+}
+
 /// Keysym → brauzerdagi `KeyboardEvent.key` nomi.
 pub fn key_name(ks: u32) -> Option<&'static str> {
     Some(match ks {
@@ -788,5 +840,16 @@ mod tests {
         assert_eq!(keysym_char(0x6be), Some('Ў'));
         assert_eq!(keysym_char(0x0100_0493), Some('ғ'));
         assert_eq!(key_name(0xff0d), Some("Enter"));
+    }
+
+    #[test]
+    fn dead_keys_compose() {
+        assert!(is_dead(0xfe51));
+        assert_eq!(compose(0xfe51, Some('e')), "é");
+        assert_eq!(compose(0xfe57, Some('O')), "Ö");
+        assert_eq!(compose(0xfe55, Some('g')), "ğ");
+        assert_eq!(compose(0xfe52, Some(' ')), "^");
+        assert_eq!(compose(0xfe51, Some('x')), "´x");
+        assert_eq!(compose(0xfe5a, None), "ˇ");
     }
 }
