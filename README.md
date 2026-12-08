@@ -558,9 +558,9 @@ native'da ham chiziladi: katta xiralik 2× yoki 4× kichraytirilgan holda
 hisoblanib, bilinear kattalashtiriladi. `position: sticky` ishlaydi: element eng
 yaqin aylanuvchi konteyner (yoki oyna) yuqorisiga yopishadi, ota-element
 kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi. `position: relative`
+bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi.
 `float: left/right` (`inline-start/end`): blok chetiga yopishadi, keyingi paragraflar qatorlari float atrofida qisqaradi;
 `clear: left/right/both`; `display: flow-root` va `overflow: hidden` floatlarni o'z balandligiga oladi.
-bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi.
 Jadvallar (`<table>`, `thead/tbody/tfoot`, `tr`, `td/th` yoki `display: table…`): avtomatik layout —
 ustun eni kataklarning min/max kontentidan (bo'sh joy max'ga mutanosib bo'linadi), `colspan`,
 `border-spacing` (standart 2px) / `border-collapse: collapse`, katak qator balandligiga cho'ziladi va
