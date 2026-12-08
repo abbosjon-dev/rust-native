@@ -214,6 +214,87 @@ fn grid_template(v: &str, fs: f32, env: Env) -> (Vec<Track>, u8) {
     (out, fill)
 }
 
+/// `filter: grayscale() sepia() saturate() brightness() contrast() invert() opacity() hue-rotate()`
+/// — bitta rang matritsasiga yig'iladi (`blur`/`drop-shadow` e'tiborsiz).
+#[rustfmt::skip]
+fn filter(v: &str) -> Option<([f32; 12], f32)> {
+    const ID: [f32; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
+    let mul = |a: [f32; 12], b: [f32; 12]| {
+        // a ∘ b: avval b, keyin a.
+        let mut o = [0.0; 12];
+        for r in 0..3 {
+            for c in 0..4 {
+                o[r * 4 + c] = (0..3).map(|k| a[r * 4 + k] * b[k * 4 + c]).sum::<f32>()
+                    + if c == 3 { a[r * 4 + 3] } else { 0.0 };
+            }
+        }
+        o
+    };
+    let sat = |s: f32| {
+        [
+            0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.,
+            0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.,
+            0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0.,
+        ]
+    };
+    let (mut m, mut alpha, mut any) = (ID, 1.0, false);
+    for t in tokens(v) {
+        let Some((name, arg)) = t.strip_suffix(')').and_then(|t| t.split_once('(')) else {
+            continue;
+        };
+        let arg = arg.trim();
+        let amt = |d: f32| match arg.strip_suffix('%') {
+            Some(p) => p.trim().parse::<f32>().map_or(d, |x| x / 100.0),
+            None => arg.parse().unwrap_or(d),
+        };
+        let op = match name.trim() {
+            "grayscale" => sat(1.0 - amt(1.0).clamp(0.0, 1.0)),
+            "saturate" => sat(amt(1.0).max(0.0)),
+            "sepia" => {
+                let a = amt(1.0).clamp(0.0, 1.0);
+                let l = |x: f32, y: f32| x + (y - x) * a;
+                [
+                    l(1., 0.393), l(0., 0.769), l(0., 0.189), 0.,
+                    l(0., 0.349), l(1., 0.686), l(0., 0.168), 0.,
+                    l(0., 0.272), l(0., 0.534), l(1., 0.131), 0.,
+                ]
+            }
+            "brightness" => {
+                let a = amt(1.0).max(0.0);
+                [a, 0., 0., 0., 0., a, 0., 0., 0., 0., a, 0.]
+            }
+            "contrast" => {
+                let a = amt(1.0).max(0.0);
+                let o = 0.5 - 0.5 * a;
+                [a, 0., 0., o, 0., a, 0., o, 0., 0., a, o]
+            }
+            "invert" => {
+                let a = amt(1.0).clamp(0.0, 1.0);
+                let d = 1.0 - 2.0 * a;
+                [d, 0., 0., a, 0., d, 0., a, 0., 0., d, a]
+            }
+            "hue-rotate" => {
+                let deg = arg.trim_end_matches("deg").trim().parse::<f32>().unwrap_or(0.0);
+                let (sn, cs) = deg.to_radians().sin_cos();
+                [
+                    0.213 + cs * 0.787 - sn * 0.213, 0.715 - cs * 0.715 - sn * 0.715, 0.072 - cs * 0.072 + sn * 0.928, 0.,
+                    0.213 - cs * 0.213 + sn * 0.143, 0.715 + cs * 0.285 + sn * 0.140, 0.072 - cs * 0.072 - sn * 0.283, 0.,
+                    0.213 - cs * 0.213 - sn * 0.787, 0.715 - cs * 0.715 + sn * 0.715, 0.072 + cs * 0.928 + sn * 0.072, 0.,
+                ]
+            }
+            "opacity" => {
+                alpha *= amt(1.0).clamp(0.0, 1.0);
+                any = true;
+                continue;
+            }
+            _ => continue,
+        };
+        m = mul(op, m);
+        any = true;
+    }
+    any.then_some((m, alpha))
+}
+
 /// `grid-column` qiymati: (boshlanish chizig'i, tugash chizig'i, span); 0 — avtomatik.
 fn grid_line(v: &str) -> (i16, i16, u16) {
     let side = |v: &str| -> (i16, u16) {
@@ -344,6 +425,8 @@ pub struct Style {
     pub caret: Option<Color>,
     /// `appearance: none` — brauzer ko'rinishi o'chiq (o'zimiz bezaymiz).
     pub appearance_none: bool,
+    /// `filter`: rang matritsasi (3×4, sRGB 0..1) va shaffoflik ko'paytuvchisi.
+    pub filter: Option<([f32; 12], f32)>,
     /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
     pub no_select: bool,
     pub visible: bool,
@@ -472,6 +555,7 @@ impl Style {
             accent: None,
             caret: None,
             appearance_none: false,
+            filter: None,
             no_select: false,
             visible: true,
             vars: Rc::new(HashMap::new()),
@@ -907,6 +991,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "box-shadow" => s.shadows = shadows(v, s.color, fs, env),
+        "filter" => s.filter = filter(v),
         "accent-color" => s.accent = parse_color(v, s.color).filter(|_| v != "auto"),
         "caret-color" => s.caret = parse_color(v, s.color).filter(|_| v != "auto"),
         "appearance" | "-webkit-appearance" => s.appearance_none = v == "none",

@@ -571,6 +571,9 @@ chiziladi, gorizontal padding/margin matnni suradi; qator faqat bo'sh joyda uzil
 `appearance: none` bo'lmagan `<input type=checkbox|radio>` brauzerdagidek chiziladi (13×13,
 belgilanganda `accent-color` foni va oq belgi/nuqta); `accent-color` slayderga ham,
 `caret-color` matn kursoriga ham ta'sir qiladi.
+`filter: grayscale() sepia() saturate() brightness() contrast() invert() hue-rotate() opacity()`
+— bitta 3×4 rang matritsasiga yig'iladi va element (avlodlari bilan) chizgan piksellarga qo'llanadi
+(`blur()`/`drop-shadow()` hozircha e'tiborsiz).
 `-webkit-line-clamp: N` — N qatordan keyin `…` bilan kesiladi; `aspect-ratio` (`16 / 9`) —
 balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
 `display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),

@@ -825,6 +825,43 @@ impl Canvas {
         }
     }
 
+    /// CSS `filter`: `area` ichida `before`dan farq qiladigan (element chizgan)
+    /// piksellarga rang matritsasi, so'ng `alpha` bo'yicha avvalgisi bilan aralashtirish.
+    pub fn filter_changed(&mut self, area: Clip, before: &[u32], m: &[f32; 12], alpha: f32) {
+        let w = (area.x1 - area.x0) as usize;
+        let lut = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+        let a = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
+        for y in area.y0..area.y1 {
+            let row = y as usize * self.w + area.x0 as usize;
+            let old = &before[(y - area.y0) as usize * w..][..w];
+            for (p, &o) in self.px[row..row + w].iter_mut().zip(old) {
+                if *p == o {
+                    continue;
+                }
+                let (r, g, b) = (
+                    ((*p >> 16) & 255) as f32 / 255.0,
+                    ((*p >> 8) & 255) as f32 / 255.0,
+                    (*p & 255) as f32 / 255.0,
+                );
+                let ch = |i: usize| lut(m[i] * r + m[i + 1] * g + m[i + 2] * b + m[i + 3]);
+                let n = [ch(0), ch(4), ch(8)];
+                let oc = [(o >> 16) & 255, (o >> 8) & 255, o & 255];
+                let mix = |i: usize| (oc[i] * (256 - a) + n[i] * a) >> 8;
+                *p = mix(0) << 16 | mix(1) << 8 | mix(2);
+            }
+        }
+    }
+
+    /// Hudud piksellari nusxasi (qator-qator).
+    pub fn copy_rect(&self, area: Clip) -> Vec<u32> {
+        let mut out = Vec::new();
+        for y in area.y0..area.y1 {
+            let row = y as usize * self.w;
+            out.extend_from_slice(&self.px[row + area.x0 as usize..row + area.x1 as usize]);
+        }
+        out
+    }
+
     /// `backdrop-filter: blur()`: `area` ichidagi piksellarni xiralashtiradi
     /// (uch marta box blur — Gaussga yaqin; `sigma` — piksellarda). Katta
     /// xiralikda yarim o'lchamda hisoblanib, bilinear kattalashtiriladi.

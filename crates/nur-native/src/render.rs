@@ -768,6 +768,40 @@ impl Painter<'_> {
         layers: &mut Vec<Layer<'b>>,
         is_root: bool,
     ) {
+        // `filter`: element (avlodlari bilan) chizgan piksellarga keyin qo'llanadi.
+        let filtered = b.style.filter.filter(|_| {
+            is_root || b.style.position == Position::Static && b.style.opacity >= 0.997
+        });
+        let Some((m, alpha)) = filtered else {
+            self.paint_tree_inner(b, lx, ly, px, py, clip, opacity, layers, is_root);
+            return;
+        };
+        let (tx, ty) = (b.style.translate.0.or0(b.w), b.style.translate.1.or0(b.h));
+        let area = clip
+            .intersect(self.clip_of(px + tx, py + ty, b.w, b.h))
+            .intersect(self.canvas.full());
+        if area.is_empty() {
+            self.paint_tree_inner(b, lx, ly, px, py, clip, opacity, layers, is_root);
+            return;
+        }
+        let before = self.canvas.copy_rect(area);
+        self.paint_tree_inner(b, lx, ly, px, py, clip, opacity, layers, is_root);
+        self.canvas.filter_changed(area, &before, &m, alpha);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_tree_inner<'b>(
+        &mut self,
+        b: &'b LBox,
+        lx: f32,
+        ly: f32,
+        px: f32,
+        py: f32,
+        clip: Clip,
+        opacity: f32,
+        layers: &mut Vec<Layer<'b>>,
+        is_root: bool,
+    ) {
         let s = &b.style;
         // Joylashgan element va shaffof element — alohida qatlam (stacking context).
         if !is_root
