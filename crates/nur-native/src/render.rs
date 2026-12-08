@@ -1517,6 +1517,9 @@ pub struct Popup<'a> {
     pub items: &'a [String],
     pub current: usize,
     pub hover: Option<usize>,
+    /// Kontekst menyusi: o'chirilgan bandlar va o'ngdagi qisqa tugmalar.
+    pub disabled: &'a [bool],
+    pub hints: &'a [String],
     /// `option` elementining hisoblangan uslubi (fon, rang, shrift).
     pub style: &'a Style,
     /// Tanlangan qator va belgi rangi (`--nur-primary`).
@@ -1593,9 +1596,10 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         let iy = y + POPUP_PAD + i as f32 * pop.item_h;
         let (ix, iw) = (x + POPUP_PAD, w - 2.0 * POPUP_PAD);
         let selected = i == pop.current;
+        let off = pop.disabled.get(i).copied().unwrap_or(false);
         let fill = if selected {
             Some(pop.accent.with_alpha(0.16))
-        } else if pop.hover == Some(i) {
+        } else if pop.hover == Some(i) && !off {
             Some(pop.style.color.with_alpha(0.07))
         } else {
             None
@@ -1611,7 +1615,21 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
             st.color = pop.accent;
             st.weight = 650;
         }
-        p.text(label, ix + 12.0, baseline, &st, 1.0, panel_clip);
+        let alpha = if off { 0.38 } else { 1.0 };
+        p.text(label, ix + 12.0, baseline, &st, alpha, panel_clip);
+        if let Some(hint) = pop.hints.get(i) {
+            let mut hs = pop.style.clone();
+            hs.font_size = (size * 0.85).round();
+            let hw = fonts.measure(hint, hs.font_size, false, 0.0);
+            p.text(
+                hint,
+                ix + iw - 12.0 - hw,
+                baseline,
+                &hs,
+                0.5 * alpha,
+                panel_clip,
+            );
+        }
         if selected {
             // Belgi (✓) o'ng tomonda.
             let (cx, cy) = (ix + iw - 22.0, iy + pop.item_h / 2.0);

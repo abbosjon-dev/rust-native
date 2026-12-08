@@ -534,6 +534,10 @@ o'zi o'zgartirsa, eski tarix tashlanadi. Ctrl+C/X/V tizim buferi
 (X11 `CLIPBOARD`, Wayland `wl_data_device`) bilan ishlaydi: boshqa dasturlarga nusxalash va ulardan qo'yish.
 Belgilangan matn avtomatik `PRIMARY` bo'ladi (X11 va Wayland
 `zwp_primary_selection`), o'rta tugma uni bosilgan joyga qo'yadi — Linux odaticha.
+O'ng tugma matn maydonida kontekst menyusini ochadi: Kesish, Nusxalash, Qo'yish,
+Hammasini belgilash (o'ngda qisqa tugmalari). Belgilash bo'lmasa yoki parol maydonida
+kesish/nusxalash o'chirilgan; belgilangan joydan tashqarida bosilsa kursor o'sha yerga
+o'tadi. Menyu klaviatura bilan ham boshqariladi (↑/↓, Enter, Escape).
 
 `title` atributli element (masalan, `IconButton::tooltip`) ustida sichqoncha ~600 ms
 tursa, ostida kichik maslahat yorlig'i chiqadi (joy bo'lmasa — ustida, oyna ichida

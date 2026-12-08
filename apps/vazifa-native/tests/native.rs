@@ -581,3 +581,51 @@ fn long_notes_scroll_inside_textarea() {
     h.render();
     assert!(b.value_of(area).ends_with("Qator 10!"));
 }
+
+#[test]
+fn context_menu_in_text_field() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    h.settle();
+    let input = b.focused().expect("autofocus");
+    b.type_text("Non olish");
+    h.render();
+    let r = b.rect_of(input).expect("ko'rinadi");
+    let y = r.y + r.h / 2.0;
+    // Belgilash yo'q: kesish/nusxalash o'chirilgan — bosish hech narsa qilmaydi.
+    assert!(b.context_menu(r.x + r.w - 10.0, y));
+    assert_eq!(
+        b.popup_items().expect("menyu"),
+        ["Kesish", "Nusxalash", "Qo'yish", "Hammasini belgilash"]
+    );
+    let (cx, cy) = b.popup_item_center(1).expect("band");
+    h.click_at(cx, cy);
+    assert!(
+        b.popup_items().is_some(),
+        "o'chirilgan band menyuni yopmaydi"
+    );
+    // Hammasini belgilash.
+    let (cx, cy) = b.popup_item_center(3).expect("band");
+    h.click_at(cx, cy);
+    assert_eq!(b.popup_items(), None);
+    assert_eq!(b.selected_text().as_deref(), Some("Non olish"));
+    // Belgilangan joyda o'ng tugma belgilashni saqlaydi; nusxalash — buferga.
+    h.advance(1000);
+    assert!(b.context_menu(r.x + r.w / 3.0, y));
+    h.render();
+    shot(&h, "18-context-menu");
+    let (cx, cy) = b.popup_item_center(1).expect("band");
+    h.click_at(cx, cy);
+    assert_eq!(b.take_copied().as_deref(), Some("Non olish"));
+    assert_eq!(b.focused(), Some(input));
+    // Klaviatura: ↓ birinchi bandga, Enter — kesish.
+    assert!(b.context_menu(r.x + r.w / 3.0, y));
+    b.key("ArrowDown", None, false, false);
+    b.key("Enter", None, false, false);
+    assert_eq!(b.value_of(input), "");
+    // Matn maydoni bo'lmagan joyda menyu yo'q; Escape yopadi.
+    assert!(!b.context_menu(5.0, 700.0));
+    assert!(b.context_menu(r.x + 20.0, y));
+    b.key("Escape", None, false, false);
+    assert_eq!(b.popup_items(), None);
+}

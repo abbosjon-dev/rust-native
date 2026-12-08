@@ -1008,6 +1008,11 @@ impl Wl {
                     let ((x, y), k) = (self.pointer_at, self.scale);
                     let y = y - self.bar_h() as f32;
                     self.events.push(WinEvent::Middle(x * k, y * k));
+                } else if button == 0x111 && state == 1 && !self.in_bar {
+                    // BTN_RIGHT: kontekst menyusi.
+                    let ((x, y), k) = (self.pointer_at, self.scale);
+                    let y = y - self.bar_h() as f32;
+                    self.events.push(WinEvent::Context(x * k, y * k));
                 }
             }
             (Obj::Pointer, 4) => {

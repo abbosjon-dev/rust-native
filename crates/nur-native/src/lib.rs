@@ -183,7 +183,12 @@ struct St {
 
 /// Ochilgan `<select>` ro'yxati.
 struct PopupState {
+    /// `<select>` yoki (kontekst menyusida) matn maydoni.
     select: NodeId,
+    /// Kontekst menyusi: bandlar — tahrirlash amallari.
+    menu: bool,
+    disabled: Vec<bool>,
+    hints: Vec<String>,
     items: Vec<String>,
     current: usize,
     hover: Option<usize>,
@@ -511,6 +516,8 @@ impl NativeBackend {
                     items: &pop.items,
                     current: pop.current,
                     hover: pop.hover,
+                    disabled: &pop.disabled,
+                    hints: &pop.hints,
                     style: &style,
                     accent,
                     dark: st.dark,
@@ -1029,6 +1036,9 @@ impl NativeBackend {
         let x = anchor.x.min(vw - 8.0 - w).max(8.0);
         st.popup = Some(PopupState {
             select,
+            menu: false,
+            disabled: Vec::new(),
+            hints: Vec::new(),
             items,
             current,
             hover: Some(current),
@@ -1043,6 +1053,16 @@ impl NativeBackend {
         let Some(pop) = self.st.borrow_mut().popup.take() else {
             return;
         };
+        if pop.menu {
+            if pop.disabled.get(index).copied().unwrap_or(true) {
+                self.st.borrow_mut().popup = Some(pop);
+                return;
+            }
+            self.st.borrow_mut().dirty = true;
+            self.set_focus(Some(pop.select), false);
+            self.key(MENU_KEYS[index], None, false, true);
+            return;
+        }
         self.st.borrow_mut().dirty = true;
         self.set_focus(Some(pop.select), false);
         if index != pop.current {
@@ -1065,11 +1085,15 @@ impl NativeBackend {
         };
         let n = pop.items.len();
         let cur = pop.hover.unwrap_or(pop.current);
+        let start = pop.hover.is_none() && pop.menu;
         match key {
+            "ArrowDown" if start => pop.hover = Some(0),
+            "ArrowUp" if start => pop.hover = Some(n - 1),
             "ArrowDown" => pop.hover = Some((cur + 1).min(n - 1)),
             "ArrowUp" => pop.hover = Some(cur.saturating_sub(1)),
             "Home" => pop.hover = Some(0),
             "End" => pop.hover = Some(n - 1),
+            "Enter" | " " if pop.menu && pop.hover.is_none() => return true,
             "Enter" | " " => {
                 drop(st);
                 self.choose(cur);
@@ -1533,6 +1557,87 @@ impl NativeBackend {
         let mut st = self.st.borrow_mut();
         st.anchor = Some(caret);
         st.caret = Some(caret);
+        st.dirty = true;
+        true
+    }
+
+    /// O'ng tugma: matn maydonida kontekst menyusi (kesish, nusxalash, qo'yish,
+    /// hammasini belgilash). `true` — menyu ochildi.
+    pub fn context_menu(&self, x: f32, y: f32) -> bool {
+        self.hide_tip(true);
+        if self.st.borrow_mut().popup.take().is_some() {
+            self.st.borrow_mut().dirty = true;
+        }
+        let Some(target) = self.hit(x, y) else {
+            return false;
+        };
+        let field = {
+            let st = self.st.borrow();
+            st.dom
+                .closest(target, |n| st.dom.is_focusable(n))
+                .filter(|f| matches!(st.dom.tag(*f), "input" | "textarea"))
+                .filter(|f| !st.dom.flag(*f, "disabled"))
+        };
+        let Some(field) = field else { return false };
+        let Some(caret) = self.stop_at(field, x, y) else {
+            return false;
+        };
+        if self.st.borrow().focus != Some(field) {
+            self.set_focus(Some(field), false);
+        }
+        let (value, kind, readonly) = {
+            let st = self.st.borrow();
+            (
+                st.dom.prop(field, "value").unwrap_or("").to_owned(),
+                st.dom.attr(field, "type").unwrap_or("text").to_owned(),
+                st.dom.flag(field, "readonly"),
+            )
+        };
+        let len = value.chars().count();
+        // Belgilangan qismdan tashqarida bosilsa — kursor o'sha joyga.
+        let inside = self
+            .selection_in(len)
+            .is_some_and(|(a, b)| caret >= a && caret <= b);
+        if !inside {
+            let mut st = self.st.borrow_mut();
+            st.anchor = Some(caret);
+            st.caret = Some(caret);
+        }
+        let selected = self.selection_in(len).is_some();
+        let secret = kind == "password";
+        let disabled = vec![
+            !selected || secret || readonly,
+            !selected || secret,
+            readonly,
+            len == 0,
+        ];
+        let mut st = self.st.borrow_mut();
+        let (vw, vh) = st.viewport;
+        let item_h = 36.0;
+        let w = 230.0_f32.min(vw - 16.0);
+        let h = MENU_KEYS.len() as f32 * item_h + 2.0 * render::POPUP_PAD;
+        let px = if x + w <= vw - 8.0 { x } else { x - w };
+        let py = if y + h <= vh - 8.0 { y } else { y - h };
+        st.popup = Some(PopupState {
+            select: field,
+            menu: true,
+            disabled,
+            hints: ["Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A"]
+                .map(String::from)
+                .to_vec(),
+            items: ["Kesish", "Nusxalash", "Qo'yish", "Hammasini belgilash"]
+                .map(String::from)
+                .to_vec(),
+            current: usize::MAX,
+            hover: None,
+            panel: Rect {
+                x: px.clamp(8.0, (vw - 8.0 - w).max(8.0)),
+                y: py.clamp(8.0, (vh - 8.0 - h).max(8.0)),
+                w,
+                h,
+            },
+            item_h,
+        });
         st.dirty = true;
         true
     }
@@ -2522,6 +2627,9 @@ fn mount<V: Widget>(backend: &Rc<NativeBackend>, app: impl FnOnce() -> V) {
 }
 
 /// Oynasiz ishlatish: testlar, skrinshotlar, server tomonda rasm chizish.
+/// Kontekst menyusi bandlari — Ctrl bilan bosiladigan tugmalar.
+const MENU_KEYS: [&str; 4] = ["x", "c", "v", "a"];
+
 /// Maslahat yorlig'i chiqquncha kutish (ms).
 const TIP_DELAY: u64 = 600;
 
