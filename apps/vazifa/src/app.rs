@@ -746,6 +746,15 @@ impl StatelessWidget for TaskEditor {
         };
         let done = memo(move || tasks.with(|t| t.get(id).is_some_and(|t| t.done)));
         let draft = signal(saved());
+        let notes = signal(
+            tasks.with_untracked(|t| t.get(id).map(|t| t.notes.clone()).unwrap_or_default()),
+        );
+        let save_notes = move || {
+            let text = notes.get_untracked();
+            if tasks.with_untracked(|t| t.get(id).is_some_and(|t| t.notes != text.trim())) {
+                tasks.update(|t| t.set_notes(id, &text));
+            }
+        };
         let error = signal(None::<String>);
         let messenger = Messenger::of();
         // Maydonlar ombordagi qiymatni kuzatadi (masalan, takrorlanadigan vazifa
@@ -826,6 +835,12 @@ impl StatelessWidget for TaskEditor {
                             .items(Repeat::OPTIONS)
                             .on_changed(move |r| tasks.update(|t| t.set_repeat(id, r))),
                     )),
+                    TextField::new(notes)
+                        .label("Izoh")
+                        .hint("Qo'shimcha ma'lumot, eslatmalar…")
+                        .lines(4)
+                        .max_length(Tasks::MAX_NOTES)
+                        .on_blur(save_notes),
                 )),
             ),
             StepList { store, id },

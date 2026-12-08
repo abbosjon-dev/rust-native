@@ -167,6 +167,7 @@ fn dark_theme_drawer_stats_and_dialog() {
         .backend
         .find_by_label("Vazifani o'chirish")
         .expect("o'chirish tugmasi");
+    h.settle();
     assert!(h.click(delete));
     h.advance(300);
     shot(&h, "13-dark-dialog");
@@ -374,4 +375,83 @@ fn primary_selection_and_middle_click() {
     let m = b.rect_of(menu).expect("menyu");
     assert!(!b.middle_click(m.x + m.w / 2.0, m.y + m.h / 2.0));
     assert_eq!(b.focused(), Some(input));
+}
+
+#[test]
+fn notes_textarea_multiline_editing() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    add(&h, "Sayohat");
+    h.advance(0);
+    assert!(h.click_text("Sayohat"));
+    h.advance(400);
+    h.render();
+    let area = b.find_by_tag("textarea").expect("izoh maydoni");
+    let r = b.rect_of(area).expect("ko'rinadi");
+    assert!(r.h > 80.0, "4 qator: {}", r.h);
+    h.click_at(r.x + 10.0, r.y + 10.0);
+    assert_eq!(b.focused(), Some(area));
+    b.type_text("Pasport");
+    b.key("Enter", None, false, false);
+    b.type_text("Viza");
+    assert_eq!(b.value_of(area), "Pasport\nViza");
+    h.render();
+    shot(&h, "15-notes");
+    // ↑ — birinchi qatorga (x bo'yicha eng yaqin joyga), Home/End — qator chetlari.
+    b.key("ArrowUp", None, false, false);
+    h.render();
+    assert_eq!(b.caret(), Some(3), "Pas|port");
+    b.key("End", None, false, false);
+    assert_eq!(b.caret(), Some(7));
+    h.render();
+    b.key("ArrowDown", None, false, false);
+    assert_eq!(b.caret(), Some(12), "oxirgi qator, Viza oxiri");
+    h.render();
+    b.key("Home", None, false, false);
+    assert_eq!(b.caret(), Some(8));
+    h.render();
+    b.key("ArrowDown", None, false, false);
+    assert_eq!(b.caret(), Some(12), "oxirgi qatordan pastga — matn oxiri");
+    // Uzun matn qatorlarga o'raladi: so'zlar maydondan chiqmaydi.
+    b.key("End", None, false, true);
+    b.type_text(" — ");
+    for _ in 0..12 {
+        b.type_text("uzun so'zlar ");
+    }
+    h.render();
+    let caret_line = {
+        let c = b.caret().unwrap();
+        b.key("Home", None, false, false);
+        h.render();
+        let start = b.caret().unwrap();
+        b.key("End", None, false, false);
+        (start, c)
+    };
+    assert!(
+        caret_line.0 > 8,
+        "o'ralgan qator boshi Viza qatoridan keyin: {caret_line:?}"
+    );
+    // Sichqoncha: ikkinchi qatorni bosish — kursor shu qatorda.
+    h.render();
+    let r = b.rect_of(area).unwrap();
+    h.advance(1000);
+    h.click_at(r.x + 2.0, r.y + 11.0 + 21.0);
+    assert_eq!(b.caret(), Some(8), "Viza boshi");
+    // Fokus ketganda saqlanadi: sahifadan chiqib qaytsak ham turadi.
+    assert!(h.click_text("Qadamlar"));
+    assert_ne!(b.focused(), Some(area));
+    h.advance(0);
+    b.history_back_for_test();
+    h.advance(400);
+    assert!(b.find_by_tag("textarea").is_none(), "bosh sahifa");
+    h.settle();
+    assert!(h.click_text("Sayohat"));
+    h.advance(400);
+    h.settle();
+    let area = b.find_by_tag("textarea").expect("qayta ochildi");
+    assert!(
+        b.value_of(area).starts_with("Pasport\nViza — uzun"),
+        "{:?}",
+        b.value_of(area)
+    );
 }

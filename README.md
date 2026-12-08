@@ -91,7 +91,7 @@ Qoidalar:
 | Joylashuv | `Column`, `Row`, `Wrap`, `Center`, `Padding`, `SizedBox`, `Expanded`, `Spacer`, `ConstrainedBox`, `Container` |
 | Matn va belgi | `Text` (`display`/`headline`/`title`/`label`/`caption`), `Icon`, `Icons::*` (o'zimiz chizgan SVG) |
 | Tugmalar | `FilledButton`, `TonalButton`, `OutlinedButton`, `TextButton`, `IconButton`, `FloatingActionButton` |
-| Kiritish | `TextField` (label, hint, xato, belgi, `.clearable()`; `TextField::date`, `TextField::search`), `Checkbox`, `Switch`, `SegmentedButton<T>`, `DropdownButton<T>`, `Slider` |
+| Kiritish | `TextField` (label, hint, xato, belgi, `.clearable()`, `.lines(n)` — ko'p qatorli; `TextField::date`, `TextField::search`), `Checkbox`, `Switch`, `SegmentedButton<T>`, `DropdownButton<T>`, `Slider` |
 | Material | `Scaffold`, `AppBar`, `Card`, `ListTile`, `Divider`, `Chip`, `LinearProgress` |
 | Xabarlar | `Messenger::of().show(SnackBar::new(..).action("Qaytarish", ..))` |
 | Dialoglar | `show_dialog(\|dialog\| AlertDialog::new()..)`, `Dialog`, `show_bottom_sheet`, `BottomSheet` |
@@ -247,6 +247,18 @@ FilePicker::new(TonalButton::new("Fayldan yuklash"))  // istalgan widgetni o'ray
 - Katta-kichik harf farqsiz qidiruv lotin va kirill (o'zbekcha Ў Қ Ғ Ҳ bilan)
   harflari uchun o'zimiz yozgan kichik funksiya bilan ishlaydi: standart
   `to_lowercase` wasm'ga ~18 KB qo'shardi.
+
+### Ko'p qatorli matn
+
+```rust
+TextField::new(notes).label("Izoh").lines(4).on_blur(save);   // <textarea rows=4>
+```
+
+Enter yangi qator boshlaydi (`on_submitted` chaqirilmaydi). Vazifa sahifasida "Izoh"
+maydoni bor: fokus ketganda saqlanadi, faylga `#<TAB>matn` qatori bo'lib yoziladi
+(eski fayllar o'zgarishsiz o'qiladi). Native backendda matn so'z chegaralarida
+qatorlarga o'raladi; ↑/↓ qatorlar orasida, Home/End qator chetiga o'tadi, sichqoncha
+bosilgan qatorga kursor qo'yadi, kursor ko'rinib turishi uchun matn suriladi.
 
 ### Vazifa ichidagi qadamlar
 

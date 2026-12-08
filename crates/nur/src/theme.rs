@@ -233,6 +233,7 @@ nur-r{display:contents}
 .nur-field__error{padding-left:4px;font-size:.8125rem;color:var(--nur-error);animation:nur-in .18s ease-out}
 .nur-field--dense .nur-field__box{min-height:38px;border-radius:10px;padding:0 10px}
 .nur-field--dense .nur-field__input{height:36px}
+.nur-field__input--multi{height:auto;padding:11px 0;line-height:1.45;resize:vertical;align-self:stretch}
 
 .nur-checkbox{appearance:none;-webkit-appearance:none;flex-shrink:0;width:22px;height:22px;margin:0;border:2px solid var(--nur-outline);border-radius:7px;background:transparent center/14px no-repeat;cursor:pointer;transition:background-color .15s,border-color .15s,transform .1s}
 .nur-checkbox:hover{border-color:var(--nur-primary)}

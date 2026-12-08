@@ -47,6 +47,8 @@ pub enum Control {
         caret: Option<usize>,
         /// Belgilangan oraliq (belgilar, `from < to`) va uning foni.
         selection: Option<(usize, usize, crate::raster::Color)>,
+        /// `<textarea rows>`: ko'p qatorli maydon (0 — bir qatorli `input`).
+        rows: u32,
     },
     /// `<select>`: tanlangan variant matni.
     Select(String),
@@ -486,6 +488,7 @@ pub fn layout(
         Kind::Control(c @ Control::Img(_)) => c
             .natural()
             .map_or(0.0, |(nw, nh)| content_w * nh / nw.max(1.0)),
+        Kind::Control(Control::Text { rows, .. }) if *rows > 0 => *rows as f32 * s.line_height,
         Kind::Control(_) => s.line_height,
         Kind::Block => layout_block(ctx, b, content_w, content_h_def, ox, oy),
         Kind::Flex => {

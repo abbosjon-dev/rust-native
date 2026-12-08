@@ -15,6 +15,8 @@ pub struct Task {
     pub repeat: Repeat,
     /// Bajarilgan sana (`"YYYY-MM-DD"`); bajarilmagan bo'lsa — bo'sh.
     pub done_on: String,
+    /// Izoh: erkin, ko'p qatorli matn.
+    pub notes: String,
 }
 
 /// Vazifa ichidagi bitta qadam. `id` faqat shu vazifa ichida yagona.
@@ -346,6 +348,8 @@ impl Tasks {
     const FORMAT_V2: &'static str = "vazifa/2";
     const FORMAT_V1: &'static str = "vazifa/1";
     pub const MAX_STEPS: usize = 50;
+    /// Izoh uzunligi chegarasi (belgilar).
+    pub const MAX_NOTES: usize = 5000;
 
     pub fn validate(title: &str) -> Result<&str, TitleError> {
         let title = title.trim();
@@ -371,6 +375,7 @@ impl Tasks {
             steps: Vec::new(),
             repeat: Repeat::Never,
             done_on: String::new(),
+            notes: String::new(),
         });
         Ok(id)
     }
@@ -531,6 +536,14 @@ impl Tasks {
     pub fn set_priority(&mut self, id: u64, priority: Priority) {
         if let Some(t) = self.find_mut(id) {
             t.priority = priority;
+        }
+    }
+
+    /// Izohni o'rnatadi (chetlaridagi bo'shliqlar olib tashlanadi, uzunligi cheklanadi).
+    pub fn set_notes(&mut self, id: u64, notes: &str) {
+        let notes: String = notes.trim().chars().take(Self::MAX_NOTES).collect();
+        if let Some(t) = self.find_mut(id) {
+            t.notes = notes;
         }
     }
 
@@ -711,7 +724,7 @@ impl Tasks {
     }
 
     /// Oddiy matnli format: `id<TAB>0|1<TAB>l|n|h<TAB>-|d|w|m<TAB>muddat<TAB>nom`, undan keyin
-    /// shu vazifaning qadamlari: `-<TAB>0|1<TAB>nom`. Maxsus belgilar ekranlanadi.
+    /// shu vazifaning qadamlari: `-<TAB>0|1<TAB>nom` va izohi: `#<TAB>matn`. Maxsus belgilar ekranlanadi.
     /// Eski formatlar ham o'qiladi: `vazifa/1` (`id<TAB>0|1<TAB>nom`), `vazifa/2`
     /// (qadamsiz, takrorlanishsiz) va `vazifa/3` (takrorlanishsiz).
     pub fn serialize(&self) -> String {
@@ -734,6 +747,9 @@ impl Tasks {
                     u8::from(step.done),
                     escape(&step.title)
                 ));
+            }
+            if !t.notes.is_empty() {
+                out.push_str(&format!("\n#\t{}", escape(&t.notes)));
             }
         }
         for (day, count) in &self.history {
@@ -764,6 +780,12 @@ impl Tasks {
                     for _ in 0..count.min(1000) {
                         tasks.record(day, true);
                     }
+                }
+                continue;
+            }
+            if let Some(notes) = line.strip_prefix("#\t") {
+                if let Some(task) = tasks.items.last_mut().filter(|_| owner_ok) {
+                    task.notes = unescape(notes).chars().take(Self::MAX_NOTES).collect();
                 }
                 continue;
             }
@@ -830,6 +852,7 @@ impl Tasks {
                 } else {
                     String::new()
                 },
+                notes: String::new(),
             });
             owner_ok = true;
             tasks.next_id = tasks.next_id.max(id + 1);
@@ -1109,6 +1132,26 @@ mod tests {
             many.add_step(id, &format!("q{i}")).unwrap();
         }
         assert_eq!(many.add_step(id, "ortiqcha"), Err(TitleError::TooManySteps));
+    }
+
+    #[test]
+    fn notes_roundtrip() {
+        let mut t = Tasks::default();
+        let a = t.add("Sayohat").unwrap();
+        t.add_step(a, "Chipta").unwrap();
+        t.set_notes(a, "  Pasport\n\tviza — 3 kun\\ \n");
+        assert_eq!(t.get(a).unwrap().notes, "Pasport\n\tviza — 3 kun\\");
+        let b = t.add("Bo'sh").unwrap();
+        let data = t.serialize();
+        assert_eq!(data.lines().filter(|l| l.starts_with("#\t")).count(), 1);
+        let restored = Tasks::parse(&data).unwrap();
+        assert_eq!(restored, t);
+        assert!(restored.get(b).unwrap().notes.is_empty());
+        // Buzuq vazifadan keyingi izoh boshqasiga yopishmaydi.
+        let bad = "vazifa/5\n0\t0\t\tn\t-\t\tbir\nx\t0\t\tn\t-\t\tbuzuq\n#\tbegona";
+        assert!(Tasks::parse(bad).unwrap().get(0).unwrap().notes.is_empty());
+        t.set_notes(a, &"x".repeat(Tasks::MAX_NOTES + 10));
+        assert_eq!(t.get(a).unwrap().notes.chars().count(), Tasks::MAX_NOTES);
     }
 
     #[test]

@@ -579,7 +579,7 @@ impl NativeBackend {
             st.focus.filter(|_| st.text_drag)
         };
         if let Some(field) = selecting {
-            if let Some(c) = self.stop_at(field, x) {
+            if let Some(c) = self.stop_at(field, x, y) {
                 let mut st = self.st.borrow_mut();
                 if st.caret != Some(c) {
                     st.caret = Some(c);
@@ -683,7 +683,7 @@ impl NativeBackend {
         // Matn maydonida bosilgan joyga eng yaqin belgi chegarasiga kursor;
         // sudrash belgilaydi, ikki marta bosish — so'zni, uch marta — hammasini.
         if let Some(field) = focusable
-            && let Some(caret) = self.stop_at(field, x)
+            && let Some(caret) = self.stop_at(field, x, y)
         {
             let mut st = self.st.borrow_mut();
             let now = st.now;
@@ -1085,6 +1085,11 @@ impl NativeBackend {
         if editable && ctrl && self.clipboard_key(target, &value, &kind, key) {
             return;
         }
+        let multiline = self.st.borrow().dom.tag(target) == "textarea";
+        if multiline && key == "Enter" && !ctrl {
+            self.replace_selection(target, &value, "\n");
+            return;
+        }
         if editable && self.edit_key(target, &value, key, shift, ctrl) {
             return;
         }
@@ -1204,15 +1209,51 @@ impl NativeBackend {
     }
 
     /// Matn maydonida x ga eng yaqin belgi chegarasi.
-    fn stop_at(&self, field: NodeId, x: f32) -> Option<usize> {
+    fn stop_at(&self, field: NodeId, x: f32, y: f32) -> Option<usize> {
         let st = self.st.borrow();
-        let (_, x0, stops) = st.text_stops.iter().find(|(n, ..)| *n == field)?;
-        let rel = x - x0;
+        let (_, stops, lh) = st.text_stops.iter().find(|(n, ..)| *n == field)?;
+        // Avval y ga eng yaqin qator, keyin undagi eng yaqin chegara.
+        let row = stops.iter().map(|p| p.1).min_by(|a, b| {
+            (a + lh / 2.0 - y)
+                .abs()
+                .total_cmp(&(b + lh / 2.0 - y).abs())
+        })?;
         stops
             .iter()
             .enumerate()
-            .min_by(|a, b| (a.1 - rel).abs().total_cmp(&(b.1 - rel).abs()))
+            .filter(|(_, p)| (p.1 - row).abs() < 0.5)
+            .min_by(|a, b| (a.1.0 - x).abs().total_cmp(&(b.1.0 - x).abs()))
             .map(|(i, _)| i)
+    }
+
+    /// Ko'p qatorli maydon: `at` dan bir qator yuqori/pastdagi eng yaqin chegara
+    /// (`dir` = -1/1); birinchi/oxirgi qatorda — matn boshi/oxiri.
+    fn line_move(&self, field: NodeId, at: usize, dir: f32) -> Option<usize> {
+        let (x, y, lh, len) = {
+            let st = self.st.borrow();
+            let (_, stops, lh) = st.text_stops.iter().find(|(n, ..)| *n == field)?;
+            let (x, y) = *stops.get(at)?;
+            (x, y, *lh, stops.len() - 1)
+        };
+        let target = y + dir * lh;
+        let exists = {
+            let st = self.st.borrow();
+            let (_, stops, _) = st.text_stops.iter().find(|(n, ..)| *n == field)?;
+            stops.iter().any(|p| (p.1 - target).abs() < 0.5)
+        };
+        if !exists {
+            return Some(if dir < 0.0 { 0 } else { len });
+        }
+        self.stop_at(field, x, target + lh / 2.0)
+    }
+
+    /// Ko'p qatorli maydon: `at` turgan qatorning boshi yoki oxiri.
+    fn line_edge(&self, field: NodeId, at: usize, end: bool) -> Option<usize> {
+        let st = self.st.borrow();
+        let (_, stops, _) = st.text_stops.iter().find(|(n, ..)| *n == field)?;
+        let y = stops.get(at)?.1;
+        let on_row = (0..stops.len()).filter(|&i| (stops[i].1 - y).abs() < 0.5);
+        if end { on_row.max() } else { on_row.min() }
     }
 
     fn caret_in(&self, len: usize) -> usize {
@@ -1367,7 +1408,7 @@ impl NativeBackend {
                 && !st.dom.flag(field, "disabled")
                 && !st.dom.flag(field, "readonly")
         };
-        let Some(caret) = editable.then(|| self.stop_at(field, x)).flatten() else {
+        let Some(caret) = editable.then(|| self.stop_at(field, x, y)).flatten() else {
             return false;
         };
         self.set_focus(Some(field), false);
@@ -1393,6 +1434,7 @@ impl NativeBackend {
         let len = chars.len();
         let at = self.caret_in(len);
         let selection = self.selection_in(len);
+        let multiline = self.st.borrow().dom.tag(target) == "textarea";
         // So'z chegarasi: bo'shliqlarni, keyin so'zni o'tkazib yuboramiz.
         let word_left = |mut i: usize| {
             while i > 0 && chars[i - 1].is_whitespace() {
@@ -1420,6 +1462,10 @@ impl NativeBackend {
             ("ArrowRight", _) if ctrl => Some(word_right(at)),
             ("ArrowLeft", _) => Some(at.saturating_sub(1)),
             ("ArrowRight", _) => Some((at + 1).min(len)),
+            ("Home" | "End", _) if multiline && !ctrl => self.line_edge(target, at, key == "End"),
+            ("ArrowUp" | "ArrowDown", _) if multiline => {
+                self.line_move(target, at, if key == "ArrowUp" { -1.0 } else { 1.0 })
+            }
             ("Home", _) => Some(0),
             ("End", _) => Some(len),
             _ => None,

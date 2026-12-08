@@ -32,6 +32,7 @@ pub struct TextField {
     max_length: Option<usize>,
     autofocus: bool,
     dense: bool,
+    lines: u32,
     on_changed: Option<StrHandler>,
     on_submitted: Option<StrHandler>,
     on_escape: Option<Handler>,
@@ -51,6 +52,7 @@ impl TextField {
             max_length: None,
             autofocus: false,
             dense: false,
+            lines: 1,
             on_changed: None,
             on_submitted: None,
             on_escape: None,
@@ -118,6 +120,13 @@ impl TextField {
         self
     }
 
+    /// Ko'p qatorli maydon (`<textarea>`), ko'rinadigan qatorlar soni. Enter yangi
+    /// qator boshlaydi, shuning uchun `on_submitted` chaqirilmaydi.
+    pub fn lines(mut self, rows: u32) -> Self {
+        self.lines = rows.max(1);
+        self
+    }
+
     /// Ixcham ko'rinish (ro'yxat ichida tahrirlash uchun).
     pub fn dense(mut self) -> Self {
         self.dense = true;
@@ -151,12 +160,20 @@ impl Widget for TextField {
     fn into_view(self) -> View {
         let value = self.value;
 
-        let mut input = el("input")
-            .class("nur-field__input")
-            .attr("type", self.kind)
-            .attr("autocomplete", "off")
-            .prop("value", move || value.get())
-            .on_input(move |v| value.set(v));
+        let multiline = self.lines > 1;
+        let mut input = if multiline {
+            el("textarea")
+                .class("nur-field__input")
+                .class("nur-field__input--multi")
+                .attr("rows", self.lines.to_string())
+        } else {
+            el("input")
+                .class("nur-field__input")
+                .attr("type", self.kind)
+        }
+        .attr("autocomplete", "off")
+        .prop("value", move || value.get())
+        .on_input(move |v| value.set(v));
         if let Some(hint) = self.hint {
             input = input.attr("placeholder", hint);
         }
@@ -169,7 +186,7 @@ impl Widget for TextField {
         if self.on_submitted.is_some() || self.on_escape.is_some() {
             let (mut submit, mut escape) = (self.on_submitted, self.on_escape);
             input = input.on("keydown", move |e| match e.key.as_str() {
-                "Enter" => {
+                "Enter" if !multiline => {
                     if let Some(f) = submit.as_mut() {
                         f(e.value.clone())
                     }

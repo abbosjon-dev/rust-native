@@ -239,6 +239,14 @@ impl Builder<'_> {
             placeholder_color,
             caret,
             selection,
+            rows: if dom.tag(id) == "textarea" {
+                dom.attr(id, "rows")
+                    .and_then(|r| r.parse().ok())
+                    .unwrap_or(2u32)
+                    .max(1)
+            } else {
+                0
+            },
         }
     }
 
@@ -416,8 +424,9 @@ pub struct Painter<'a> {
     pub no_rotate: bool,
 }
 
-/// Matn maydoni: tugun, matn boshi (CSS px) va belgi chegaralari.
-pub type TextStops = (NodeId, f32, Vec<f32>);
+/// Matn maydoni: tugun, har bir belgi chegarasining (x, qator yuqorisi) o'rni
+/// (CSS px) va qator balandligi.
+pub type TextStops = (NodeId, Vec<(f32, f32)>, f32);
 
 /// Chizish natijasi: bosish maydonlari va boshqaruv elementlari geometriyasi.
 pub struct Painted {
@@ -698,7 +707,7 @@ impl Painter<'_> {
             self.paint_box(b, px, py, clip, opacity);
         } else {
             // Ko'rinmasa ham bosish uchun matn chegaralari kerak.
-            self.record_stops(b, px);
+            self.record_stops(b, px, py);
         }
         let mut child_clip = clip;
         if s.overflow_clip {
@@ -979,6 +988,10 @@ impl Painter<'_> {
         let desc = -f.descender * s.font_size;
         let baseline = cy + (ch - (asc + desc)) / 2.0 + asc;
         let mut selection = None;
+        if let Control::Text { rows: 1.., .. } = c {
+            self.paint_multiline(b, c, (cx, cy, cw, ch), inner, clip, opacity);
+            return;
+        }
         let (text, color, caret) = match c {
             Control::Text {
                 value,
@@ -986,6 +999,7 @@ impl Painter<'_> {
                 placeholder_color,
                 caret,
                 selection: sel,
+                ..
             } => {
                 if value.is_empty() {
                     (placeholder.clone(), *placeholder_color, caret.map(|_| 0))
@@ -1005,13 +1019,13 @@ impl Painter<'_> {
                 return;
             }
         };
-        let (shift, caret_px) = self.record_stops(b, x);
+        let (shift, caret_px) = self.record_stops(b, x, y);
         let caret_px = caret.and(caret_px).or(caret.map(|_| 0.0));
-        if let (Some((from, to, bg)), Some((_, x0, stops))) = (selection, self.text_stops.last()) {
+        if let (Some((from, to, bg)), Some((_, stops, _))) = (selection, self.text_stops.last()) {
             // O'ngdan chapga matnda to'xtash joylari kamaymasligi mumkin.
             let (p, q) = (
-                x0 + stops[from.min(stops.len() - 1)],
-                x0 + stops[to.min(stops.len() - 1)],
+                stops[from.min(stops.len() - 1)].0,
+                stops[to.min(stops.len() - 1)].0,
             );
             let (a, z) = (p.min(q), p.max(q));
             let mut path = Path::new();
@@ -1144,7 +1158,7 @@ impl Painter<'_> {
 
     /// Matn maydoni: har bir belgi chegarasining x o'rni (kursor va bosish uchun)
     /// yoziladi. Qaytaradi: matn siljishi (kursor ko'rinsin) va kursor x i.
-    fn record_stops(&mut self, b: &LBox, x: f32) -> (f32, Option<f32>) {
+    fn record_stops(&mut self, b: &LBox, x: f32, y: f32) -> (f32, Option<f32>) {
         let Kind::Control(Control::Text { value, caret, .. }) = &b.kind else {
             return (0.0, None);
         };
@@ -1152,6 +1166,8 @@ impl Painter<'_> {
         let p = s.padding.map(|v| v.or0(b.w));
         let bw = s.border;
         let cx = x + p[3] + bw[3];
+        let cy = y + p[0] + bw[0];
+        let ch = b.h - p[0] - p[2] - bw[0] - bw[2];
         let cw = b.w - p[1] - p[3] - bw[1] - bw[3];
         let stops = self
             .fonts
@@ -1179,9 +1195,166 @@ impl Painter<'_> {
             }
         };
         if let Some(node) = b.node {
-            self.text_stops.push((node, cx - shift, stops));
+            let at = stops.iter().map(|&s| (cx - shift + s, cy)).collect();
+            self.text_stops.push((node, at, ch));
         }
         (shift, caret_px)
+    }
+
+    /// Ko'p qatorli matnni qatorlarga bo'ladi: `\n` va so'z chegaralarida (kenglik
+    /// `cw`). Qaytaradi: qatorlar (birinchi belgi, oxiri, y) va har bir belgi
+    /// chegarasining (x, y) o'rni — matn boshiga nisbatan.
+    #[allow(clippy::type_complexity)]
+    fn wrap_lines(
+        &self,
+        value: &str,
+        cw: f32,
+        lh: f32,
+        s: &Style,
+    ) -> (Vec<(usize, usize, f32)>, Vec<(f32, f32)>) {
+        let chars: Vec<char> = value.chars().collect();
+        let n = chars.len();
+        let mut pos = vec![(0.0, 0.0); n + 1];
+        let mut lines = Vec::new();
+        let mut y = 0.0;
+        let mut ps = 0;
+        loop {
+            let pe = (ps..n).find(|&i| chars[i] == '\n').unwrap_or(n);
+            let para: String = chars[ps..pe].iter().collect();
+            let st = self
+                .fonts
+                .stops(&para, s.font_size, s.bold(), s.letter_spacing);
+            let m = pe - ps;
+            let mut a = 0;
+            loop {
+                let mut e = m;
+                let mut brk = None;
+                for i in a..m {
+                    let ws = chars[ps + i].is_whitespace();
+                    // Qator oxiridagi bo'shliqlar "osilib" turadi.
+                    if !ws && i > a && st[i + 1] - st[a] > cw {
+                        e = brk.filter(|&k| k > a).unwrap_or(i);
+                        break;
+                    }
+                    if ws {
+                        brk = Some(i + 1);
+                    }
+                }
+                lines.push((ps + a, ps + e, y));
+                // Qator oxiridagi chegara keyingi qatorning boshi (oxirgisidan tashqari).
+                let last = if e == m { e } else { e - 1 };
+                for k in a..=last {
+                    pos[ps + k] = (st[k] - st[a], y);
+                }
+                y += lh;
+                a = e;
+                if a >= m {
+                    break;
+                }
+            }
+            if pe >= n {
+                break;
+            }
+            ps = pe + 1;
+        }
+        (lines, pos)
+    }
+
+    /// `<textarea>`: qatorlarga o'ralgan matn, belgilash, kursor; kursor ko'rinib
+    /// turishi uchun matn yuqoriga suriladi.
+    fn paint_multiline(
+        &mut self,
+        b: &LBox,
+        c: &Control,
+        (cx, cy, cw, ch): (f32, f32, f32, f32),
+        inner: Clip,
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let Control::Text {
+            value,
+            placeholder,
+            placeholder_color,
+            caret,
+            selection,
+            ..
+        } = c
+        else {
+            return;
+        };
+        let s = b.style.clone();
+        let f = self.fonts.face(s.bold());
+        let asc = f.ascender * s.font_size;
+        let desc = -f.descender * s.font_size;
+        let lh = s.line_height.max(asc + desc);
+        let lead = (lh - (asc + desc)) / 2.0;
+        let (lines, pos) = self.wrap_lines(value, cw.max(1.0), lh, &s);
+        let caret_at = caret.map(|c| pos[c.min(pos.len() - 1)]);
+        let scroll = match caret_at {
+            Some((_, y)) if y + lh > ch => y + lh - ch,
+            _ => 0.0,
+        };
+        let top = cy - scroll;
+        let inner = inner.intersect(self.clip_of(cx - 2.0, cy, cw + 4.0, ch.max(0.0)));
+        if value.is_empty() {
+            let st = Style {
+                color: *placeholder_color,
+                ..s.as_ref().clone()
+            };
+            self.text(placeholder, cx, top + lead + asc, &st, opacity, inner);
+        } else {
+            let chars: Vec<char> = value.chars().collect();
+            if let Some((from, to, bg)) = *selection {
+                for &(a, e, ly) in &lines {
+                    let (p, q) = (from.max(a), to.min(e));
+                    if p > q || (p == q && !(to > e && from <= e)) {
+                        continue;
+                    }
+                    let (x0, x1) = (pos[p].0.min(pos[q.max(p)].0), pos[p].0.max(pos[q].0));
+                    // Qator oxiridagi `\n` ham belgilangan bo'lsa — kichik qo'shimcha.
+                    let tail = if to > e && e < chars.len() && chars[e] == '\n' {
+                        s.font_size * 0.3
+                    } else {
+                        0.0
+                    };
+                    let mut path = Path::new();
+                    self.rrect(
+                        &mut path,
+                        cx + x0,
+                        top + ly,
+                        x1 - x0 + tail,
+                        lh,
+                        [0.0; 4],
+                        false,
+                    );
+                    self.canvas.fill_path(&path, bg.with_alpha(opacity), inner);
+                }
+            }
+            for &(a, e, ly) in &lines {
+                let text: String = chars[a..e].iter().filter(|c| **c != '\n').collect();
+                if !text.is_empty() {
+                    self.text(&text, cx, top + ly + lead + asc, &s, opacity, inner);
+                }
+            }
+        }
+        if let Some((px, py)) = caret_at {
+            let mut path = Path::new();
+            self.rrect(
+                &mut path,
+                cx + px,
+                top + py + lead + asc * 0.05,
+                1.5,
+                (asc + desc) * 0.95,
+                [0.0; 4],
+                false,
+            );
+            self.canvas
+                .fill_path(&path, s.color.with_alpha(opacity), clip.intersect(inner));
+        }
+        if let Some(node) = b.node {
+            let at = pos.iter().map(|&(x, y)| (cx + x, top + y)).collect();
+            self.text_stops.push((node, at, lh));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
