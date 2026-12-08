@@ -582,6 +582,8 @@ Selektorlar: `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:first/last
 `:read-only`/`:read-write` — mavzudagi `body:has(.nur-dialog-layer)` ham endi vebdagidek ishlaydi.
 `@media`: `min/max-width/height` (px, em), `orientation`, `aspect-ratio`, `hover`/`pointer`, oraliq yozuvi
 `(400px < width <= 800px)`, `not`/`only`, `print` (mos kelmaydi), vergul — "yoki"; oyna balandligi o'zgarsa qayta hisoblanadi.
+`@supports` (`(xossa: qiymat)`, `not`/`and`/`or`, `selector()`), `@layer` (kaskad qatlamlari: tartib, qatlamsiz — eng
+kuchli, `!important` da teskari), ichma-ich CSS (`.card { & > .title {…} .btn {…} @media (…) {…} }`).
 Ranglar: `#rgb[a]`, `rgb()`, `hsl()`, `hwb()`, `lab()`/`lch()` (D50), `oklab()`/`oklch()`, `color-mix()`,
 barcha 148 nomli rang (katta-kichik harf farqsiz), `currentColor`, `transparent`.
 Gradientlar: `linear-gradient` (burchak — deg/turn/rad/grad, `to right`, `to top left` burchakka), `radial-gradient`

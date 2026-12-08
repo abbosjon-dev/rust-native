@@ -143,6 +143,8 @@ struct Selector {
 struct Rule {
     selector: Selector,
     order: u32,
+    /// Kaskad qatlami (`@layer`): kichigi kuchsizroq; qatlamsiz — `u16::MAX`.
+    layer: u16,
     decls: std::rc::Rc<Vec<Decl>>,
 }
 
@@ -157,6 +159,8 @@ pub struct Sheet {
     by_class: HashMap<String, Vec<usize>>,
     by_tag: HashMap<String, Vec<usize>>,
     other: Vec<usize>,
+    /// `@layer` nomlari — e'lon tartibida.
+    layers: Vec<String>,
 }
 
 /// Selektorlarni tekshirish uchun joriy holat.
@@ -186,69 +190,141 @@ impl Sheet {
     }
 
     fn parse_block(&mut self, css: &str, media: Media) {
+        self.parse_rules(css, media, u16::MAX);
+    }
+
+    /// `@layer` nomi → qatlam raqami (birinchi e'lon tartibida).
+    fn layer_index(&mut self, name: &str) -> u16 {
+        let name = name.trim();
+        if let Some(i) = self.layers.iter().position(|l| l == name) {
+            return i as u16;
+        }
+        self.layers.push(name.to_owned());
+        (self.layers.len() - 1) as u16
+    }
+
+    fn parse_rules(&mut self, css: &str, media: Media, layer: u16) {
         let b = css.as_bytes();
         let mut i = 0;
         while i < b.len() {
             let Some(open) = find_unquoted(css, i, b'{') else {
+                // Oxiridagi `@layer a, b;` kabi bayonotlar.
+                self.statements(&css[i..]);
                 break;
             };
-            let prelude = css[i..open].trim();
+            // `{` dan oldingi `;` bilan tugagan at-qoidalar (`@import`, `@layer a, b;`).
+            let mut start = i;
+            while let Some(semi) = find_unquoted(css, start, b';').filter(|s| *s < open) {
+                self.statements(&css[start..semi]);
+                start = semi + 1;
+            }
+            let prelude = css[start..open].trim();
             let close = matching_brace(css, open);
             let body = &css[open + 1..close.min(css.len())];
             i = close + 1;
             if let Some(at) = prelude.strip_prefix('@') {
                 if let Some(q) = at.strip_prefix("media") {
                     if media_matches(q, media) {
-                        self.parse_block(body, media);
+                        self.parse_rules(body, media, layer);
                     }
-                }
-                if let Some(name) = at
+                } else if let Some(q) = at.strip_prefix("supports") {
+                    if supports(q) {
+                        self.parse_rules(body, media, layer);
+                    }
+                } else if let Some(name) = at.strip_prefix("layer") {
+                    let name = if name.trim().is_empty() {
+                        format!("#anon{}", self.layers.len())
+                    } else {
+                        name.trim().to_owned()
+                    };
+                    let l = self.layer_index(&name);
+                    self.parse_rules(body, media, l);
+                } else if let Some(name) = at
                     .strip_prefix("keyframes")
                     .or_else(|| at.strip_prefix("-webkit-keyframes"))
                 {
                     self.keyframes
                         .insert(name.trim().to_owned(), parse_keyframes(body));
                 }
-                // @supports, @font-face… — o'tkazib yuboriladi.
+                // @font-face, @container… — o'tkazib yuboriladi.
                 continue;
             }
-            let decls = std::rc::Rc::new(parse_decls(body));
-            if decls.is_empty() {
-                continue;
-            }
-            for sel in split_top(prelude, b',') {
-                let Some(selector) = parse_selector(sel.trim()) else {
-                    continue;
-                };
-                if matches!(
-                    selector.pseudo_element.as_deref(),
-                    Some(p) if !matches!(
-                        p,
-                        "placeholder"
-                            | "selection"
-                            | "before"
-                            | "after"
-                            | "-webkit-slider-thumb"
-                            | "-webkit-slider-runnable-track"
-                    )
-                ) {
-                    continue;
+            self.style_rule(prelude, body, media, layer);
+        }
+    }
+
+    /// `;` bilan tugaydigan at-qoidalar: `@layer a, b` — qatlamlar tartibini e'lon qiladi.
+    fn statements(&mut self, text: &str) {
+        for st in split_top(text, b';') {
+            if let Some(names) = st.trim().strip_prefix("@layer") {
+                for n in names.split(',') {
+                    if !n.trim().is_empty() {
+                        self.layer_index(n);
+                    }
                 }
-                let idx = self.rules.len();
-                let key = &selector.parts[0].0;
-                if let Some(c) = key.classes.first() {
-                    self.by_class.entry(c.clone()).or_default().push(idx);
-                } else if let Some(t) = &key.tag {
-                    self.by_tag.entry(t.clone()).or_default().push(idx);
+            }
+        }
+    }
+
+    /// Uslub qoidasi; tanasida ichma-ich qoidalar bo'lishi mumkin (CSS nesting, `&`).
+    fn style_rule(&mut self, prelude: &str, body: &str, media: Media, layer: u16) {
+        let (decl_text, nested) = split_nested(body);
+        let decls = std::rc::Rc::new(parse_decls(&decl_text));
+        for (inner_prelude, inner_body) in nested {
+            let inner_prelude = inner_prelude.trim();
+            if let Some(at) = inner_prelude.strip_prefix('@') {
+                // Qoida ichidagi `@media`/`@supports` — shu selektor uchun.
+                let ok = if let Some(q) = at.strip_prefix("media") {
+                    media_matches(q, media)
+                } else if let Some(q) = at.strip_prefix("supports") {
+                    supports(q)
                 } else {
-                    self.other.push(idx);
+                    false
+                };
+                if ok {
+                    self.style_rule(prelude, &inner_body, media, layer);
                 }
-                self.rules.push(Rule {
-                    selector,
-                    order: idx as u32,
-                    decls: decls.clone(),
-                });
+                continue;
             }
+            let resolved = nest_selector(prelude, inner_prelude);
+            self.style_rule(&resolved, &inner_body, media, layer);
+        }
+        if decls.is_empty() {
+            return;
+        }
+        for sel in split_top(prelude, b',') {
+            let Some(selector) = parse_selector(sel.trim()) else {
+                continue;
+            };
+            if matches!(
+                selector.pseudo_element.as_deref(),
+                Some(p) if !matches!(
+                    p,
+                    "placeholder"
+                        | "selection"
+                        | "before"
+                        | "after"
+                        | "-webkit-slider-thumb"
+                        | "-webkit-slider-runnable-track"
+                )
+            ) {
+                continue;
+            }
+            let idx = self.rules.len();
+            let key = &selector.parts[0].0;
+            if let Some(c) = key.classes.first() {
+                self.by_class.entry(c.clone()).or_default().push(idx);
+            } else if let Some(t) = &key.tag {
+                self.by_tag.entry(t.clone()).or_default().push(idx);
+            } else {
+                self.other.push(idx);
+            }
+            self.rules.push(Rule {
+                selector,
+                order: idx as u32,
+                layer,
+                decls: decls.clone(),
+            });
         }
     }
 
@@ -268,28 +344,152 @@ impl Sheet {
         }
         candidates.sort_unstable();
         candidates.dedup();
-        let mut hits: Vec<(u32, u32, &Rule)> = candidates
+        let mut hits: Vec<&Rule> = candidates
             .into_iter()
             .map(|i| &self.rules[i])
             .filter(|r| r.selector.pseudo_element.as_deref() == pseudo)
             .filter(|r| matches_selector(st, id, &r.selector))
-            .map(|r| (r.selector.specificity, r.order, r))
             .collect();
-        hits.sort_by_key(|h| (h.0, h.1));
+        // Qatlam (keyingisi kuchli, qatlamsiz — eng kuchli), so'ng aniqlik, so'ng tartib.
+        hits.sort_by_key(|r| (r.layer, r.selector.specificity, r.order));
         let mut normal = Vec::new();
-        let mut important = Vec::new();
-        for (_, _, r) in hits {
+        let mut important: Vec<(u16, Decl)> = Vec::new();
+        for r in hits {
             for d in r.decls.iter() {
                 if d.important {
-                    important.push(d.clone());
+                    important.push((r.layer, d.clone()));
                 } else {
                     normal.push(d.clone());
                 }
             }
         }
-        normal.extend(important);
+        // `!important`: qatlamlar teskari — oldingi qatlam kuchliroq.
+        important.sort_by_key(|(l, _)| std::cmp::Reverse(*l));
+        normal.extend(important.into_iter().map(|(_, d)| d));
         normal
     }
+}
+
+/// Qoida tanasi: e'lonlar matni va ichma-ich bloklar (prelude, tana).
+fn split_nested(body: &str) -> (String, Vec<(String, String)>) {
+    let mut decls = String::new();
+    let mut nested = Vec::new();
+    let mut i = 0;
+    let b = body.as_bytes();
+    while i < b.len() {
+        let open = find_unquoted(body, i, b'{');
+        let semi = find_unquoted(body, i, b';');
+        match (open, semi) {
+            (Some(o), s) if s.is_none_or(|s| o < s) => {
+                let close = matching_brace(body, o);
+                nested.push((
+                    body[i..o].to_owned(),
+                    body[o + 1..close.min(body.len())].to_owned(),
+                ));
+                i = close + 1;
+            }
+            (_, Some(s)) => {
+                decls.push_str(&body[i..=s]);
+                i = s + 1;
+            }
+            _ => {
+                decls.push_str(&body[i..]);
+                break;
+            }
+        }
+    }
+    (decls, nested)
+}
+
+/// Ichma-ich selektor: `&` — ota selektor(lar); `&` siz — avlod (`ota ichki`).
+fn nest_selector(parent: &str, inner: &str) -> String {
+    let mut out = Vec::new();
+    for p in split_top(parent, b',') {
+        for c in split_top(inner, b',') {
+            let (p, c) = (p.trim(), c.trim());
+            out.push(if c.contains('&') {
+                c.replace('&', p)
+            } else {
+                format!("{p} {c}")
+            });
+        }
+    }
+    out.join(", ")
+}
+
+/// `@supports` sharti: `(xossa: qiymat)`, `not`, `and`, `or`, `selector(...)`.
+fn supports(q: &str) -> bool {
+    let q = q.trim();
+    if let Some(rest) = q
+        .strip_prefix("not ")
+        .or_else(|| q.strip_prefix("not(").map(|_| &q[3..]))
+    {
+        return !supports(rest);
+    }
+    // Yuqori darajadagi `or` / `and`.
+    let words = split_top_words(q);
+    if words.len() > 1 {
+        let mut parts = Vec::new();
+        let mut ops = Vec::new();
+        for w in words {
+            if w == "or" || w == "and" {
+                ops.push(w);
+            } else {
+                parts.push(w);
+            }
+        }
+        let vals: Vec<bool> = parts.iter().map(|p| supports(p)).collect();
+        return if ops.iter().any(|o| o == "or") {
+            vals.iter().any(|v| *v)
+        } else {
+            vals.iter().all(|v| *v)
+        };
+    }
+    if let Some(sel) = q
+        .strip_prefix("selector(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return parse_selector(sel.trim()).is_some();
+    }
+    let Some(inner) = q.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    let inner = inner.trim();
+    if inner.starts_with('(') || inner.starts_with("not ") || inner.starts_with("selector(") {
+        return supports(inner);
+    }
+    match inner.split_once(':') {
+        Some((name, value)) => {
+            crate::style::is_supported(name.trim().to_ascii_lowercase().as_str())
+                && !value.trim().is_empty()
+        }
+        None => false,
+    }
+}
+
+/// Qavs tashqarisidagi bo'shliqlar bo'yicha bo'laklar.
+fn split_top_words(q: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0;
+    for c in q.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if c.is_whitespace() && depth == 0 {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 fn strip_comments(css: &str) -> String {
@@ -1134,5 +1334,76 @@ mod tests {
         ] {
             assert_eq!(media_matches(q, m), want, "{q}");
         }
+    }
+
+    #[test]
+    fn supports_layers_and_nesting() {
+        assert!(supports("(display: grid)"));
+        assert!(!supports("(display-x: grid)"));
+        assert!(supports("not (frobnicate: 1)"));
+        assert!(supports("(gap: 1px) and (clip-path: circle())"));
+        assert!(supports("(zzz: 1) or (color: red)"));
+        assert!(supports("selector(:has(.a))"));
+        assert!(supports("(--custom: 1)"));
+
+        let mut dom = Dom::default();
+        let root = el(&mut dom, "html", "", None);
+        let card = el(&mut dom, "div", "card", Some(root));
+        let title = el(&mut dom, "h2", "title", Some(card));
+        let btn = el(&mut dom, "button", "btn primary", Some(card));
+        let mut sheet = Sheet::default();
+        sheet.add(
+            "@layer base, theme;
+             @layer theme { .btn { color: red; gap: 1px !important } }
+             @layer base { #x, .btn.primary { color: blue; gap: 2px !important } }
+             button { padding: 3px }
+             @layer theme { button.btn.primary { padding: 9px } }
+             @supports (display: grid) { .card { display: grid } }
+             @supports (bogus: 1) { .card { color: pink } }
+             .card {
+               margin: 1px;
+               & > .title { margin: 2px; &:hover { margin: 5px } }
+               .btn { width: 3px }
+               &.card { height: 4px }
+               @media (min-width: 100px) { outline: 1px }
+             }",
+            Media {
+                dark: false,
+                width: 800.0,
+                height: 600.0,
+                reduced_motion: false,
+            },
+        );
+        let st = State {
+            dom: &dom,
+            hover: &[],
+            active: None,
+            focus: None,
+            focus_visible: false,
+            root,
+        };
+        let v = |id, n| value(&sheet, &st, id, n);
+        assert_eq!(
+            v(btn, "color").as_deref(),
+            Some("red"),
+            "keyingi qatlam kuchliroq"
+        );
+        assert_eq!(
+            v(btn, "gap").as_deref(),
+            Some("2px"),
+            "!important — oldingi qatlam"
+        );
+        assert_eq!(
+            v(btn, "padding").as_deref(),
+            Some("3px"),
+            "qatlamsiz — eng kuchli"
+        );
+        assert_eq!(v(card, "display").as_deref(), Some("grid"));
+        assert_eq!(v(card, "color"), None);
+        assert_eq!(v(card, "margin").as_deref(), Some("1px"));
+        assert_eq!(v(title, "margin").as_deref(), Some("2px"));
+        assert_eq!(v(btn, "width").as_deref(), Some("3px"));
+        assert_eq!(v(card, "height").as_deref(), Some("4px"));
+        assert_eq!(v(card, "outline").as_deref(), Some("1px"));
     }
 }
