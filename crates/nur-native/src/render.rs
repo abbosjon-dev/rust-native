@@ -1945,6 +1945,25 @@ impl Painter<'_> {
             Kind::Control(c) => self.paint_control(b, c, x, y, clip, opacity),
             _ => {}
         }
+        // `column-rule`: ustunlar orasidagi tik chiziqlar (kontent balandligida).
+        if let Some((rw, rc)) = s.column_rule
+            && (s.columns.0 > 1 || s.columns.1.is_some())
+            && rc.is_visible()
+        {
+            let (l, t) = (
+                s.border[3] + s.padding[3].or0(w),
+                s.border[0] + s.padding[0].or0(w),
+            );
+            let cw = w - l - s.border[1] - s.padding[1].or0(w);
+            let ch = (b.content_bottom - t).max(0.0);
+            let (n, colw, gap) = crate::layout::column_geometry(s, cw);
+            for i in 1..n {
+                let cx = x + l + i as f32 * (colw + gap) - gap / 2.0;
+                let mut p = Path::new();
+                self.rrect(&mut p, cx - rw / 2.0, y + t, rw, ch, [0.0; 4], false);
+                self.canvas.fill_path(&p, rc.with_alpha(opacity), clip);
+            }
+        }
     }
 
     /// Inline elementlarning bosish maydonlari: har qatordagi ketma-ket bo'laklari

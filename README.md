@@ -561,6 +561,8 @@ kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi. `p
 bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi.
 `float: left/right` (`inline-start/end`): blok chetiga yopishadi, keyingi paragraflar qatorlari float atrofida qisqaradi;
 `clear: left/right/both`; `display: flow-root` va `overflow: hidden` floatlarni o'z balandligiga oladi.
+Ko'p ustunli matn: `column-count`, `column-width` (`columns` qisqa yozuvi), `column-gap` (standart 1em), `column-rule`;
+kontent eng past teng balandlikka bo'linadi — paragraflar qatorlari ustunlar orasida uziladi.
 Jadvallar (`<table>`, `thead/tbody/tfoot`, `tr`, `td/th` yoki `display: table…`): avtomatik layout —
 ustun eni kataklarning min/max kontentidan (bo'sh joy max'ga mutanosib bo'linadi), `colspan`,
 `border-spacing` (standart 2px) / `border-collapse: collapse`, katak qator balandligiga cho'ziladi va

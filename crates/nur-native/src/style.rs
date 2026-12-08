@@ -883,6 +883,12 @@ pub struct Style {
     pub basis: Len,
     pub row_gap: f32,
     pub col_gap: f32,
+    /// `column-gap` berilmagan (`normal`): ko'p ustunda 1em.
+    pub col_gap_normal: bool,
+    /// Ko'p ustunli blok: `column-count` (0 — auto) va `column-width`.
+    pub columns: (u16, Option<f32>),
+    /// `column-rule`: qalinlik va rang (ustunlar orasidagi chiziq).
+    pub column_rule: Option<(f32, Color)>,
     pub width: Len,
     pub height: Len,
     pub min_w: Len,
@@ -1102,6 +1108,9 @@ impl Style {
             basis: Len::Auto,
             row_gap: 0.0,
             col_gap: 0.0,
+            col_gap_normal: true,
+            columns: (0, None),
+            column_rule: None,
             width: Len::Auto,
             height: Len::Auto,
             min_w: Len::Auto,
@@ -1564,7 +1573,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 161] = [
+const PROPERTIES: [&str; 165] = [
     "-webkit-appearance",
     "-webkit-backdrop-filter",
     "-webkit-clip-path",
@@ -1618,7 +1627,11 @@ const PROPERTIES: [&str; 161] = [
     "clear",
     "clip-path",
     "color",
+    "column-count",
     "column-gap",
+    "column-rule",
+    "column-width",
+    "columns",
     "cursor",
     "direction",
     "display",
@@ -1952,13 +1965,35 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "flex-shrink" => s.shrink = v.parse().unwrap_or(1.0),
         "flex-basis" => s.basis = len(v),
         "gap" => {
+            s.col_gap_normal = false;
             let mut it = v.split_whitespace();
             let r = it.next().map_or(0.0, |x| len(x).or0(0.0));
             s.row_gap = r;
             s.col_gap = it.next().map_or(r, |x| len(x).or0(0.0));
         }
         "row-gap" => s.row_gap = len(v).or0(0.0),
-        "column-gap" => s.col_gap = len(v).or0(0.0),
+        "column-gap" => {
+            s.col_gap_normal = v == "normal";
+            s.col_gap = len(v).or0(0.0);
+        }
+        "column-count" => s.columns.0 = v.parse().unwrap_or(0),
+        "column-width" => s.columns.1 = len(v).resolve_opt(None),
+        "columns" => {
+            s.columns = (0, None);
+            for w in v.split_whitespace() {
+                if let Ok(n) = w.parse::<u16>() {
+                    s.columns.0 = n;
+                } else if w != "auto" {
+                    s.columns.1 = len(w).resolve_opt(None);
+                }
+            }
+        }
+        "column-rule" => {
+            let (w, c) = border(v, s.color, fs, env);
+            s.column_rule = (w > 0.0
+                && !v.split_whitespace().any(|t| t == "none" || t == "hidden"))
+            .then_some((w, c));
+        }
         "width" => s.width = len(v),
         "height" => s.height = len(v),
         "min-width" => s.min_w = len(v),

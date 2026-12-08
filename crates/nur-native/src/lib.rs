@@ -3259,6 +3259,26 @@ impl NativeBackend {
         out
     }
 
+    /// Chizilgan matn bo'laklari va ularning to'rtburchaklari (CSS px; sinovlar uchun).
+    pub fn text_rects(&self) -> Vec<(String, Rect)> {
+        self.st
+            .borrow()
+            .frags
+            .iter()
+            .map(|f| {
+                (
+                    f.text.clone(),
+                    Rect {
+                        x: f.x,
+                        y: f.y,
+                        w: f.w,
+                        h: f.h,
+                    },
+                )
+            })
+            .collect()
+    }
+
     /// Element matni bo'yicha qidirish (sinovlar uchun).
     pub fn find_text(&self, text: &str) -> Option<NodeId> {
         let st = self.st.borrow();

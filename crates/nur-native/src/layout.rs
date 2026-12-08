@@ -926,6 +926,9 @@ pub fn layout(
         Kind::Control(Control::Text { rows, .. }) if *rows > 0 => *rows as f32 * s.line_height,
         Kind::Control(_) => s.line_height,
         Kind::Block if s.table == 1 => layout_table(ctx, b, content_w, ox, oy),
+        Kind::Block if s.columns.0 > 1 || s.columns.1.is_some() => {
+            layout_columns(ctx, b, content_w, content_h_def, (ox, oy))
+        }
         Kind::Block => layout_block(ctx, b, content_w, content_h_def, (ox, oy), shared),
         Kind::Flex => {
             let main_min = min_h.map(|h| h - iv);
@@ -944,6 +947,147 @@ pub fn layout(
             st.radius[i] = s.radius_px[i] + s.radius_pct[i] * side;
         }
     }
+}
+
+/// Ustunlar soni va eni: `column-count` / `column-width` dan (CSS algoritmi).
+pub fn column_geometry(s: &Style, content_w: f32) -> (usize, f32, f32) {
+    let gap = if s.col_gap_normal {
+        s.font_size
+    } else {
+        s.col_gap
+    };
+    let n = match s.columns {
+        (n, None) => usize::from(n.max(1)),
+        (n, Some(cw)) => {
+            let fit = (((content_w + gap) / (cw.max(1.0) + gap)).floor() as usize).max(1);
+            if n > 0 { fit.min(usize::from(n)) } else { fit }
+        }
+    };
+    let w = ((content_w - gap * (n as f32 - 1.0)) / n as f32).max(0.0);
+    (n, w, gap)
+}
+
+/// Ustunlarga taqsimlash holati.
+struct ColFill {
+    hc: f32,
+    /// Kontent yuqorisi (ustunlar shu yerdan boshlanadi).
+    origin: f32,
+    col: usize,
+    start: f32,
+    used: f32,
+    step: f32,
+}
+
+impl ColFill {
+    /// `[top, top+h)` bo'lagini joylaydi: sig'masa — keyingi ustun. (dx, dy) qaytaradi.
+    fn place(&mut self, top: f32, h: f32) -> (f32, f32) {
+        if top + h - self.start > self.hc + 0.01 && top > self.start + 0.01 {
+            self.col += 1;
+            self.start = top;
+        }
+        self.used = self.used.max(top + h - self.start);
+        (self.col as f32 * self.step, self.origin - self.start)
+    }
+}
+
+/// Bo'linadigan quti (oddiy blok, kesilmaydigan): uning bolalari/qatorlari
+/// ustunlar orasida taqsimlanishi mumkin.
+fn splittable(b: &LBox) -> bool {
+    !b.style.overflow_clip
+        && b.style.float == 0
+        && !b.style.inline_block
+        && b.style.table == 0
+        && matches!(b.kind, Kind::Block | Kind::Para { .. })
+}
+
+/// `b` (yuqorisi `top` da) ni ustunlarga joylaydi; `apply` — koordinatalarni suradi.
+fn fill_columns(b: &mut LBox, top: f32, st: &mut ColFill, apply: bool, outer: bool) {
+    if !outer && (!splittable(b) || top + b.h - st.start <= st.hc + 0.01) {
+        let (dx, dy) = st.place(top, b.h);
+        if apply {
+            b.x += dx;
+            b.y += dy;
+        }
+        return;
+    }
+    if let Kind::Para { lines, runs } = &mut b.kind {
+        for line in lines.iter_mut() {
+            let (dx, dy) = st.place(top + line.y, line.h);
+            if apply {
+                line.y += dy;
+                for f in &mut line.frags {
+                    f.x += dx;
+                    if let Some(c) = runs[f.run].atom.and_then(|i| b.children.get_mut(i)) {
+                        c.x += dx;
+                        c.y += dy;
+                    }
+                }
+            }
+        }
+        return;
+    }
+    for c in b.children.iter_mut() {
+        if c.style.out_of_flow() {
+            continue;
+        }
+        let t = top + c.y;
+        fill_columns(c, t, st, apply, false);
+    }
+}
+
+/// Ko'p ustunli blok: kontent bitta ustun enida joylanadi, so'ng ustunlarga
+/// teng balandlikda (eng kichik sig'adigan balandlik) bo'linadi.
+fn layout_columns(
+    ctx: &Ctx,
+    b: &mut LBox,
+    content_w: f32,
+    content_h: Option<f32>,
+    (ox, oy): (f32, f32),
+) -> f32 {
+    let (n, cw, gap) = column_geometry(&b.style, content_w);
+    let total = layout_block(ctx, b, cw, content_h, (ox, oy), false);
+    if n <= 1 {
+        return total;
+    }
+    let fits = |b: &mut LBox, hc: f32| {
+        let mut st = ColFill {
+            hc,
+            origin: oy,
+            col: 0,
+            start: oy,
+            used: 0.0,
+            step: cw + gap,
+        };
+        fill_columns(b, oy, &mut st, false, true);
+        st.col < n
+    };
+    // Muvozanat: eng past balandlik (ikkilik qidiruv).
+    let (mut lo, mut hi) = (total / n as f32, total.max(1.0));
+    if fits(b, lo) {
+        hi = lo;
+    }
+    for _ in 0..24 {
+        if hi - lo < 0.5 {
+            break;
+        }
+        let mid = (lo + hi) / 2.0;
+        if fits(b, mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let hc = content_h.map_or(hi, |h| h.max(hi));
+    let mut st = ColFill {
+        hc,
+        origin: oy,
+        col: 0,
+        start: oy,
+        used: 0.0,
+        step: cw + gap,
+    };
+    fill_columns(b, oy, &mut st, true, true);
+    st.used.max(0.0)
 }
 
 fn layout_block(
