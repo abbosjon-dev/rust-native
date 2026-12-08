@@ -1689,16 +1689,30 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
             }
         }
         backend.run_timers(start.elapsed().as_millis() as u64);
+        let mut damage = None;
         if backend.is_dirty() || backend.is_animating() || frame.is_none() {
             frame_at = Instant::now();
-            frame = Some(backend.render(&fonts));
-            expose = true;
+            let next = backend.render(&fonts);
+            // Faqat o'zgargan to'rtburchak yuboriladi (sichqoncha harakati,
+            // kursor, kichik animatsiyalar — bir necha kilobayt).
+            damage = match &frame {
+                Some(prev) => next.diff(prev),
+                None => Some((0, 0, next.w, next.h)),
+            };
+            frame = Some(next);
         }
-        if expose && let Some(c) = &frame {
-            if debug {
-                eprintln!("[{} ms] kadr {}x{}", start.elapsed().as_millis(), c.w, c.h);
+        if let Some(c) = &frame {
+            let region = if expose {
+                Some((0, 0, c.w, c.h))
+            } else {
+                damage
+            };
+            if let Some(r) = region {
+                if debug {
+                    eprintln!("[{} ms] kadr {:?}", start.elapsed().as_millis(), r);
+                }
+                conn.put_region(c.w, &c.px, r)?;
             }
-            conn.put_image(c.w, c.h, &c.px)?;
         }
     }
 }

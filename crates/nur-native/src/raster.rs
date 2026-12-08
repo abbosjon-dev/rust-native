@@ -697,6 +697,30 @@ impl Canvas {
         }
     }
 
+    /// Ikki kadr orasida o'zgargan to'rtburchak (x, y, w, h); o'lcham boshqa bo'lsa — hammasi.
+    pub fn diff(&self, prev: &Canvas) -> Option<(usize, usize, usize, usize)> {
+        if (self.w, self.h) != (prev.w, prev.h) {
+            return Some((0, 0, self.w, self.h));
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (self.w, self.h, 0, 0);
+        for y in 0..self.h {
+            let (a, b) = (
+                &self.px[y * self.w..(y + 1) * self.w],
+                &prev.px[y * self.w..(y + 1) * self.w],
+            );
+            if a == b {
+                continue;
+            }
+            let first = a.iter().zip(b).position(|(p, q)| p != q).unwrap_or(0);
+            let last = a.iter().zip(b).rposition(|(p, q)| p != q).unwrap_or(0);
+            x0 = x0.min(first);
+            x1 = x1.max(last + 1);
+            y0 = y0.min(y);
+            y1 = y + 1;
+        }
+        (y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
+    }
+
     /// RGB baytlar (PNG uchun).
     pub fn rgb(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.w * self.h * 3);
@@ -754,6 +778,16 @@ mod tests {
         .unwrap();
         let v = m.data[(1 - m.y) as usize * m.w + (2 - m.x) as usize];
         assert!((v - 0.5).abs() < 1e-3, "{v}");
+    }
+
+    #[test]
+    fn diff_finds_changed_rectangle() {
+        let a = Canvas::new(10, 8, Color::WHITE);
+        let mut b = Canvas::new(10, 8, Color::WHITE);
+        assert_eq!(b.diff(&a), None);
+        b.px[2 * 10 + 3] = 0;
+        b.px[5 * 10 + 6] = 0;
+        assert_eq!(b.diff(&a), Some((3, 2, 4, 4)));
     }
 
     #[test]

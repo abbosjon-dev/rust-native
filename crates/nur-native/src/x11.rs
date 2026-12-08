@@ -275,6 +275,19 @@ impl Conn {
 
     /// Rasmni oynaga chiqaradi (`px` — 0x00RRGGBB). So'rov chegarasi uchun bo'laklab.
     pub fn put_image(&mut self, w: usize, h: usize, px: &[u32]) -> io::Result<()> {
+        self.put_region(w, px, (0, 0, w, h))
+    }
+
+    /// Rasmning faqat bir qismini (`x, y, w, h`) yuboradi; `stride` — butun rasm kengligi.
+    pub fn put_region(
+        &mut self,
+        stride: usize,
+        px: &[u32],
+        (x0, y0, w, h): (usize, usize, usize, usize),
+    ) -> io::Result<()> {
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
         let row_bytes = w * 4;
         let rows_per = ((self.max_request - 24) / row_bytes).max(1);
         let mut out = Vec::with_capacity(self.max_request);
@@ -289,11 +302,13 @@ impl Conn {
             out.extend_from_slice(&self.gc.to_le_bytes());
             out.extend_from_slice(&(w as u16).to_le_bytes());
             out.extend_from_slice(&(rows as u16).to_le_bytes());
-            out.extend_from_slice(&0i16.to_le_bytes());
-            out.extend_from_slice(&(y as i16).to_le_bytes());
+            out.extend_from_slice(&(x0 as i16).to_le_bytes());
+            out.extend_from_slice(&((y0 + y) as i16).to_le_bytes());
             out.extend_from_slice(&[0, self.depth, 0, 0]);
-            for p in &px[y * w..(y + rows) * w] {
-                out.extend_from_slice(&p.to_le_bytes());
+            for row in y0 + y..y0 + y + rows {
+                for p in &px[row * stride + x0..row * stride + x0 + w] {
+                    out.extend_from_slice(&p.to_le_bytes());
+                }
             }
             self.sock.write_all(&out)?;
             y += rows;
