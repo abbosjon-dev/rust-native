@@ -1,7 +1,7 @@
 //! # Rasmlar: `<img src>` manbalari
 //!
 //! Manba — fayl yo'li (`/abs/a.png`, `rasm.png`, `file:///…`) yoki
-//! `data:image/png;base64,…`. PNG o'zimizning o'quvchimiz bilan ochiladi va
+//! `data:image/png;base64,…`. PNG va JPEG o'zimizning o'quvchilarimiz bilan ochiladi va
 //! keshlanadi: har bir manba bir marta o'qiladi, har bir o'lchamdagi nusxasi ham
 //! bir marta tayyorlanadi.
 
@@ -23,7 +23,13 @@ pub fn load(src: &str) -> Option<Rc<Image>> {
         return found;
     }
     let img = read(src)
-        .and_then(|bytes| crate::png::decode(&bytes))
+        .and_then(|bytes| {
+            if bytes.starts_with(&[0xFF, 0xD8]) {
+                crate::jpeg::decode(&bytes)
+            } else {
+                crate::png::decode(&bytes)
+            }
+        })
         .map(Rc::new);
     SOURCES.with(|s| s.borrow_mut().insert(src.to_owned(), img.clone()));
     img

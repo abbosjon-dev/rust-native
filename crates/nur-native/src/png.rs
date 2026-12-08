@@ -671,4 +671,26 @@ mod fixture_tests {
             }
         }
     }
+
+    /// Buzilgan fayllar: panika yo'q (CRC tekshirilmaydi — xato ichkariga yetib boradi).
+    #[test]
+    fn corrupted_input_never_panics() {
+        let files: [&[u8]; 3] = [
+            include_bytes!("../tests/fixtures/i16.png"),
+            include_bytes!("../tests/fixtures/ipal.png"),
+            include_bytes!("../tests/fixtures/g2.png"),
+        ];
+        let mut seed = 777u32;
+        for f in files {
+            for _ in 0..500 {
+                let mut d = f.to_vec();
+                for _ in 0..2 {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                    let i = 8 + (seed >> 8) as usize % (d.len() - 8);
+                    d[i] = (seed >> 3) as u8;
+                }
+                let _ = super::decode(&d);
+            }
+        }
+    }
 }

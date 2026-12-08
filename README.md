@@ -446,13 +446,14 @@ crates/nur-native/src/
 │               (CBLC/CBDT), zaxira shriftlar, glif keshi
 ├── gsub.rs     OpenType GSUB (1/2/4/5/6/7-turlar): emoji ketma-ketliklarini birlashtirish
 ├── img.rs      rasmlar: fayl va data: URL manbalari, base64, o'lcham keshi
+├── jpeg.rs     JPEG o'quvchi: Huffman, progressive skanlar, IDCT, YCbCr → RGB
 ├── bidi.rs     o'ngdan chapga matn: Unicode bidi (W/N0/N/I qoidalari, L2), arab harf shakllari
 ├── anim.rs     @keyframes va transition: vaqt funksiyalari, oraliq qiymatlar
 ├── raster.rs   anti-aliasing'li rasterizator: path, egri chiziqlar, stroke,
 │               yumaloq to'rtburchak, blur soyalar, gradient, kesish maskasi
 ├── svg.rs      SVG path (`d`) — ikonkalar uchun, yoylar bilan
 ├── render.rs   uslub → layout daraxti → chizish, z-index qatlamlari, hit-test
-├── png.rs      PNG yozuvchi (deflate) va o'quvchi (inflate) — skrinshot va emoji uchun
+├── png.rs      PNG yozuvchi (deflate) va o'quvchi (inflate, Adam7, 16 bit) — skrinshot, emoji, rasmlar
 ├── window.rs   umumiy ish sikli: voqealar → backend → kadr → oyna
 ├── deco.rs     oyna sarlavhasi (kompozitor ramka chizmasa)
 ├── wayland.rs  Wayland protokoli (libwayland'siz): wl_shm, xdg-shell, XKB
@@ -485,10 +486,11 @@ Ma'lumotlar `~/.local/share/nur/<ilova>/` da, yuklab olingan fayllar `~/Download
 yozish va skrinshot (`NUR_SHOTS=papka cargo test -p vazifa-native`).
 
 Rasmlar: `Image::new("rasm.png")` (web'da `<img>`) — fayl yo'li yoki `data:` URL.
-PNG o'zimizning o'quvchimiz bilan ochiladi (8/16 bit, palitra, kulrang, shaffoflik,
-Adam7 interlace); tabiiy o'lcham va nisbat, `BoxFit` (`object-fit`: fill, contain,
-cover, none, scale-down), yumaloq burchaklar; kattalashtirish — bilinear,
-kichraytirish — o'rtacha. JPEG hozircha yo'q.
+PNG (8/16 bit, palitra, kulrang, shaffoflik, Adam7 interlace) va JPEG (baseline va
+progressive, 4:2:0/4:2:2/4:4:4, kulrang, restart markerlari) o'zimizning
+o'quvchilarimiz bilan ochiladi — natija libjpeg/Pillow bilan ±3 daraja ichida mos.
+Tabiiy o'lcham va nisbat, `BoxFit` (`object-fit`: fill, contain, cover, none,
+scale-down), yumaloq burchaklar; kattalashtirish — bilinear, kichraytirish — o'rtacha.
 
 ![](docs/native-image.png)
 

@@ -130,7 +130,7 @@ fn gallery_screenshot() {
                             .radius(28.0),
                         Column::new().children((
                             Text::new("Nur rasmlari").title(),
-                            Text::new("PNG: fayl yoki data: URL"),
+                            Text::new("PNG va JPEG: fayl yoki data: URL"),
                         )),
                     )),
                     Row::new().spacing(12).children((
