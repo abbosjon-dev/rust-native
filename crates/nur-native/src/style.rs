@@ -1065,6 +1065,8 @@ pub struct Style {
     pub table: u8,
     /// `table-layout: fixed` — ustunlar eni birinchi qatordan, kontent o'lchanmaydi.
     pub table_fixed: bool,
+    /// `width: fit-content | max-content` (1, 2) yoki `min-content` (3).
+    pub width_fit: u8,
     /// `scroll-margin-top` (`#id` va snap — element tepasidan shuncha oldin to'xtaydi).
     pub scroll_margin_top: f32,
     /// `scroll-padding-top` (aylanuvchi konteynerda: yopishqoq sarlavha balandligi kabi).
@@ -1206,6 +1208,7 @@ impl Style {
             table_fixed: false,
             scroll_margin_top: 0.0,
             scroll_padding_top: 0.0,
+            width_fit: 0,
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1511,6 +1514,44 @@ pub fn compute(
         "p" => {
             s.margin[0] = Len::px(parent.font_size);
             s.margin[2] = Len::px(parent.font_size);
+        }
+        "dl" => {
+            s.margin[0] = Len::px(parent.font_size);
+            s.margin[2] = Len::px(parent.font_size);
+        }
+        "dd" => s.margin[3] = Len::px(40.0),
+        "address" => s.italic = true,
+        "center" => s.text_align = Align::Center,
+        "fieldset" => {
+            s.margin[1] = Len::px(2.0);
+            s.margin[3] = Len::px(2.0);
+            let em = parent.font_size;
+            s.padding = [
+                Len::px(0.35 * em),
+                Len::px(0.75 * em),
+                Len::px(0.625 * em),
+                Len::px(0.75 * em),
+            ];
+            s.border = [2.0; 4];
+            s.border_color = Color::rgb(192, 192, 192);
+        }
+        "legend" => {
+            s.padding[1] = Len::px(2.0);
+            s.padding[3] = Len::px(2.0);
+        }
+        "dialog" => {
+            // Ochiq `<dialog>`: o'rtada, chegarali oq quti (brauzer UA uslubi).
+            s.position = Position::Absolute;
+            s.inset[1] = Len::px(0.0);
+            s.inset[3] = Len::px(0.0);
+            s.margin[1] = Len::Auto;
+            s.margin[3] = Len::Auto;
+            s.width_fit = 1;
+            s.border = [3.0; 4];
+            s.border_color = Color::BLACK;
+            s.padding = [Len::px(parent.font_size); 4];
+            s.bg = Color::WHITE;
+            s.color = Color::BLACK;
         }
         "figure" => {
             s.margin = [Len::px(40.0); 4];
@@ -2057,13 +2098,20 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 && !v.split_whitespace().any(|t| t == "none" || t == "hidden"))
             .then_some((w, c));
         }
-        "width" => s.width = len(v),
+        "width" | "inline-size" => {
+            s.width_fit = match v {
+                "fit-content" | "-moz-fit-content" | "-webkit-fit-content" => 1,
+                "max-content" => 2,
+                "min-content" => 3,
+                _ => 0,
+            };
+            s.width = len(v);
+        }
         "height" => s.height = len(v),
         "min-width" => s.min_w = len(v),
         "min-height" => s.min_h = len(v),
         "max-width" => s.max_w = if v == "none" { Len::Auto } else { len(v) },
         "max-height" => s.max_h = if v == "none" { Len::Auto } else { len(v) },
-        "inline-size" => s.width = len(v),
         "margin" => s.margin = sides(v, |x| len(x)),
         "margin-top" => s.margin[0] = len(v),
         "margin-right" => s.margin[1] = len(v),

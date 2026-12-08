@@ -156,6 +156,21 @@ impl Builder<'_> {
                 _ => 4,
             };
         }
+        // `<dialog>`: `open` bo'lmasa ko'rinmaydi.
+        if dom.tag(id) == "dialog"
+            && !dom.flag(id, "open")
+            && !decls.iter().any(|d| d.name == "display")
+        {
+            s.display = Display::None;
+        }
+        // `abbr[title]`: nuqtali tagchiziq.
+        if dom.tag(id) == "abbr"
+            && dom.attr(id, "title").is_some()
+            && !decls.iter().any(|d| d.name.starts_with("text-decoration"))
+        {
+            s.deco |= crate::style::UNDERLINE;
+            s.deco_style = 2;
+        }
         // `<td colspan>`: span grid_col.2 da saqlanadi.
         if s.table == 4
             && let Some(n) = dom.attr(id, "colspan").and_then(|v| v.parse::<u16>().ok())
@@ -457,8 +472,16 @@ impl Builder<'_> {
     /// `::before` / `::after`: `content` bo'lsa — qo'shimcha quti yoki matn.
     fn pseudo(&self, id: NodeId, which: &str, parent: &Rc<Style>) -> Option<Item> {
         let decls = self.sheet.matching(self.state, id, Some(which));
-        let content = decls.iter().rev().find(|d| d.name == "content")?;
-        let content = content.value.trim();
+        // `<q>`: UA `q::before { content: open-quote }`, `q::after { content: close-quote }`.
+        let ua_quote = match which {
+            "before" => "open-quote",
+            _ => "close-quote",
+        };
+        let content = match decls.iter().rev().find(|d| d.name == "content") {
+            Some(d) => d.value.trim(),
+            None if self.dom.tag(id) == "q" => ua_quote,
+            None => return None,
+        };
         if matches!(content, "none" | "normal") {
             return None;
         }

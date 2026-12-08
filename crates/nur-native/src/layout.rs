@@ -949,7 +949,12 @@ pub fn layout(
             let w = s.width.resolve_opt(Some(avail_w)).map_or_else(
                 || {
                     natural_w.unwrap_or_else(|| {
-                        if s.inline_block || s.table == 1 || s.float != 0 {
+                        if s.width_fit == 2 {
+                            intrinsic(ctx, b, false)
+                        } else if s.width_fit == 3 {
+                            intrinsic(ctx, b, true)
+                        } else if s.inline_block || s.table == 1 || s.float != 0 || s.width_fit == 1
+                        {
                             // Shrink-to-fit: max-content, lekin joydan oshmaydi.
                             intrinsic(ctx, b, false).min(avail_w)
                         } else {
@@ -2496,7 +2501,9 @@ pub fn place_out_of_flow(ctx: &Ctx, b: &mut LBox, ax: f32, ay: f32, cb: Rect, vi
             let bb = |v: f32, i: f32| if c.style.box_sizing_border { v } else { v + i };
             let width = match (c.style.width.resolve_opt(Some(area.w)), l, r) {
                 (Some(w), ..) => bb(w, ih),
-                (None, Some(l), Some(r)) => (area.w - l - r - m[1] - m[3]).max(0.0),
+                (None, Some(l), Some(r)) if c.style.width_fit == 0 => {
+                    (area.w - l - r - m[1] - m[3]).max(0.0)
+                }
                 _ => intrinsic(ctx, c, false)
                     .min((area.w - l.unwrap_or(0.0) - r.unwrap_or(0.0)).max(0.0)),
             };

@@ -613,6 +613,8 @@ ostida) havola va snap to'xtash joyini suradi.
 `::before`/`::after` `content`: bir nechta satr, `"\2022 "` kabi escape'lar, `attr(data-x)`, `open-quote`/`close-quote`.
 CSS hisoblagichlari: `counter-reset`/`counter-set`/`counter-increment`, `counter(nom, uslub)` va ichma-ich `counters(nom, ".")` — sarlavha raqamlash, ko'p darajali ro'yxatlar.
 `li::marker` (rang, shrift, `content: "→ "`) va `::first-letter` (birinchi harf tinish belgilari bilan, alohida uslubda).
+Brauzer standart uslublari: `<dialog open>` (o'rtada, `open` siz — yashirin), `<q>` qo'shtirnoqlari, `abbr[title]` nuqtali
+tagchiziq, `dl/dd`, `fieldset/legend`, `address`, `center`; `width: fit-content | max-content | min-content`.
 Ro'yxat markerlari: `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower/upper-alpha`, `lower/upper-roman`,
 `lower-greek`; `<ol type="a|A|i|I">`, `start`, `reversed`, `<li value>`.
 Fon rasmi: `background-image: url(rasm.png | .jpg | data:…;base64,…)`, `background-size: cover | contain | <px>`,
