@@ -537,3 +537,47 @@ fn tooltip_after_hover_delay() {
     h.advance(1000);
     assert_eq!(b.tooltip_text(), None, "bosilgandan keyin bostirilgan");
 }
+
+#[test]
+fn long_notes_scroll_inside_textarea() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    add(&h, "Ro'yxat");
+    h.advance(0);
+    assert!(h.click_text("Ro'yxat"));
+    h.settle();
+    let area = b.find_by_tag("textarea").expect("izoh maydoni");
+    let r = b.rect_of(area).expect("ko'rinadi");
+    h.click_at(r.x + 10.0, r.y + 10.0);
+    for i in 1..=10 {
+        b.type_text(&format!("Qator {i}"));
+        if i < 10 {
+            b.key("Enter", None, false, false);
+        }
+    }
+    h.render();
+    let bottom = b.scroll_of(area);
+    assert!(bottom > 50.0, "kursor ko'rinishi uchun aylandi: {bottom}");
+    // Maydon o'zi siljimaydi, sahifa ham.
+    assert_eq!(b.rect_of(area).expect("joyida").y, r.y);
+    // G'ildirak maydon ichida aylantiradi; kursor siljimasa, o'z joyiga qaytmaydi.
+    b.wheel(r.x + 20.0, r.y + 20.0, -1000.0);
+    h.render();
+    assert_eq!(b.scroll_of(area), 0.0);
+    h.render();
+    assert_eq!(b.scroll_of(area), 0.0);
+    shot(&h, "17-notes-scrolled");
+    // Yuqoridagi qatorni bosish — o'sha qatorga kursor (ikki marta bosish emas).
+    h.advance(1000);
+    h.click_at(r.x + 200.0, r.y + 14.0);
+    assert_eq!(b.caret(), Some("Qator 1".len()));
+    h.render();
+    assert_eq!(b.scroll_of(area), 0.0);
+    // Ctrl+End — oxiriga, aylantirish yana pastga.
+    b.key("End", None, false, true);
+    h.render();
+    assert_eq!(b.scroll_of(area), bottom);
+    b.type_text("!");
+    h.render();
+    assert!(b.value_of(area).ends_with("Qator 10!"));
+}

@@ -157,6 +157,9 @@ struct St {
     tooltip: Option<(NodeId, u64, bool)>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
     tip_suppressed: Option<NodeId>,
+    /// Fokusdagi maydonning oxirgi chizilgan holati (tugun, kursor, uzunlik):
+    /// o'zgarsa, ko'p qatorli maydon kursorni ko'rinishga aylantiradi.
+    follow_key: Option<(NodeId, Option<usize>, usize)>,
     ranges: Vec<(NodeId, f32, f32)>,
     /// Sudralayotgan slayder.
     range_drag: Option<NodeId>,
@@ -284,6 +287,7 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 tooltip: None,
                 tip_suppressed: None,
+                follow_key: None,
                 ranges: Vec::new(),
                 range_drag: None,
                 anchor: None,
@@ -437,7 +441,26 @@ impl NativeBackend {
         let bg = page_background(&root);
         let k = st.k;
         let mut canvas = Canvas::new((vw * k).round() as usize, (vh * k).round() as usize, bg);
-        let painted = render::paint(&root, fonts, &mut canvas, k, viewport, st.focus, &st.scroll);
+        let key = st.focus.map(|f| {
+            let len = st.dom.prop(f, "value").map_or(0, |v| v.chars().count());
+            (f, st.caret, len)
+        });
+        let follow = key.filter(|k| st.follow_key != Some(*k)).map(|k| k.0);
+        st.follow_key = key;
+        let painted = render::paint(
+            &root,
+            fonts,
+            &mut canvas,
+            k,
+            viewport,
+            st.focus,
+            &st.scroll,
+            follow,
+        );
+        for (node, off, content, view) in painted.text_scroll {
+            st.scroll.insert(node, off);
+            st.extents.insert(node, (content, view));
+        }
         let hits = painted.hits;
         st.text_stops = painted.text_stops;
         st.ranges = painted.ranges;

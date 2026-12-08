@@ -258,7 +258,10 @@ Enter yangi qator boshlaydi (`on_submitted` chaqirilmaydi). Vazifa sahifasida "I
 maydoni bor: fokus ketganda saqlanadi, faylga `#<TAB>matn` qatori bo'lib yoziladi
 (eski fayllar o'zgarishsiz o'qiladi). Native backendda matn so'z chegaralarida
 qatorlarga o'raladi; ↑/↓ qatorlar orasida, Home/End qator chetiga o'tadi, sichqoncha
-bosilgan qatorga kursor qo'yadi, kursor ko'rinib turishi uchun matn suriladi.
+bosilgan qatorga kursor qo'yadi. Sig'maydigan matn maydon ichida aylanadi: g'ildirak
+va o'z aylantirish chizig'i bilan (sahifa joyida qoladi); kursor siljiganda (yozish,
+strelkalar) maydon uni ko'rinishga olib keladi, faqat g'ildirak bilan aylantirilganda esa
+joyida turadi.
 
 ### Vazifa ichidagi qadamlar
 

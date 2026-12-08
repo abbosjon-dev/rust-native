@@ -422,6 +422,10 @@ pub struct Painter<'a> {
     /// Keyingi `paint_stack` chaqiruvida `rotate` e'tiborsiz (yashirin kanvasga
     /// chizilayotganda).
     pub no_rotate: bool,
+    /// Shu matn maydonida kursor siljigan: aylantirish uni ko'rinishga olib keladi.
+    pub follow: Option<NodeId>,
+    /// Ko'p qatorli maydonlar: tugun, siljish, kontent va ko'rinish balandligi.
+    pub text_scroll: Vec<(NodeId, f32, f32, f32)>,
 }
 
 /// Matn maydoni: tugun, har bir belgi chegarasining (x, qator yuqorisi) o'rni
@@ -433,6 +437,7 @@ pub struct Painted {
     pub hits: Vec<Hit>,
     pub text_stops: Vec<TextStops>,
     pub ranges: Vec<(NodeId, f32, f32)>,
+    pub text_scroll: Vec<(NodeId, f32, f32, f32)>,
 }
 
 /// `<input type=range>`: (min, max, qadam, qiymat).
@@ -593,11 +598,14 @@ impl Painter<'_> {
                 text_stops: Vec::new(),
                 ranges: Vec::new(),
                 no_rotate: true,
+                follow: self.follow,
+                text_scroll: Vec::new(),
             };
             sub.paint_stack(b, lx, ly, px, py, full, opacity);
             if i == 0 {
                 hits = sub.hits;
                 stops = sub.text_stops;
+                self.text_scroll.extend(sub.text_scroll);
                 self.ranges.extend(sub.ranges);
             }
         }
@@ -1302,10 +1310,24 @@ impl Painter<'_> {
         let lead = (lh - (asc + desc)) / 2.0;
         let (lines, pos) = self.wrap_lines(value, cw.max(1.0), lh, &s);
         let caret_at = caret.map(|c| pos[c.min(pos.len() - 1)]);
-        let scroll = match caret_at {
-            Some((_, y)) if y + lh > ch => y + lh - ch,
-            _ => 0.0,
-        };
+        // Siljish: saqlangani (g'ildirak), kursor siljigan bo'lsa — u ko'rinadigan qilib.
+        let content = lines.last().map_or(lh, |l| l.2 + lh);
+        let max = (content - ch).max(0.0);
+        let mut scroll = b
+            .node
+            .and_then(|n| self.scroll.get(&n))
+            .copied()
+            .unwrap_or(0.0);
+        if let Some((_, y)) = caret_at
+            && b.node.is_some()
+            && b.node == self.follow
+        {
+            scroll = scroll.min(y).max(y + lh - ch);
+        }
+        let scroll = scroll.clamp(0.0, max);
+        if let Some(node) = b.node {
+            self.text_scroll.push((node, scroll, content, ch));
+        }
         let top = cy - scroll;
         let inner = inner.intersect(self.clip_of(cx - 2.0, cy, cw + 4.0, ch.max(0.0)));
         if value.is_empty() {
@@ -1463,6 +1485,7 @@ pub fn paint(
     viewport: Rect,
     focus: Option<NodeId>,
     scroll: &HashMap<NodeId, f32>,
+    follow: Option<NodeId>,
 ) -> Painted {
     let mut p = Painter {
         canvas,
@@ -1475,12 +1498,15 @@ pub fn paint(
         text_stops: Vec::new(),
         ranges: Vec::new(),
         no_rotate: false,
+        follow,
+        text_scroll: Vec::new(),
     };
     p.paint_root(root, viewport);
     Painted {
         hits: p.hits,
         text_stops: p.text_stops,
         ranges: p.ranges,
+        text_scroll: p.text_scroll,
     }
 }
 
@@ -1514,6 +1540,8 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         text_stops: Vec::new(),
         ranges: Vec::new(),
         no_rotate: false,
+        follow: None,
+        text_scroll: Vec::new(),
     };
     let clip = p.canvas.full();
     let Rect { x, y, w, h } = pop.panel;
@@ -1745,6 +1773,8 @@ pub fn paint_tooltip(
         text_stops: Vec::new(),
         ranges: Vec::new(),
         no_rotate: false,
+        follow: None,
+        text_scroll: Vec::new(),
     };
     let clip = p.canvas.full();
     let (vw, vh) = (p.canvas.w as f32 / k, p.canvas.h as f32 / k);
