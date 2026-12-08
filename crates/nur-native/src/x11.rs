@@ -28,6 +28,7 @@ pub struct Conn {
     held: Vec<Vec<u8>>,
     clipboard: u32,
     utf8: u32,
+    net_name: u32,
     targets: u32,
     paste_prop: u32,
     /// Bufer bizda bo'lsa — uning matni.
@@ -94,6 +95,17 @@ fn cookie(display: &str) -> Option<Vec<u8>> {
 }
 
 impl Conn {
+    /// Oyna nomi: `_NET_WM_NAME` (UTF-8) va eski `WM_NAME` (Latin-1).
+    pub fn set_title(&mut self, title: &str) -> io::Result<()> {
+        let latin: Vec<u8> = title
+            .chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+            .collect();
+        self.set_property(39, 31, 8, &latin)?;
+        self.set_property(self.net_name, self.utf8, 8, title.as_bytes())?;
+        self.sock.flush()
+    }
+
     pub fn connect(title: &str, w: u16, h: u16) -> io::Result<Conn> {
         let display =
             std::env::var("DISPLAY").map_err(|_| io::Error::other("DISPLAY o'rnatilmagan"))?;
@@ -163,6 +175,7 @@ impl Conn {
             held: Vec::new(),
             clipboard: 0,
             utf8: 0,
+            net_name: 0,
             targets: 0,
             cursor_font: 0,
             cursors: std::collections::HashMap::new(),
@@ -197,6 +210,7 @@ impl Conn {
         c.set_property(39, 31, 8, title.as_bytes())?; // WM_NAME, STRING
         c.set_property(net_name, utf8, 8, title.as_bytes())?;
         c.utf8 = utf8;
+        c.net_name = net_name;
         c.clipboard = c.intern("CLIPBOARD")?;
         c.targets = c.intern("TARGETS")?;
         c.paste_prop = c.intern("NUR_PASTE")?;

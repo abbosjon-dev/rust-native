@@ -157,6 +157,9 @@ struct St {
     tooltip: Option<(NodeId, u64, bool)>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
     tip_suppressed: Option<NodeId>,
+    /// Hujjat sarlavhasi va oynaga hali yuborilmagani.
+    title: String,
+    title_pending: bool,
     /// Fokusdagi maydonning oxirgi chizilgan holati (tugun, kursor, uzunlik):
     /// o'zgarsa, ko'p qatorli maydon kursorni ko'rinishga aylantiradi.
     follow_key: Option<(NodeId, Option<usize>, usize)>,
@@ -296,6 +299,8 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 tooltip: None,
                 tip_suppressed: None,
+                title: String::new(),
+                title_pending: false,
                 follow_key: None,
                 blink_at: 0,
                 blink_drawn: true,
@@ -1968,6 +1973,17 @@ impl NativeBackend {
         }
     }
 
+    /// Hujjat sarlavhasi (`nur::set_title`).
+    pub fn title(&self) -> String {
+        self.st.borrow().title.clone()
+    }
+
+    /// Oynaga yuborilmagan yangi sarlavha.
+    pub fn take_title(&self) -> Option<String> {
+        let mut st = self.st.borrow_mut();
+        std::mem::take(&mut st.title_pending).then(|| st.title.clone())
+    }
+
     /// Oxirgi chizilgan kadrda kursor ko'rinadimi (miltillash; sinovlar uchun).
     pub fn caret_drawn(&self) -> bool {
         self.st.borrow().blink_drawn
@@ -2581,6 +2597,14 @@ impl Backend for NativeBackend {
 
     fn today(&self) -> String {
         self.st.borrow().today.clone().unwrap_or_else(civil_today)
+    }
+
+    fn set_title(&self, title: &str) {
+        let mut st = self.st.borrow_mut();
+        if st.title != title {
+            st.title = title.to_owned();
+            st.title_pending = true;
+        }
     }
 
     fn save_file(&self, name: &str, _mime: &str, content: &str) {

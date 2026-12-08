@@ -248,6 +248,16 @@ FilePicker::new(TonalButton::new("Fayldan yuklash"))  // istalgan widgetni o'ray
   harflari uchun o'zimiz yozgan kichik funksiya bilan ishlaydi: standart
   `to_lowercase` wasm'ga ~18 KB qo'shardi.
 
+### Sarlavha
+
+```rust
+nur::document_title(move || format!("{} — Vazifa", title.get()));
+```
+
+Signal o'zgarsa sarlavha yangilanadi; sahifa yopilganda oldingisi qaytadi. Web'da
+`document.title`, native'da oyna nomi (X11 `_NET_WM_NAME`, Wayland `xdg_toplevel.set_title`
+va o'zimiz chizadigan sarlavha paneli). Vazifa sahifasida — vazifa nomi.
+
 ### Ko'p qatorli matn
 
 ```rust

@@ -113,6 +113,7 @@ export async function start(wasmUrl) {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     },
+    set_title: (p, l) => { document.title = str(p, l); },
     today: (outLen) => {
       const d = new Date(), pad = (n) => String(n).padStart(2, "0");
       const [ptr, len] = put(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);

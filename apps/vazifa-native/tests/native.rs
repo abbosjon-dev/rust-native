@@ -510,6 +510,8 @@ fn undo_redo_in_text_fields() {
 fn tooltip_after_hover_delay() {
     let Some(h) = start() else { return };
     let b = &h.backend;
+    assert_eq!(b.take_title().as_deref(), Some("Vazifa"), "oyna nomi");
+    assert_eq!(b.take_title(), None);
     h.settle();
     let more = b.find_by_label("Boshqa amallar").expect("tugma");
     let r = b.rect_of(more).expect("ko'rinadi");

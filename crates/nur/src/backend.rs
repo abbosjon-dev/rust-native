@@ -51,6 +51,8 @@ pub trait Backend {
     fn today(&self) -> String;
     /// Matnni foydalanuvchiga fayl sifatida beradi (web'da — yuklab olish).
     fn save_file(&self, name: &str, mime: &str, content: &str);
+    /// Hujjat sarlavhasi (web'da `document.title`, native'da oyna nomi).
+    fn set_title(&self, _title: &str) {}
 
     // ───────── Navigatsiya tarixi (web'da History API) ─────────
 

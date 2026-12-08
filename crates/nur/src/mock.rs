@@ -53,6 +53,7 @@ struct Dom {
     history_index: usize,
     history_callback: u32,
     today: String,
+    title: String,
     saved_files: Vec<(String, String)>,
 }
 
@@ -454,6 +455,11 @@ impl MockBackend {
     }
 
     /// `save_file` bilan berilgan fayllar: (nom, matn).
+    /// Oxirgi o'rnatilgan hujjat sarlavhasi.
+    pub fn title(&self) -> String {
+        self.dom.borrow().title.clone()
+    }
+
     pub fn saved_files(&self) -> Vec<(String, String)> {
         self.dom.borrow().saved_files.clone()
     }
@@ -710,6 +716,9 @@ impl Backend for MockBackend {
         self.dom.borrow().today.clone()
     }
 
+    fn set_title(&self, title: &str) {
+        self.dom.borrow_mut().title = title.to_owned();
+    }
     fn save_file(&self, name: &str, _mime: &str, content: &str) {
         self.dom
             .borrow_mut()

@@ -1446,6 +1446,15 @@ fn cursor_image(shape: Cursor) -> (usize, usize, usize, usize, Vec<u8>) {
 }
 
 impl Window for Wl {
+    fn set_title(&mut self, title: &str) -> io::Result<()> {
+        if self.bar.title != title {
+            self.send(Msg::new(self.toplevel, 2).s(title))?; // set_title
+            self.bar.title = title.to_owned();
+            self.invalidate_bar();
+        }
+        Ok(())
+    }
+
     fn poll(&mut self, timeout: Duration) -> io::Result<Vec<WinEvent>> {
         let mut timeout = timeout;
         if let Some((_, next)) = self.held {

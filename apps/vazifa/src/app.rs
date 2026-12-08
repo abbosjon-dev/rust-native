@@ -157,8 +157,12 @@ impl Store {
     }
 }
 
+/// Ilova nomi (oyna/varaq sarlavhasi).
+const APP_TITLE: &str = "Vazifa";
+
 pub fn app() -> impl Widget {
     let store = Store::load();
+    nur::document_title(|| APP_TITLE.to_owned());
 
     App::new()
         .theme_mode(store.theme)
@@ -692,6 +696,11 @@ impl StatelessWidget for TaskPage {
         let Self { store, id } = self;
         let tasks = store.tasks;
         let exists = memo(move || tasks.with(|t| t.get(id).is_some()));
+        nur::document_title(move || {
+            tasks
+                .with(|t| t.get(id).map(|t| format!("{} — {APP_TITLE}", t.title)))
+                .unwrap_or_else(|| APP_TITLE.to_owned())
+        });
         let nav = Navigator::of();
         let messenger = Messenger::of();
 
@@ -984,6 +993,7 @@ impl StatelessWidget for StatsPage {
     fn build(self) -> impl Widget {
         let store = self.store;
         let tasks = store.tasks;
+        nur::document_title(|| format!("Statistika — {APP_TITLE}"));
         page(
             AppBar::new().title(Text::new("Statistika")),
             Tabs::new()

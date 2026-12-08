@@ -840,3 +840,26 @@ fn weekly_chart_counts_completions_per_day() {
     menu(&dom, "Statistika");
     assert!(dom.html().contains("2 ta bajarildi"));
 }
+
+#[test]
+fn document_title_follows_page() {
+    let dom = start();
+    assert_eq!(dom.title(), "Vazifa");
+    add(&dom, "Non olish");
+    open_task(&dom, "Non olish");
+    assert_eq!(dom.title(), "Non olish — Vazifa");
+    // Nom saqlanganda sarlavha ham yangilanadi.
+    let field = editor(&dom);
+    dom.input(field, "Sut olish");
+    dom.key(field, "Enter");
+    assert_eq!(dom.title(), "Sut olish — Vazifa");
+    dom.click(button(&dom, "Orqaga"));
+    dom.advance(0);
+    assert_eq!(dom.title(), "Vazifa");
+    menu(&dom, "Statistika");
+    dom.advance(0);
+    assert_eq!(dom.title(), "Statistika — Vazifa");
+    dom.back();
+    dom.advance(0);
+    assert_eq!(dom.title(), "Vazifa");
+}

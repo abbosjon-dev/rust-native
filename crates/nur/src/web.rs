@@ -41,6 +41,7 @@ mod ffi {
         pub fn history_listen(callback: u32);
         pub fn today(out_len: *mut usize) -> *mut u8;
         pub fn save_file(n: *const u8, nl: usize, m: *const u8, ml: usize, c: *const u8, cl: usize);
+        pub fn set_title(t: *const u8, tl: usize);
     }
 }
 
@@ -132,6 +133,9 @@ impl Backend for WebBackend {
     }
     fn history_listen(&self, callback: u32) {
         unsafe { ffi::history_listen(callback) }
+    }
+    fn set_title(&self, title: &str) {
+        unsafe { ffi::set_title(title.as_ptr(), title.len()) }
     }
     fn save_file(&self, name: &str, mime: &str, content: &str) {
         unsafe {

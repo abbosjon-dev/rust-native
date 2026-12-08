@@ -125,6 +125,32 @@ pub fn today() -> String {
     backend::current().today()
 }
 
+thread_local! {
+    static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Hujjat (oyna) sarlavhasini o'rnatadi.
+pub fn set_title(title: &str) {
+    TITLE.with(|t| *t.borrow_mut() = title.to_owned());
+    backend::current().set_title(title);
+}
+
+/// Sarlavhani hisoblanadigan qiymatga bog'laydi: signal o'zgarsa yangilanadi,
+/// joriy egasi (masalan, sahifa) yo'qolganda oldingi sarlavha qaytadi.
+///
+/// ```ignore
+/// nur::document_title(move || format!("{} — Vazifa", title.get()));
+/// ```
+pub fn document_title(f: impl Fn() -> String + 'static) {
+    let prev = TITLE.with(|t| t.borrow().clone());
+    reactive::effect(move || set_title(&f()));
+    reactive::on_cleanup(move || {
+        if !prev.is_empty() {
+            set_title(&prev);
+        }
+    });
+}
+
 /// Matnni fayl sifatida saqlash/yuklab olish uchun beradi.
 pub fn save_file(name: &str, mime: &str, content: &str) {
     backend::current().save_file(name, mime, content);

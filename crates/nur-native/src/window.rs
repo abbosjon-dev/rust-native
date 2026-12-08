@@ -69,6 +69,10 @@ pub trait Window {
     /// [`WinEvent::Paste`] bo'lib keladi.
     fn request_paste(&mut self) -> io::Result<Option<String>>;
     /// Sichqoncha kursori shaklini o'zgartiradi.
+    fn set_title(&mut self, _title: &str) -> io::Result<()> {
+        Ok(())
+    }
+
     fn set_cursor(&mut self, _cursor: Cursor) -> io::Result<()> {
         Ok(())
     }
@@ -183,6 +187,9 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
             cursor = backend.cursor();
             win.set_cursor(cursor)?;
         }
+        if let Some(title) = backend.take_title() {
+            win.set_title(&title)?;
+        }
         // Belgilangan matn PRIMARY bo'ladi (faqat o'zgarganda).
         if let Some(text) = backend.primary_text()
             && primary.as_ref() != Some(&text)
@@ -286,5 +293,9 @@ impl Window for crate::x11::Conn {
 
     fn set_cursor(&mut self, cursor: Cursor) -> io::Result<()> {
         crate::x11::Conn::set_cursor(self, cursor)
+    }
+
+    fn set_title(&mut self, title: &str) -> io::Result<()> {
+        crate::x11::Conn::set_title(self, title)
     }
 }
