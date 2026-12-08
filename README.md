@@ -574,7 +574,9 @@ bir necha qatorni egallagan element sig'masa, oxirgi `auto` qatori o'sadi.
 Oila shriftida harf bo'lmasa — asosiy shrift, so'ng zaxiralar. `NUR_FONT_MONO`, `NUR_FONT_SERIF` (va `_BOLD`) bilan almashtiriladi.
 `white-space`: `pre` (bo'shliq va qatorlar saqlanadi, o'ralmaydi; `<pre>` — standart), `pre-wrap`,
 `pre-line`; `<br>` — qattiq uzilish, bo'sh qatorlar ham balandlik oladi, tab — 8 bo'shliq.
-UA uslublari: `h3`–`h6`, `blockquote`, `hr`.
+UA uslublari: `h3`–`h6`, `blockquote`, `hr`, `small`, `sub`/`sup`.
+`vertical-align: super | sub | <px> | <%>` — matn tayanch chizig'i siljiydi (qator balandligi kengayadi);
+`text-indent` (birinchi qator), `word-spacing`; inline-block'lar orasidagi bo'shliq saqlanadi.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
 — tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
 Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.

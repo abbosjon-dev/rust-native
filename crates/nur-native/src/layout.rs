@@ -332,19 +332,28 @@ fn box_baseline(ctx: &Ctx, b: &LBox) -> Option<f32> {
     }
 }
 
-fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> (Vec<Line>, f32) {
+fn layout_para(
+    ctx: &Ctx,
+    runs: &[Run],
+    max_w: f32,
+    align: Align,
+    rtl: bool,
+    indent: f32,
+) -> (Vec<Line>, f32) {
     let atoms = atoms(runs);
     let nowrap = runs.iter().all(|r| r.style.nowrap);
     let ellipsis = runs.iter().any(|r| r.style.ellipsis);
     let mut lines: Vec<Line> = Vec::new();
     let mut cur: Vec<(String, usize, f32)> = Vec::new();
-    let mut cur_w = 0.0f32;
+    // `text-indent`: birinchi qator shuncha o'ngdan boshlanadi.
+    let mut cur_w = indent;
     let flush = |cur: &mut Vec<(String, usize, f32)>, lines: &mut Vec<Line>| {
+        let lead = if lines.is_empty() { indent } else { 0.0 };
         while cur.last().is_some_and(|a| a.0 == " ") {
             cur.pop();
         }
         let mut frags: Vec<Frag> = Vec::new();
-        let mut x = 0.0;
+        let mut x = lead;
         for (text, run, w) in cur.drain(..) {
             match frags.last_mut() {
                 Some(f) if f.run == run => {
@@ -362,7 +371,7 @@ fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> 
             let (h, b) = line_metrics(ctx, &run.style);
             let (up, down) = match run.atom {
                 Some(_) => atom_extent(run, h, b),
-                None => (b, h - b),
+                None => (b + run.style.shift, h - b - run.style.shift),
             };
             above = above.max(up);
             below = below.max(down);
@@ -401,7 +410,10 @@ fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> 
         if space && cur.is_empty() && s.ws < 2 {
             continue;
         }
-        let w = measure(ctx, &text, s) + runs[run].spacer;
+        let mut w = measure(ctx, &text, s) + runs[run].spacer;
+        if space {
+            w += s.word_spacing;
+        }
         if !nowrap && !space && cur_w + w > max_w + 0.01 && !cur.is_empty() {
             // Faqat bo'sh joyda uziladi: oxirgi bo'shliqdan keyingi "yopishgan"
             // bo'laklar (`foo<b>bar</b>`, inline padding) yangi qatorga ko'chadi.
@@ -730,7 +742,14 @@ pub fn layout(
                     r.atom_base = box_baseline(ctx, c).map(|y| y + m[0]);
                 }
             }
-            let (l, h) = layout_para(ctx, runs, content_w, s.text_align_x(), s.rtl);
+            let (l, h) = layout_para(
+                ctx,
+                runs,
+                content_w,
+                s.text_align_x(),
+                s.rtl,
+                s.indent.or0(content_w),
+            );
             *lines = l;
             for line in lines.iter_mut() {
                 line.y += oy;

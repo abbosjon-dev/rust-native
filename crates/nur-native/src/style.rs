@@ -487,6 +487,14 @@ pub struct Style {
     /// o'lchamiga ko'paytiriladi (px qiymat esa o'zgarmay meros qilinadi).
     pub lh_factor: Option<f32>,
     pub letter_spacing: f32,
+    /// `word-spacing`: bo'shliqlarga qo'shimcha kenglik (px, meros).
+    pub word_spacing: f32,
+    /// `text-indent`: blok birinchi qatorining chekinishi (meros).
+    pub indent: Len,
+    /// `vertical-align: super/sub/<uzunlik>` — elementning o'z siljishi (px, yuqoriga).
+    pub raise: f32,
+    /// Matn tayanch chizig'ining umumiy siljishi: inline ajdodlar `raise`lari yig'indisi.
+    pub shift: f32,
     pub text_align: Align,
     /// `direction: rtl` (yoki `dir="rtl"`): matn o'ngdan, flex qatori teskari.
     pub rtl: bool,
@@ -656,6 +664,10 @@ impl Style {
             line_height: 1.2 * 16.0,
             lh_factor: Some(1.2),
             letter_spacing: 0.0,
+            word_spacing: 0.0,
+            indent: Len::ZERO,
+            raise: 0.0,
+            shift: 0.0,
             text_align: Align::Start,
             rtl: false,
             nowrap: false,
@@ -793,6 +805,8 @@ pub fn compute(
         line_height: parent.line_height,
         lh_factor: parent.lh_factor,
         letter_spacing: parent.letter_spacing,
+        word_spacing: parent.word_spacing,
+        indent: parent.indent,
         text_align: parent.text_align,
         rtl: parent.rtl,
         nowrap: parent.nowrap,
@@ -860,6 +874,15 @@ pub fn compute(
             s.border = [1.0; 4];
             s.border_color = Color::rgb(192, 192, 192);
         }
+        "sub" | "sup" => {
+            s.font_size = parent.font_size / 1.2;
+            s.raise = if tag == "sup" {
+                parent.font_size / 3.0 + 1.0
+            } else {
+                -(parent.font_size / 5.0 + 1.0)
+            };
+        }
+        "small" => s.font_size = parent.font_size / 1.2,
         "mark" => {
             s.bg = Color::rgb(255, 255, 0);
             s.color = Color::BLACK;
@@ -967,6 +990,17 @@ pub fn compute(
         s.display = Display::Block;
         s.inline_block = true;
     }
+    // Tayanch siljishi faqat inline elementlarda: ota inline bo'lsa — uning siljishi ustiga.
+    s.shift = if s.display == Display::Inline {
+        let base = if parent.display == Display::Inline {
+            parent.shift
+        } else {
+            0.0
+        };
+        base + s.raise
+    } else {
+        0.0
+    };
     if s.out_of_flow() && s.display == Display::Inline {
         s.display = Display::Block;
     }
@@ -1112,7 +1146,22 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.grid_col.2 = span;
             }
         }
-        "vertical-align" => s.valign = u8::from(v == "middle"),
+        "vertical-align" => {
+            s.valign = u8::from(v == "middle");
+            s.raise = match v {
+                "super" => parent.font_size / 3.0 + 1.0,
+                "sub" => -(parent.font_size / 5.0 + 1.0),
+                _ if v.ends_with('%') => {
+                    v[..v.len() - 1].trim().parse::<f32>().unwrap_or(0.0) / 100.0 * s.line_height
+                }
+                _ => match len(v) {
+                    Len::Val { px, pct: 0.0 } => px,
+                    _ => 0.0,
+                },
+            };
+        }
+        "word-spacing" => s.word_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
+        "text-indent" => s.indent = len(v),
         "border-spacing" => {
             s.border_spacing = len(v.split_whitespace().next().unwrap_or(v)).or0(0.0)
         }
@@ -1695,7 +1744,11 @@ fn calc(expr: &str, fs: f32, env: Env) -> Len {
 
 fn font_size(v: &str, parent: f32, env: Env) -> Option<f32> {
     match v {
+        "x-small" => Some(10.0),
         "small" => Some(13.0),
+        "smaller" => Some(parent / 1.2),
+        "larger" => Some(parent * 1.2),
+        "x-large" => Some(24.0),
         "medium" => Some(16.0),
         "large" => Some(18.0),
         "inherit" => Some(parent),

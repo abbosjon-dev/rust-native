@@ -52,6 +52,8 @@ fn anonymous(parent: &Style) -> Style {
         line_height: parent.line_height,
         lh_factor: parent.lh_factor,
         letter_spacing: parent.letter_spacing,
+        word_spacing: parent.word_spacing,
+        indent: parent.indent,
         text_align: parent.text_align,
         rtl: parent.rtl,
         nowrap: parent.nowrap,
@@ -455,9 +457,15 @@ impl Builder<'_> {
         // Matn ichidagi atomlar (inline-block, rasm): paragrafning bolalari bo'ladi.
         let mut atoms: Vec<LBox> = Vec::new();
         let flush = |runs: &mut Vec<Run>, atoms: &mut Vec<LBox>, out: &mut Vec<LBox>| {
-            if runs
-                .iter()
-                .all(|r| r.atom.is_some() || r.text.trim().is_empty())
+            // Atomlar orasidagi bo'shliq (`<b1/> <b2/>`) — matn sifatida qoladi.
+            let first = runs.iter().position(|r| r.atom.is_some());
+            let last = runs.iter().rposition(|r| r.atom.is_some());
+            let spaced = matches!((first, last), (Some(a), Some(z))
+                if runs[a..z].iter().any(|r| r.atom.is_none() && !r.text.is_empty()));
+            if !spaced
+                && runs
+                    .iter()
+                    .all(|r| r.atom.is_some() || r.text.trim().is_empty())
             {
                 // Matnsiz — atomlar oddiy qutilar (blok qatori ularni teradi).
                 runs.clear();
@@ -1341,13 +1349,13 @@ impl Painter<'_> {
                         self.text(
                             &f.text,
                             x + f.x,
-                            y + line.y + line.baseline,
+                            y + line.y + line.baseline - rs.shift,
                             rs,
                             opacity,
                             clip,
                         );
                         if rs.deco != 0 {
-                            let base = y + line.y + line.baseline;
+                            let base = y + line.y + line.baseline - rs.shift;
                             self.decorate(rs, x + f.x, base, f.w, opacity, clip);
                         }
                     }
@@ -1433,7 +1441,7 @@ impl Painter<'_> {
             let pad = bs.padding.map(|p| p.or0(0.0));
             let face = self.fonts.face(bs.face());
             let (asc, desc) = (face.ascender * bs.font_size, -face.descender * bs.font_size);
-            let base = y + line.y + line.baseline;
+            let base = y + line.y + line.baseline - bs.shift;
             // Gorizontal padding — spacer bo'laklari ichida.
             let left = x + a.x;
             let top = base - asc - pad[0];
