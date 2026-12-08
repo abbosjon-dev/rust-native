@@ -219,6 +219,8 @@ pub struct Style {
     pub ellipsis: bool,
     pub strike: bool,
     pub upper: bool,
+    /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
+    pub no_select: bool,
     pub visible: bool,
     pub vars: Rc<HashMap<String, String>>,
     /// `display: grid` — hozircha bitta ustunli flex sifatida.
@@ -318,6 +320,7 @@ impl Style {
             ellipsis: false,
             strike: false,
             upper: false,
+            no_select: false,
             visible: true,
             vars: Rc::new(HashMap::new()),
             grid: false,
@@ -394,6 +397,7 @@ pub fn compute(
         nowrap: parent.nowrap,
         strike: parent.strike,
         upper: parent.upper,
+        no_select: parent.no_select,
         visible: parent.visible,
         vars: parent.vars.clone(),
         pointer_events: parent.pointer_events,
@@ -746,6 +750,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "text-overflow" => s.ellipsis = v == "ellipsis",
         "text-decoration" | "text-decoration-line" => s.strike = v.contains("line-through"),
         "text-transform" => s.upper = v == "uppercase",
+        "user-select" | "-webkit-user-select" => s.no_select = v == "none",
         "transform" => (s.translate, s.scale, s.rotate, s.skew) = transform(v, fs, env),
         "animation" => s.animation = crate::anim::parse_animation(v),
         "transition" => s.transitions = crate::anim::parse_transition(v),

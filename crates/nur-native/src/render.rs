@@ -58,6 +58,7 @@ fn anonymous(parent: &Style) -> Style {
         ellipsis: parent.ellipsis,
         strike: parent.strike,
         upper: parent.upper,
+        no_select: parent.no_select,
         visible: parent.visible,
         pointer_events: parent.pointer_events,
         vars: parent.vars.clone(),
@@ -1058,7 +1059,7 @@ impl Painter<'_> {
             h: line.h * sy,
             stops: stops.into_iter().map(|v| v * sx).collect(),
             visible,
-            selectable: !matches!(rs.cursor, Cursor::Pointer),
+            selectable: !matches!(rs.cursor, Cursor::Pointer) && !rs.no_select,
         });
     }
 
