@@ -195,7 +195,7 @@ impl Builder<'_> {
         }
         let style = Rc::new(style);
         if style.display == Display::Inline {
-            return (!text.is_empty()).then(|| Item::Text(Run { text, style }));
+            return (!text.is_empty()).then_some(Item::Text(Run { text, style }));
         }
         let mut b = LBox::new(None, style.clone(), kind_for(&style));
         if !text.is_empty() {
