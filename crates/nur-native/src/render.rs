@@ -93,6 +93,12 @@ impl Builder<'_> {
         {
             s.rtl = dir == "rtl";
         }
+        // `<td colspan>`: span grid_col.2 da saqlanadi.
+        if s.table == 4
+            && let Some(n) = dom.attr(id, "colspan").and_then(|v| v.parse::<u16>().ok())
+        {
+            s.grid_col.2 = n.clamp(1, 1000);
+        }
         s
     }
 

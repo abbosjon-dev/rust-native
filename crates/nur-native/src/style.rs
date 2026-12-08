@@ -556,6 +556,10 @@ pub struct Style {
     /// `inline-block` / `inline-flex` / `inline-grid`: kenglik kontentdan,
     /// blok ichida qo'shnilari bilan bir qatorga teriladi.
     pub inline_block: bool,
+    /// Jadval roli: 0 — yo'q, 1 — table, 2 — qatorlar guruhi, 3 — qator, 4 — katak.
+    pub table: u8,
+    /// `border-spacing` (jadval; `border-collapse: collapse` — 0).
+    pub border_spacing: f32,
     /// `vertical-align` (matn ichidagi atomlar uchun): 0 — baseline, 1 — middle.
     pub valign: u8,
     pub place_items: Option<Align>,
@@ -690,6 +694,8 @@ impl Style {
             order: 0,
             aspect: None,
             inline_block: false,
+            table: 0,
+            border_spacing: 0.0,
             valign: 0,
             place_items: None,
             gradient: None,
@@ -811,7 +817,22 @@ pub fn compute(
     };
     // UA uslublari: brauzer beradigan standart ko'rinishlar.
     match tag {
-        "strong" | "b" | "th" => s.weight = 700,
+        "strong" | "b" => s.weight = 700,
+        "table" => {
+            s.table = 1;
+            s.border_spacing = 2.0;
+        }
+        "thead" | "tbody" | "tfoot" => s.table = 2,
+        "tr" => s.table = 3,
+        "td" | "th" => {
+            s.table = 4;
+            s.padding = [Len::px(1.0); 4];
+            s.valign = 1;
+            if tag == "th" {
+                s.weight = 700;
+                s.text_align = Align::Center;
+            }
+        }
         "u" | "ins" => s.deco |= UNDERLINE,
         "em" | "i" | "cite" | "var" | "dfn" => s.italic = true,
         "code" | "kbd" | "samp" | "pre" | "tt" => {
@@ -990,6 +1011,13 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 _ => Display::Block,
             };
             s.inline_block = v.starts_with("inline-");
+            s.table = match v {
+                "table" | "inline-table" => 1,
+                "table-row-group" | "table-header-group" | "table-footer-group" => 2,
+                "table-row" => 3,
+                "table-cell" => 4,
+                _ => 0,
+            };
             if v.contains("grid") {
                 s.display = Display::Flex;
                 s.row = false;
@@ -1082,6 +1110,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "vertical-align" => s.valign = u8::from(v == "middle"),
+        "border-spacing" => {
+            s.border_spacing = len(v.split_whitespace().next().unwrap_or(v)).or0(0.0)
+        }
+        "border-collapse" => {
+            if v == "collapse" {
+                s.border_spacing = 0.0;
+            }
+        }
         "order" => s.order = v.parse().unwrap_or(0),
         "aspect-ratio" => {
             // `auto 16 / 9`, `16/9`, `1.5`.
