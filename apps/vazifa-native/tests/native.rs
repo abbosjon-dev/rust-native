@@ -837,3 +837,31 @@ fn date_picker_calendar() {
     h.click_at(5.0, 5.0);
     assert_eq!(b.calendar_title(), None);
 }
+
+#[test]
+fn mouse_back_and_forward_buttons() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    add(&h, "Sayohat");
+    h.advance(0);
+    assert!(h.click_text("Sayohat"));
+    h.settle();
+    assert!(b.find_by_tag("textarea").is_some(), "vazifa sahifasi");
+    // Orqaga (yon tugma).
+    b.history_go(-1);
+    h.advance(0);
+    h.settle();
+    assert!(b.find_by_tag("textarea").is_none(), "bosh sahifa");
+    assert_eq!(b.title(), "Vazifa");
+    // Oldinga — sahifa qayta quriladi.
+    b.history_go(1);
+    h.advance(0);
+    h.settle();
+    assert!(b.find_by_tag("textarea").is_some(), "yana vazifa sahifasi");
+    assert_eq!(b.title(), "Sayohat — Vazifa");
+    // Tarix chetida — hech narsa.
+    b.history_go(1);
+    h.advance(0);
+    h.settle();
+    assert!(b.find_by_tag("textarea").is_some());
+}

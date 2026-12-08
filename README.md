@@ -561,6 +561,9 @@ o'chiradi). Klaviatura: ↑/↓ — 40 px, Bo'shliq / Shift+Bo'shliq va PageDown
 sahifa, Home/End — boshi/oxiri (fokus matn maydonida emas va element tugmalarni o'zi
 ishlatmasa — masalan, yorliqlar yoki tartiblash tutqichi).
 
+Sichqonchaning yon tugmalari (X11 8/9, Wayland `BTN_SIDE`/`BTN_EXTRA`) brauzerdagidek
+tarixda orqaga va oldinga o'tadi: `Navigator` oldinga o'tilgan nomli sahifani qayta quradi.
+
 `<input type=date>` (`TextField::date`) bosilganda yoki ↓ bilan sana tanlagich ochiladi:
 oy jadvali (dushanbadan), ‹ › bilan oylar, bugungi kun halqada, tanlangani to'ldirilgan;
 "Bugun" va "Tozalash" tugmalari. Klaviatura: strelkalar — kun/hafta, PageUp/PageDown —

@@ -25,6 +25,8 @@ pub enum WinEvent {
     Middle(f32, f32),
     /// O'ng tugma (kontekst menyusi).
     Context(f32, f32),
+    /// Sichqonchaning yon tugmalari: orqaga (`false`) / oldinga (`true`).
+    Nav(bool),
     /// Aylantirish: joy va siljish (CSS piksellarda, pastga — musbat).
     Wheel(f32, f32, f32),
     Key {
@@ -162,6 +164,7 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                         backend.paste_text(&text);
                     }
                 }
+                WinEvent::Nav(forward) => backend.history_go(if forward { 1 } else { -1 }),
                 WinEvent::Context(x, y) => {
                     backend.context_menu(x / k, y / k);
                 }
@@ -256,6 +259,8 @@ impl Window for crate::x11::Conn {
                     XEvent::Release(1, x, y) => WinEvent::Up(f32::from(x), f32::from(y)),
                     XEvent::Press(2, x, y) => WinEvent::Middle(f32::from(x), f32::from(y)),
                     XEvent::Press(3, x, y) => WinEvent::Context(f32::from(x), f32::from(y)),
+                    XEvent::Press(8, ..) => WinEvent::Nav(false),
+                    XEvent::Press(9, ..) => WinEvent::Nav(true),
                     XEvent::Press(..) | XEvent::Release(..) => return None,
                     XEvent::Key { keysym, state } => WinEvent::Key {
                         keysym,

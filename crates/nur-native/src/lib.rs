@@ -3217,8 +3217,25 @@ impl Backend for NativeBackend {
     }
 
     fn history_back(&self, steps: u32) {
+        self.history_go(-(steps as i32));
+    }
+
+    fn location(&self) -> String {
+        let st = self.st.borrow();
+        st.history[st.history_index].0.clone()
+    }
+
+    fn history_listen(&self, callback: u32) {
+        self.st.borrow_mut().history_callback = callback;
+    }
+}
+
+impl NativeBackend {
+    /// Tarixda `delta` qadam (manfiy — orqaga, musbat — oldinga), brauzerdagidek.
+    pub fn history_go(&self, delta: i32) {
         let mut st = self.st.borrow_mut();
-        let target = st.history_index.saturating_sub(steps as usize);
+        let last = st.history.len().saturating_sub(1) as i64;
+        let target = (st.history_index as i64 + i64::from(delta)).clamp(0, last) as usize;
         if target == st.history_index {
             return;
         }
@@ -3241,15 +3258,6 @@ impl Backend for NativeBackend {
                 },
             ));
         }
-    }
-
-    fn location(&self) -> String {
-        let st = self.st.borrow();
-        st.history[st.history_index].0.clone()
-    }
-
-    fn history_listen(&self, callback: u32) {
-        self.st.borrow_mut().history_callback = callback;
     }
 }
 
