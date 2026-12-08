@@ -312,6 +312,22 @@ impl Sheet {
                 }
                 if at.trim() == "font-face" {
                     font_face(body);
+                } else if let Some(name) = at.strip_prefix("property") {
+                    let name = name.trim();
+                    let decls = parse_decls(body);
+                    let get = |n: &str| {
+                        decls
+                            .iter()
+                            .rev()
+                            .find(|d| d.name == n)
+                            .map(|d| d.value.trim())
+                    };
+                    if name.starts_with("--")
+                        && let Some(init) = get("initial-value")
+                    {
+                        let inherits = get("inherits") != Some("false");
+                        crate::style::register_property(name, init, inherits);
+                    }
                 }
                 // Boshqalari — o'tkazib yuboriladi.
                 continue;

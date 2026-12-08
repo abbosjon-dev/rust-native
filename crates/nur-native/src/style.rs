@@ -1644,6 +1644,23 @@ pub fn compute(
     if tag == "input" || tag == "select" {
         s.display = Display::Inline;
     }
+    // `@property`: meros qilinmaydiganlar — boshlang'ich qiymatga; berilmaganlar — boshlang'ich.
+    PROPS.with_borrow(|regs| {
+        if regs.is_empty() {
+            return;
+        }
+        let mut vars: Option<HashMap<String, String>> = None;
+        for (name, init, inherits) in regs.iter() {
+            let cur = s.vars.get(name);
+            if (!inherits && cur != Some(init)) || cur.is_none() {
+                vars.get_or_insert_with(|| (*s.vars).clone())
+                    .insert(name.clone(), init.clone());
+            }
+        }
+        if let Some(v) = vars {
+            s.vars = Rc::new(v);
+        }
+    });
     // Avval o'zgaruvchilar (ular boshqa qiymatlarga kiritiladi).
     let all: Vec<(&str, &str)> = decls
         .iter()
@@ -2916,6 +2933,23 @@ pub fn tokens(v: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+thread_local! {
+    /// `@property` bilan ro'yxatdan o'tgan xossalar: (nom, boshlang'ich qiymat, meros).
+    static PROPS: std::cell::RefCell<Vec<(String, String, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `@property --nom { inherits; initial-value }` ni ro'yxatga oladi.
+pub fn register_property(name: &str, initial: &str, inherits: bool) {
+    PROPS.with_borrow_mut(|p| {
+        let e = (name.to_owned(), initial.trim().to_owned(), inherits);
+        match p.iter_mut().find(|x| x.0 == name) {
+            Some(x) => *x = e,
+            None => p.push(e),
+        }
+    });
 }
 
 /// `var(--x, fallback)` larni almashtiradi (ichma-ich ham).
