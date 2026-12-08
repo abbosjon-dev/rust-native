@@ -594,6 +594,7 @@ istalgan sondagi to'xtash, ikki o'rinli to'xtash (`red 0 25%`), o'rinsizlari ten
 `transform-origin` (`top left`, `100% 100%`, px), alohida `translate: x y`, `scale: x [y]`, `rotate: 45deg` xossalari.
 Ramka: har tomon rangi (`border-color: a b c d`, `border-left-color`, `border-top-width`…) — tomonlar burchak
 diagonali bo'yicha ajraladi, radius bilan ham.
+`outline-style: solid | dashed | dotted | double`, `outline-width`, `outline-color` alohida ham.
 `::before`/`::after` `content`: bir nechta satr, `"\2022 "` kabi escape'lar, `attr(data-x)`, `open-quote`/`close-quote`.
 Ro'yxat markerlari: `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower/upper-alpha`, `lower/upper-roman`,
 `lower-greek`; `<ol type="a|A|i|I">`, `start`, `reversed`, `<li value>`.

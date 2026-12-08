@@ -91,3 +91,43 @@ fn per_side_border_colors() {
     assert_eq!(px(150.0, 3.0), 0x000000, "ikkinchi: yuqori — qora");
     assert_eq!(px(197.0, 50.0), 0x000000);
 }
+
+#[test]
+fn outline_styles() {
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(300, 100),
+        || {
+            let bx = |st: &str| {
+                nur::el("div")
+                    .style("width", "60px")
+                    .style("height", "60px")
+                    .style("margin", "20px")
+                    .style("outline-style", st)
+                    .style("outline-width", "4px")
+                    .style("outline-color", "red")
+            };
+            nur::el("div")
+                .style("display", "flex")
+                .style("background", "white")
+                .child(bx("solid"))
+                .child(bx("dashed"))
+                .child(bx("double"))
+        },
+    ) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    let k = c.w as f32 / 300.0;
+    let red = |x: f32, y: f32| {
+        let p = c.px[(y * k) as usize * c.w + (x * k) as usize];
+        (p >> 16) & 255 > 200 && (p >> 8) & 255 < 80
+    };
+    // Yuqori chet bo'ylab (y = 18) qizil piksellar ulushi.
+    let share = |x0: f32| (0..60).filter(|i| red(x0 + *i as f32, 18.0)).count();
+    assert!(share(20.0) >= 58, "solid: {}", share(20.0));
+    let dashed = share(120.0);
+    assert!((20..50).contains(&dashed), "dashed: {dashed}");
+    // double: tashqi (y=16.6) va ichki (y=19.3) halqalar, orasi (y=18) oq.
+    assert!(red(250.0, 16.6) && red(250.0, 19.4) && !red(250.0, 18.0));
+}

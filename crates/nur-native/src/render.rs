@@ -1381,24 +1381,50 @@ impl Painter<'_> {
             && painted
         {
             let r = s.radius.map(|r| r + off + w);
-            let mut p = Path::new();
             let (x, y, ww, hh) = (
                 px - off - w,
                 py - off - w,
                 b.w + 2.0 * (off + w),
                 b.h + 2.0 * (off + w),
             );
-            self.rrect(&mut p, x, y, ww, hh, r, false);
-            self.rrect(
-                &mut p,
-                x + w,
-                y + w,
-                ww - 2.0 * w,
-                hh - 2.0 * w,
-                r.map(|r| (r - w).max(0.0)),
-                true,
-            );
-            self.canvas.fill_path(&p, color.with_alpha(opacity), clip);
+            if matches!(s.outline_style, 1 | 2) {
+                // Uzuq chiziq: ramka chizuvchisi outline o'lchamida.
+                let mut tmp = Style::initial();
+                tmp.border_style = s.outline_style;
+                tmp.border_color = color;
+                tmp.radius = r;
+                self.paint_dashes(x, y, ww, hh, w, &tmp, clip, opacity);
+            } else {
+                // double — ikki halqa (har biri qalinlikning uchdan biri).
+                let rings: &[(f32, f32)] = if s.outline_style == 3 {
+                    &[(0.0, w / 3.0), (w * 2.0 / 3.0, w / 3.0)]
+                } else {
+                    &[(0.0, w)]
+                };
+                let mut p = Path::new();
+                for &(at, t) in rings {
+                    let rr = r.map(|v| (v - at).max(0.0));
+                    self.rrect(
+                        &mut p,
+                        x + at,
+                        y + at,
+                        ww - 2.0 * at,
+                        hh - 2.0 * at,
+                        rr,
+                        false,
+                    );
+                    self.rrect(
+                        &mut p,
+                        x + at + t,
+                        y + at + t,
+                        ww - 2.0 * (at + t),
+                        hh - 2.0 * (at + t),
+                        rr.map(|v| (v - t).max(0.0)),
+                        true,
+                    );
+                }
+                self.canvas.fill_path(&p, color.with_alpha(opacity), clip);
+            }
         }
         self.canvas.clip_mask = outer_mask;
     }

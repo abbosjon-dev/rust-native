@@ -909,6 +909,8 @@ pub struct Style {
     pub mask: Option<Image>,
     pub shadows: Vec<Shadow>,
     pub outline: Option<(f32, Color, f32)>,
+    /// `outline-style`: 0 solid, 1 dashed, 2 dotted, 3 double.
+    pub outline_style: u8,
     pub opacity: f32,
     /// `backdrop-filter: blur(..)` — orqadagi tasvir xiraligi (px).
     pub backdrop_blur: f32,
@@ -1108,6 +1110,7 @@ impl Style {
             mask: None,
             shadows: Vec::new(),
             outline: None,
+            outline_style: 0,
             opacity: 1.0,
             backdrop_blur: 0.0,
             backdrop_saturate: 1.0,
@@ -2023,6 +2026,34 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             } else {
                 let (w, c) = border(v, s.color, fs, env);
                 s.outline = Some((w, c, s.outline.map_or(0.0, |o| o.2)));
+                s.outline_style = if v.split_whitespace().any(|t| t == "double") {
+                    3
+                } else {
+                    border_style(v)
+                };
+            }
+        }
+        "outline-style" => {
+            s.outline_style = if v == "double" { 3 } else { border_style(v) };
+            if v == "none" {
+                s.outline = None;
+            } else if s.outline.is_none() {
+                s.outline = Some((3.0, s.color, 0.0));
+            }
+        }
+        "outline-width" => {
+            let w = len(v).or0(match v {
+                "thin" => 1.0,
+                "thick" => 5.0,
+                _ => 3.0,
+            });
+            let o = s.outline.unwrap_or((w, s.color, 0.0));
+            s.outline = Some((w, o.1, o.2));
+        }
+        "outline-color" => {
+            if let Some(c) = parse_color(v, s.color) {
+                let o = s.outline.unwrap_or((3.0, c, 0.0));
+                s.outline = Some((o.0, c, o.2));
             }
         }
         "outline-offset" => {
