@@ -227,7 +227,12 @@ pub struct Style {
     pub rtl: bool,
     pub nowrap: bool,
     pub ellipsis: bool,
-    pub strike: bool,
+    /// `text-decoration-line` bitlari: [`UNDERLINE`], [`OVERLINE`], [`LINE_THROUGH`].
+    pub deco: u8,
+    /// `text-decoration-thickness` (0 — shrift o'lchamidan).
+    pub deco_thick: f32,
+    /// `text-decoration-color` (`None` — `currentColor`).
+    pub deco_color: Option<Color>,
     pub upper: bool,
     /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
     pub no_select: bool,
@@ -333,7 +338,9 @@ impl Style {
             rtl: false,
             nowrap: false,
             ellipsis: false,
-            strike: false,
+            deco: 0,
+            deco_thick: 0.0,
+            deco_color: None,
             upper: false,
             no_select: false,
             visible: true,
@@ -380,6 +387,19 @@ pub struct Env {
     pub vh: f32,
 }
 
+pub const UNDERLINE: u8 = 1;
+pub const OVERLINE: u8 = 2;
+pub const LINE_THROUGH: u8 = 4;
+
+fn deco_lines(v: &str) -> u8 {
+    v.split_whitespace().fold(0, |m, t| match t {
+        "underline" => m | UNDERLINE,
+        "overline" => m | OVERLINE,
+        "line-through" => m | LINE_THROUGH,
+        _ => m,
+    })
+}
+
 /// Tegdan kelib chiqadigan standart `display` (brauzerdagi UA uslublari o'rnida).
 fn default_display(tag: &str) -> Display {
     match tag {
@@ -410,7 +430,9 @@ pub fn compute(
         text_align: parent.text_align,
         rtl: parent.rtl,
         nowrap: parent.nowrap,
-        strike: parent.strike,
+        deco: parent.deco,
+        deco_thick: parent.deco_thick,
+        deco_color: parent.deco_color,
         upper: parent.upper,
         no_select: parent.no_select,
         visible: parent.visible,
@@ -422,6 +444,8 @@ pub fn compute(
     // UA uslublari: brauzer beradigan standart ko'rinishlar.
     match tag {
         "strong" | "b" | "th" => s.weight = 700,
+        "u" | "ins" => s.deco |= UNDERLINE,
+        "s" | "del" | "strike" => s.deco |= LINE_THROUGH,
         "h1" => {
             s.font_size = parent.font_size * 2.0;
             s.weight = 700;
@@ -774,7 +798,25 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "direction" => s.rtl = v == "rtl",
         "white-space" => s.nowrap = v == "nowrap" || v == "pre",
         "text-overflow" => s.ellipsis = v == "ellipsis",
-        "text-decoration" | "text-decoration-line" => s.strike = v.contains("line-through"),
+        "text-decoration-line" => s.deco = deco_lines(v),
+        "text-decoration" => {
+            // Qisqa yozuv: chiziq turi, qalinlik va rang — istalgan tartibda.
+            s.deco = deco_lines(v);
+            s.deco_thick = 0.0;
+            s.deco_color = None;
+            for t in tokens(v) {
+                let t = t.as_str();
+                if let Some(c) = parse_color(t, s.color).filter(|_| t != "currentcolor") {
+                    s.deco_color = Some(c);
+                } else if t.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+                    s.deco_thick = len(t).or0(0.0);
+                }
+            }
+        }
+        "text-decoration-thickness" => s.deco_thick = len(v).or0(0.0),
+        "text-decoration-color" => {
+            s.deco_color = parse_color(v, s.color).filter(|_| v != "currentcolor");
+        }
         "text-transform" => s.upper = v == "uppercase",
         "user-select" | "-webkit-user-select" => s.no_select = v == "none",
         "transform" => (s.translate, s.scale, s.rotate, s.skew) = transform(v, fs, env),

@@ -559,6 +559,8 @@ hisoblanib, bilinear kattalashtiriladi. `position: sticky` ishlaydi: element eng
 yaqin aylanuvchi konteyner (yoki oyna) yuqorisiga yopishadi, ota-element
 kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi. `position: relative`
 bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi.
+`text-decoration` — `underline`, `overline`, `line-through` (qisqa yozuvda qalinlik
+va rang bilan, yoki `-line`/`-thickness`/`-color` alohida); `<u>`, `<s>`, `<del>` standart chiziqli.
 `NUR_REDUCED_MOTION=1` — `@media (prefers-reduced-motion: reduce)` qoidalari
 ishlaydi (animatsiya va o'tishlar o'chadi, silliq aylantirish ham). `user-select: none`
 matni sahifa belgilashiga (Ctrl+A, sudrash) kirmaydi. `resize: vertical` textarea'ning

@@ -56,7 +56,9 @@ fn anonymous(parent: &Style) -> Style {
         rtl: parent.rtl,
         nowrap: parent.nowrap,
         ellipsis: parent.ellipsis,
-        strike: parent.strike,
+        deco: parent.deco,
+        deco_thick: parent.deco_thick,
+        deco_color: parent.deco_color,
         upper: parent.upper,
         no_select: parent.no_select,
         visible: parent.visible,
@@ -1050,18 +1052,38 @@ impl Painter<'_> {
                             opacity,
                             clip,
                         );
-                        if rs.strike {
-                            let ly = y + line.y + line.baseline - rs.font_size * 0.3;
-                            let mut p = Path::new();
-                            self.rrect(&mut p, x + f.x, ly - 0.75, f.w, 1.5, [0.0; 4], false);
-                            self.canvas
-                                .fill_path(&p, rs.color.with_alpha(opacity), clip);
+                        if rs.deco != 0 {
+                            let base = y + line.y + line.baseline;
+                            self.decorate(rs, x + f.x, base, f.w, opacity, clip);
                         }
                     }
                 }
             }
             Kind::Control(c) => self.paint_control(b, c, x, y, clip, opacity),
             _ => {}
+        }
+    }
+
+    /// `text-decoration` chiziqlari (ostidan, ustidan, o'rtasidan).
+    fn decorate(&mut self, rs: &Style, x: f32, base: f32, w: f32, opacity: f32, clip: Clip) {
+        let fs = rs.font_size;
+        let t = if rs.deco_thick > 0.0 {
+            rs.deco_thick
+        } else {
+            (fs / 14.0).max(1.0)
+        };
+        let color = rs.deco_color.unwrap_or(rs.color).with_alpha(opacity);
+        let lines = [
+            (crate::style::UNDERLINE, base + fs * 0.1 + t / 2.0),
+            (crate::style::OVERLINE, base - fs * 0.85),
+            (crate::style::LINE_THROUGH, base - fs * 0.3),
+        ];
+        for (bit, ly) in lines {
+            if rs.deco & bit != 0 {
+                let mut p = Path::new();
+                self.rrect(&mut p, x, ly - t / 2.0, w, t, [0.0; 4], false);
+                self.canvas.fill_path(&p, color, clip);
+            }
         }
     }
 
