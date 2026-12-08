@@ -559,6 +559,9 @@ hisoblanib, bilinear kattalashtiriladi. `position: sticky` ishlaydi: element eng
 yaqin aylanuvchi konteyner (yoki oyna) yuqorisiga yopishadi, ota-element
 kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi. `position: relative`
 bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi.
+`display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),
+blok ichidagi qo'shni inline-block'lar bir qatorga teriladi, sig'masa keyingisiga
+o'tadi (`text-align` va RTL hisobga olinadi).
 `text-decoration` — `underline`, `overline`, `line-through` (qisqa yozuvda qalinlik
 va rang bilan, yoki `-line`/`-thickness`/`-color` alohida); `<u>`, `<s>`, `<del>` standart chiziqli.
 `NUR_REDUCED_MOTION=1` — `@media (prefers-reduced-motion: reduce)` qoidalari

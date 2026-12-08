@@ -371,6 +371,21 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
             (Some((w, _)), _) => w,
             (None, _) => 0.0,
         },
+        Kind::Block if !min => {
+            // Ketma-ket inline-block'lar bir qatorda — eni yig'iladi.
+            let (mut best, mut run) = (0.0_f32, 0.0);
+            for c in flow(b) {
+                let w = intrinsic(ctx, c, min) + outer_x(c);
+                if c.style.inline_block {
+                    run += w;
+                } else {
+                    run = 0.0;
+                    best = best.max(w);
+                }
+                best = best.max(run);
+            }
+            best
+        }
         Kind::Block => flow(b)
             .map(|c| intrinsic(ctx, c, min) + outer_x(c))
             .fold(0.0, f32::max),
@@ -457,10 +472,19 @@ pub fn layout(
     let w = match fixed_w {
         Some(w) => w,
         None => {
-            let w = s
-                .width
-                .resolve_opt(Some(avail_w))
-                .map_or(natural_w.unwrap_or(avail_w), |v| border_box(v, ih));
+            let w = s.width.resolve_opt(Some(avail_w)).map_or_else(
+                || {
+                    natural_w.unwrap_or_else(|| {
+                        if s.inline_block {
+                            // Shrink-to-fit: max-content, lekin joydan oshmaydi.
+                            intrinsic(ctx, b, false).min(avail_w)
+                        } else {
+                            avail_w
+                        }
+                    })
+                },
+                |v| border_box(v, ih),
+            );
             clamp(w, min_w, max_w)
         }
     }
@@ -512,18 +536,74 @@ fn layout_block(
     ox: f32,
     oy: f32,
 ) -> f32 {
+    let align = b.style.text_align_x();
+    let rtl = b.style.rtl;
     let mut y = 0.0;
-    for c in b.children.iter_mut().filter(|c| !c.style.out_of_flow()) {
+    // Inline-block'lar qatori: (bolalar indekslari, eng baland).
+    let mut line: Vec<usize> = Vec::new();
+    let mut line_w = 0.0;
+    let mut line_h: f32 = 0.0;
+    let flush = |kids: &mut [LBox],
+                 line: &mut Vec<usize>,
+                 line_w: &mut f32,
+                 line_h: &mut f32,
+                 y: &mut f32| {
+        if line.is_empty() {
+            return;
+        }
+        let free = (content_w - *line_w).max(0.0);
+        let mut x = match align {
+            Align::Center => free / 2.0,
+            Align::End => free,
+            _ => 0.0,
+        };
+        // RTL: qator o'ngdan chapga teriladi (tekislash allaqachon fizik).
+        let order: Vec<usize> = if rtl {
+            line.iter().rev().copied().collect()
+        } else {
+            line.clone()
+        };
+        for i in order {
+            let c = &mut kids[i];
+            let m = c.margins(content_w);
+            let outer = c.w + m[1] + m[3];
+            c.x = ox + x + m[3];
+            c.y = oy + *y + m[0];
+            x += outer;
+        }
+        *y += *line_h;
+        line.clear();
+        *line_w = 0.0;
+        *line_h = 0.0;
+    };
+    for i in 0..b.children.len() {
+        if b.children[i].style.out_of_flow() {
+            continue;
+        }
+        let c = &mut b.children[i];
         let m = c.margins(content_w);
-        let auto_l = c.style.margin[3].is_auto();
-        let auto_r = c.style.margin[1].is_auto();
         let avail = (content_w - m[1] - m[3]).max(0.0);
         layout(ctx, c, avail, None, None, content_h);
+        if c.style.inline_block {
+            let outer = c.w + m[1] + m[3];
+            let tall = c.h + m[0] + m[2];
+            if !line.is_empty() && line_w + outer > content_w + 0.01 {
+                flush(&mut b.children, &mut line, &mut line_w, &mut line_h, &mut y);
+            }
+            line.push(i);
+            line_w += outer;
+            line_h = line_h.max(tall);
+            continue;
+        }
+        flush(&mut b.children, &mut line, &mut line_w, &mut line_h, &mut y);
+        let c = &mut b.children[i];
+        let auto_l = c.style.margin[3].is_auto();
+        let auto_r = c.style.margin[1].is_auto();
         let free = avail - c.w;
         let shift = match (auto_l, auto_r) {
             (true, true) => free / 2.0,
             (true, false) => free,
-            (false, false) if b.style.rtl => free,
+            (false, false) if rtl => free,
             _ => 0.0,
         };
         y += m[0];
@@ -531,6 +611,7 @@ fn layout_block(
         c.y = oy + y;
         y += c.h + m[2];
     }
+    flush(&mut b.children, &mut line, &mut line_w, &mut line_h, &mut y);
     y
 }
 

@@ -240,6 +240,9 @@ pub struct Style {
     pub vars: Rc<HashMap<String, String>>,
     /// `display: grid` — hozircha bitta ustunli flex sifatida.
     pub grid: bool,
+    /// `inline-block` / `inline-flex` / `inline-grid`: kenglik kontentdan,
+    /// blok ichida qo'shnilari bilan bir qatorga teriladi.
+    pub inline_block: bool,
     pub place_items: Option<Align>,
     /// `linear-gradient(<burchak>, a, b)`: burchak (gradus) va chetki ranglar.
     pub gradient: Option<(f32, Color, Color)>,
@@ -346,6 +349,7 @@ impl Style {
             visible: true,
             vars: Rc::new(HashMap::new()),
             grid: false,
+            inline_block: false,
             place_items: None,
             gradient: None,
             translate: (Len::ZERO, Len::ZERO),
@@ -563,6 +567,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 // grid → oddiy blok (hozircha), qolganlari — blok.
                 _ => Display::Block,
             };
+            s.inline_block = v.starts_with("inline-");
             if v.contains("grid") {
                 s.display = Display::Flex;
                 s.row = false;
