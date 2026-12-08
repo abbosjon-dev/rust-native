@@ -2086,11 +2086,19 @@ impl Painter<'_> {
             let cw = w - l - s.border[1] - s.padding[1].or0(w);
             let ch = (b.content_bottom - t).max(0.0);
             let (n, colw, gap) = crate::layout::column_geometry(s, cw);
-            for i in 1..n {
-                let cx = x + l + i as f32 * (colw + gap) - gap / 2.0;
-                let mut p = Path::new();
-                self.rrect(&mut p, cx - rw / 2.0, y + t, rw, ch, [0.0; 4], false);
-                self.canvas.fill_path(&p, rc.with_alpha(opacity), clip);
+            let whole = [(0.0, ch)];
+            let bands = if b.col_bands.is_empty() {
+                &whole[..]
+            } else {
+                &b.col_bands[..]
+            };
+            for &(by, bh) in bands {
+                for i in 1..n {
+                    let cx = x + l + i as f32 * (colw + gap) - gap / 2.0;
+                    let mut p = Path::new();
+                    self.rrect(&mut p, cx - rw / 2.0, y + t + by, rw, bh, [0.0; 4], false);
+                    self.canvas.fill_path(&p, rc.with_alpha(opacity), clip);
+                }
             }
         }
     }

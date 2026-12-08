@@ -911,6 +911,8 @@ pub struct Style {
     pub col_gap_normal: bool,
     /// Ko'p ustunli blok: `column-count` (0 — auto) va `column-width`.
     pub columns: (u16, Option<f32>),
+    /// `column-span: all` — ko'p ustunli konteynerda barcha ustunlar bo'ylab.
+    pub column_span: bool,
     /// `column-rule`: qalinlik va rang (ustunlar orasidagi chiziq).
     pub column_rule: Option<(f32, Color)>,
     pub width: Len,
@@ -1176,6 +1178,7 @@ impl Style {
             col_gap: 0.0,
             col_gap_normal: true,
             columns: (0, None),
+            column_span: false,
             column_rule: None,
             width: Len::Auto,
             height: Len::Auto,
@@ -1717,7 +1720,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 202] = [
+const PROPERTIES: [&str; 203] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1781,6 +1784,7 @@ const PROPERTIES: [&str; 202] = [
     "column-count",
     "column-gap",
     "column-rule",
+    "column-span",
     "column-width",
     "columns",
     "container",
@@ -2205,6 +2209,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.col_gap = len(v).or0(0.0);
         }
         "column-count" => s.columns.0 = v.parse().unwrap_or(0),
+        "column-span" => s.column_span = v == "all",
         "column-width" => s.columns.1 = len(v).resolve_opt(None),
         "columns" => {
             s.columns = (0, None);

@@ -162,6 +162,9 @@ pub struct LBox {
     pub marker: Option<String>,
     /// `li::marker` uslubi (rang, shrift o'lchami/qalinligi).
     pub marker_style: Option<Rc<Style>>,
+    /// Ko'p ustunli konteyner: ustunli bo'laklar (kontent tepasidan y, balandlik) —
+    /// `column-span: all` elementlari orasida (ajratuvchi chiziqlar shu bo'laklarda).
+    pub col_bands: Vec<(f32, f32)>,
 }
 
 impl LBox {
@@ -178,6 +181,7 @@ impl LBox {
             content_bottom: 0.0,
             marker: None,
             marker_style: None,
+            col_bands: Vec::new(),
         }
     }
 
@@ -1159,6 +1163,54 @@ fn fill_columns(b: &mut LBox, top: f32, st: &mut ColFill, apply: bool, outer: bo
 /// Ko'p ustunli blok: kontent bitta ustun enida joylanadi, so'ng ustunlarga
 /// teng balandlikda (eng kichik sig'adigan balandlik) bo'linadi.
 fn layout_columns(
+    ctx: &Ctx,
+    b: &mut LBox,
+    content_w: f32,
+    content_h: Option<f32>,
+    (ox, oy): (f32, f32),
+) -> f32 {
+    b.col_bands.clear();
+    let spans = |c: &LBox| c.style.column_span && !c.style.out_of_flow();
+    if !b.children.iter().any(spans) {
+        return layout_columns_seg(ctx, b, content_w, content_h, (ox, oy));
+    }
+    // `column-span: all`: ustunli bo'laklar va to'liq enli elementlar navbatma-navbat.
+    let kids = std::mem::take(&mut b.children);
+    let mut out = Vec::with_capacity(kids.len());
+    let mut seg = Vec::new();
+    let mut y = oy;
+    let mut bands = Vec::new();
+    let flush = |b: &mut LBox,
+                 seg: &mut Vec<LBox>,
+                 y: &mut f32,
+                 out: &mut Vec<LBox>,
+                 bands: &mut Vec<(f32, f32)>| {
+        if seg.is_empty() {
+            return;
+        }
+        b.children = std::mem::take(seg);
+        let h = layout_columns_seg(ctx, b, content_w, None, (ox, *y));
+        bands.push((*y - oy, h));
+        *y += h;
+        out.append(&mut b.children);
+    };
+    for c in kids {
+        if spans(&c) {
+            flush(b, &mut seg, &mut y, &mut out, &mut bands);
+            b.children = vec![c];
+            y += layout_block(ctx, b, content_w, None, (ox, y), false);
+            out.append(&mut b.children);
+        } else {
+            seg.push(c);
+        }
+    }
+    flush(b, &mut seg, &mut y, &mut out, &mut bands);
+    b.children = out;
+    b.col_bands = bands;
+    y - oy
+}
+
+fn layout_columns_seg(
     ctx: &Ctx,
     b: &mut LBox,
     content_w: f32,

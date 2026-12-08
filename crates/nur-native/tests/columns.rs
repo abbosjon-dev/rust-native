@@ -92,3 +92,35 @@ fn column_width_auto_count() {
         .collect();
     assert_eq!(xs.len(), 4, "{xs:?}");
 }
+
+#[test]
+fn column_span_all() {
+    let Some(h) = page(
+        "body { margin: 0 } #m { width: 460px; column-count: 2; column-gap: 20px;
+         font-size: 14px; line-height: 20px }
+         p, h3 { margin: 0 0 10px } #last { column-span: all }",
+    ) else {
+        return;
+    };
+    let b = &h.backend;
+    let r = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+    let m = r("m");
+    let last = r("last");
+    // To'liq enli va birinchi (ustunli) bo'lakdan keyin.
+    assert_eq!(last.w, 460.0);
+    assert_eq!(last.x, m.x);
+    let rects = b.text_rects();
+    let right_col = rects
+        .iter()
+        .filter(|(_, rr)| rr.y < last.y && rr.x > m.x + 230.0)
+        .count();
+    assert!(right_col > 0, "birinchi bo'lak ikki ustunda");
+    let before_max = rects
+        .iter()
+        .filter(|(_, rr)| rr.y < last.y)
+        .map(|(_, rr)| rr.y + rr.h)
+        .fold(0.0, f32::max);
+    assert!(before_max <= last.y + 0.5);
+    let end = last.y + last.h - m.y;
+    assert!(m.h >= end && m.h <= end + 10.5, "{m:?} {last:?}");
+}
