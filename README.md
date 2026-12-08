@@ -652,6 +652,7 @@ balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
 shart (`min-width`, `width < 400px`, `orientation`…) eng yaqin mos konteynerning oxirgi kontent o'lchamiga qarab tekshiriladi,
 o'lcham o'zgarsa kadr darhol qayta hisoblanadi (CSS nesting ichida ham).
 Konteyner birliklari: `cqw`/`cqi`, `cqh`/`cqb`, `cqmin`/`cqmax` (eng yaqin konteyner kontentiga nisbatan), shuningdek `vmin`/`vmax`.
+`list-style-position: inside` (marker birinchi qatorda matn bilan), `text-underline-offset`, `scrollbar-color: tutqich trek` va `scrollbar-width: thin`.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

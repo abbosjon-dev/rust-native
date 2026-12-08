@@ -1022,6 +1022,14 @@ pub struct Style {
     pub deco: u8,
     /// `text-decoration-thickness` (0 — shrift o'lchamidan).
     pub deco_thick: f32,
+    /// `text-underline-offset` (`None` — avtomatik).
+    pub deco_offset: Option<f32>,
+    /// `list-style-position: inside` — marker matn qatorining boshida.
+    pub list_inside: bool,
+    /// `scrollbar-color`: tutqich va trek ranglari (meros).
+    pub bar_colors: Option<(Color, Color)>,
+    /// `scrollbar-width: thin`.
+    pub thin_scrollbar: bool,
     /// `text-decoration-style`: 0 solid, 1 double, 2 dotted, 3 dashed, 4 wavy.
     pub deco_style: u8,
     /// `text-decoration-color` (`None` — `currentColor`).
@@ -1247,6 +1255,10 @@ impl Style {
             counters: None,
             deco: 0,
             deco_thick: 0.0,
+            deco_offset: None,
+            list_inside: false,
+            bar_colors: None,
+            thin_scrollbar: false,
             deco_style: 0,
             deco_color: None,
             upper: 0,
@@ -1426,6 +1438,10 @@ pub fn compute(
         ws: parent.ws,
         deco: parent.deco,
         deco_thick: parent.deco_thick,
+        deco_offset: parent.deco_offset,
+        list_inside: parent.list_inside,
+        bar_colors: parent.bar_colors,
+        thin_scrollbar: parent.thin_scrollbar,
         deco_style: parent.deco_style,
         deco_color: parent.deco_color,
         upper: parent.upper,
@@ -1686,7 +1702,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 193] = [
+const PROPERTIES: [&str; 196] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1796,6 +1812,7 @@ const PROPERTIES: [&str; 193] = [
     "line-clamp",
     "line-height",
     "list-style",
+    "list-style-position",
     "list-style-type",
     "margin",
     "margin-block",
@@ -1850,6 +1867,7 @@ const PROPERTIES: [&str; 193] = [
     "scroll-padding-top",
     "scroll-snap-align",
     "scroll-snap-type",
+    "scrollbar-color",
     "scrollbar-width",
     "tab-size",
     "table-layout",
@@ -1864,6 +1882,7 @@ const PROPERTIES: [&str; 193] = [
     "text-overflow",
     "text-shadow",
     "text-transform",
+    "text-underline-offset",
     "text-wrap",
     "text-wrap-mode",
     "text-wrap-style",
@@ -2332,8 +2351,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "list-style" | "list-style-type" => {
             for t in v.split_whitespace() {
-                if let Some(kind) = list_kind(t) {
-                    s.list_style = kind;
+                match t {
+                    "inside" => s.list_inside = true,
+                    "outside" => s.list_inside = false,
+                    _ => {
+                        if let Some(kind) = list_kind(t) {
+                            s.list_style = kind;
+                        }
+                    }
                 }
             }
         }
@@ -2388,7 +2413,10 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "opacity" => s.opacity = number_or_pct(v).unwrap_or(1.0),
-        "scrollbar-width" => s.no_scrollbar = v == "none",
+        "scrollbar-width" => {
+            s.no_scrollbar = v == "none";
+            s.thin_scrollbar = v == "thin";
+        }
         "scroll-snap-type" => {
             s.snap = 0;
             for t in v.split_whitespace() {
@@ -2589,6 +2617,17 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "text-decoration-thickness" => s.deco_thick = len(v).or0(0.0),
+        "text-underline-offset" => {
+            s.deco_offset = (v != "auto").then(|| len(v).or0(0.0));
+        }
+        "list-style-position" => s.list_inside = v == "inside",
+        "scrollbar-color" => {
+            let mut it = tokens(v).into_iter();
+            s.bar_colors = match (it.next(), it.next()) {
+                (Some(a), Some(b)) => parse_color(&a, s.color).zip(parse_color(&b, s.color)),
+                _ => None,
+            };
+        }
         "text-decoration-style" => s.deco_style = deco_style(v).unwrap_or(0),
         "text-decoration-color" => {
             s.deco_color = parse_color(v, s.color).filter(|_| v != "currentcolor");

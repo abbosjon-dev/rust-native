@@ -70,6 +70,10 @@ fn anonymous(parent: &Style) -> Style {
         line_clamp: parent.line_clamp,
         deco: parent.deco,
         deco_thick: parent.deco_thick,
+        deco_offset: parent.deco_offset,
+        list_inside: parent.list_inside,
+        bar_colors: parent.bar_colors,
+        thin_scrollbar: parent.thin_scrollbar,
         deco_style: parent.deco_style,
         deco_color: parent.deco_color,
         upper: parent.upper,
@@ -334,7 +338,21 @@ impl Builder<'_> {
                 }
             }
         }
-        b.children = self.children(id, &style, is_flex);
+        // `list-style-position: inside`: marker — birinchi qatordagi oddiy matn.
+        let prefix = if style.list_inside {
+            b.marker.take().map(|m| {
+                let ms = b.marker_style.take().unwrap_or_else(|| style.clone());
+                let gap = if m.ends_with(char::is_whitespace) {
+                    ""
+                } else {
+                    " "
+                };
+                Run::new(format!("{m}{gap}"), ms)
+            })
+        } else {
+            None
+        };
+        b.children = self.children_with(id, &style, is_flex, prefix);
         // `order`: flex/grid bolalari shu tartibda joylanadi va chiziladi.
         if is_flex && b.children.iter().any(|c| c.style.order != 0) {
             b.children.sort_by_key(|c| c.style.order);
@@ -654,7 +672,20 @@ impl Builder<'_> {
     /// Bolalar qutilari: flex ichida har bir matn/inline — alohida element,
     /// blok ichida ketma-ket matn va inline elementlar bitta paragrafga yig'iladi.
     fn children(&self, id: NodeId, style: &Rc<Style>, flex: bool) -> Vec<LBox> {
-        let items = self.items(id, style);
+        self.children_with(id, style, flex, None)
+    }
+
+    fn children_with(
+        &self,
+        id: NodeId,
+        style: &Rc<Style>,
+        flex: bool,
+        prefix: Option<Run>,
+    ) -> Vec<LBox> {
+        let mut items = self.items(id, style);
+        if let Some(r) = prefix {
+            items.insert(0, Item::Text(r));
+        }
         let mut out = Vec::new();
         let mut runs: Vec<Run> = Vec::new();
         // Matn ichidagi atomlar (inline-block, rasm): paragrafning bolalari bo'ladi.
@@ -2489,7 +2520,10 @@ impl Painter<'_> {
         };
         let color = rs.deco_color.unwrap_or(rs.color).with_alpha(opacity);
         let lines = [
-            (crate::style::UNDERLINE, base + fs * 0.1 + t / 2.0),
+            (
+                crate::style::UNDERLINE,
+                base + rs.deco_offset.unwrap_or(fs * 0.1) + t / 2.0,
+            ),
             (crate::style::OVERLINE, base - fs * 0.85),
             (crate::style::LINE_THROUGH, base - fs * 0.3),
         ];

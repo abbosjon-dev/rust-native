@@ -223,6 +223,8 @@ struct St {
     scrollbar_drag: Option<(NodeId, bool, f32, f32, f32)>,
     /// `scrollbar-width: none` — aylanadi, lekin chiziq chizilmaydi.
     no_bars: std::collections::HashSet<NodeId>,
+    /// `scrollbar-color` / `scrollbar-width: thin` berilgan aylanuvchilar.
+    bar_styles: HashMap<NodeId, BarStyle>,
     /// Maslahat yorlig'i (`title`): element, ustiga kelingan vaqt, ko'rinadimi.
     tooltip: Option<(NodeId, u64, bool)>,
     /// Ochilishi kerak bo'lgan tashqi havolalar (`<a href="https://…">`).
@@ -403,6 +405,7 @@ impl NativeBackend {
                 scrollbar_hover: None,
                 scrollbar_drag: None,
                 no_bars: Default::default(),
+                bar_styles: HashMap::new(),
                 tooltip: None,
                 open_urls: Vec::new(),
                 tip_suppressed: None,
@@ -644,6 +647,8 @@ impl NativeBackend {
         collect_extents_x(&root, &mut extents_x);
         st.no_bars.clear();
         collect_no_bars(&root, &mut st.no_bars);
+        st.bar_styles.clear();
+        collect_bar_styles(&root, &mut st.bar_styles);
         for (node, off) in st.scroll_x.iter_mut() {
             let max = extents_x.get(node).map_or(0.0, |(c, v)| (c - v).max(0.0));
             *off = off.clamp(0.0, max);
@@ -726,13 +731,10 @@ impl NativeBackend {
                             (h.rect, Some(h.clip))
                         };
                         let off = offsets.get(&node).copied().unwrap_or(0.0);
-                        Some(Scrollbar::new(
-                            node,
-                            rect,
-                            clip,
-                            (content, view, off),
-                            horizontal,
-                        ))
+                        let mut bar =
+                            Scrollbar::new(node, rect, clip, (content, view, off), horizontal);
+                        bar.look = st.bar_styles.get(&node).copied().unwrap_or_default();
+                        Some(bar)
                     })
                     .collect::<Vec<_>>()
             })
@@ -3492,6 +3494,32 @@ struct Scrollbar {
     content: f32,
     view: f32,
     clip: Option<raster::Clip>,
+    look: BarStyle,
+}
+
+/// Aylantirish chizig'i ko'rinishi: (tutqich, trek) ranglari va ingichkalik.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct BarStyle {
+    colors: Option<(Color, Color)>,
+    thin: bool,
+}
+
+fn collect_bar_styles(b: &layout::LBox, out: &mut HashMap<NodeId, BarStyle>) {
+    let s = &b.style;
+    if (s.bar_colors.is_some() || s.thin_scrollbar)
+        && let Some(n) = b.node
+    {
+        out.insert(
+            n,
+            BarStyle {
+                colors: s.bar_colors,
+                thin: s.thin_scrollbar,
+            },
+        );
+    }
+    for c in &b.children {
+        collect_bar_styles(c, out);
+    }
 }
 
 impl Scrollbar {
@@ -3533,6 +3561,7 @@ impl Scrollbar {
             content,
             view,
             clip,
+            look: BarStyle::default(),
         }
     }
 
@@ -3559,9 +3588,37 @@ impl Scrollbar {
     }
 
     fn paint(&self, canvas: &mut Canvas, k: f32, active: bool) {
-        let w = if active { 8.0 } else { 5.0 };
+        let w = match (active, self.look.thin) {
+            (true, false) => 8.0,
+            (false, false) => 5.0,
+            (true, true) => 5.0,
+            (false, true) => 3.0,
+        };
         let x = self.right - w;
         let clip = self.clip.unwrap_or(canvas.full()).intersect(canvas.full());
+        let rect = |x: f32, y: f32, w: f32, h: f32| {
+            let mut p = raster::Path::new();
+            let (x, y, w, h) = if self.horizontal {
+                (y, x, h, w)
+            } else {
+                (x, y, w, h)
+            };
+            p.rounded_rect(x * k, y * k, w * k, h * k, [w.min(h) * k / 2.0; 4], false);
+            p
+        };
+        // `scrollbar-color`: berilgan ranglar (trek ham chiziladi).
+        if let Some((thumb, track)) = self.look.colors {
+            if track.a > 0.0 {
+                canvas.fill_path(&rect(x, self.top, w, self.track_h), track, clip);
+            }
+            let thumb = if active {
+                thumb
+            } else {
+                thumb.with_alpha(0.85)
+            };
+            canvas.fill_path(&rect(x, self.thumb_y, w, self.thumb_h), thumb, clip);
+            return;
+        }
         // Fon yorqinligiga qarab: och fonda to'q, to'q fonda och tutqich.
         let (mut cx, mut cy) = (
             ((x + w / 2.0) * k) as usize,
