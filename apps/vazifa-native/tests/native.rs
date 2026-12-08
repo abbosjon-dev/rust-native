@@ -1044,3 +1044,40 @@ fn tab_focus_scrolls_into_view() {
     }
     assert!(b.scroll_of(b.find_by_tag("html").expect("html")) > 0.0);
 }
+
+#[test]
+fn touchpad_pan_and_fling() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    b.set_smooth_scroll(true);
+    for i in 1..=30 {
+        add(&h, &format!("Vazifa {i}"));
+    }
+    h.settle();
+    let html = b.find_by_tag("html").expect("html");
+    // Barmoq bilan: darhol, silliqlashsiz.
+    b.pan(200.0, 400.0, 0.0, 40.0);
+    b.pan(200.0, 400.0, 0.0, 60.0);
+    h.render();
+    assert_eq!(b.scroll_of(html), 100.0);
+    // Inersiya: 1 px/ms → ~325 px qo'shiladi, sekinlashib.
+    b.fling(200.0, 400.0, 1.0);
+    h.render();
+    h.advance(100);
+    h.render();
+    let mid = b.scroll_of(html);
+    assert!(mid > 150.0 && mid < 400.0, "{mid}");
+    h.settle();
+    let end = b.scroll_of(html);
+    assert!((end - 425.0).abs() < 1.0, "{end}");
+    // Bosish inersiyani joyida to'xtatadi.
+    b.fling(200.0, 400.0, -1.0);
+    h.render();
+    h.advance(50);
+    h.render();
+    let at = b.scroll_of(html);
+    b.pointer_down(200.0, 400.0);
+    h.advance(200);
+    h.render();
+    assert!((b.scroll_of(html) - at).abs() < 1.0);
+}

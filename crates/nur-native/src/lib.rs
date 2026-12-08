@@ -181,6 +181,8 @@ struct St {
     /// Silliq aylantirish: har bir element uchun maqsad siljish va oxirgi qadam vaqti.
     smooth_scroll: bool,
     scroll_goal: HashMap<NodeId, f32>,
+    /// Inersiya bilan aylanayotganlar: maqsadga yaqinlashish vaqt doimiysi (ms).
+    fling_tau: HashMap<NodeId, f32>,
     scroll_step_at: u64,
     /// Hujjat sarlavhasi va oynaga hali yuborilmagani.
     title: String,
@@ -343,6 +345,7 @@ impl NativeBackend {
                 doc_click: None,
                 smooth_scroll: false,
                 scroll_goal: HashMap::new(),
+                fling_tau: HashMap::new(),
                 scroll_step_at: 0,
                 title: String::new(),
                 title_pending: false,
@@ -863,6 +866,7 @@ impl NativeBackend {
 
     pub fn pointer_down(&self, x: f32, y: f32) {
         self.hide_tip(true);
+        self.stop_fling();
         if self.calendar_pointer(x, y) {
             return;
         }
@@ -1129,6 +1133,74 @@ impl NativeBackend {
         self.scroll_node(node, dy, None);
     }
 
+    /// `(x, y)` ostidagi vertikal aylanuvchi element (bo'lmasa — hujjat).
+    fn scroll_target(&self, x: f32, y: f32) -> NodeId {
+        let target = self.hit(x, y);
+        let st = self.st.borrow();
+        target
+            .and_then(|t| {
+                ancestors(&st.dom, t).into_iter().find(|n| {
+                    st.extents
+                        .get(n)
+                        .is_some_and(|(c, v)| *c > *v + 0.5 && *n != st.html)
+                })
+            })
+            .unwrap_or(st.html)
+    }
+
+    /// Touchpad (barmoq bilan): siljish darhol, silliqlashsiz qo'llanadi; davom
+    /// etayotgan inersiya to'xtaydi.
+    pub fn pan(&self, x: f32, y: f32, dx: f32, dy: f32) {
+        self.hide_tip(false);
+        self.stop_fling();
+        if dy != 0.0 {
+            let node = self.scroll_target(x, y);
+            let mut st = self.st.borrow_mut();
+            let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
+            let off = st
+                .scroll_goal
+                .remove(&node)
+                .unwrap_or_else(|| st.scroll.get(&node).copied().unwrap_or(0.0));
+            st.scroll.insert(node, (off + dy).clamp(0.0, max));
+            st.dirty = true;
+        }
+        if dx != 0.0 {
+            self.wheel_x(x, y, dx);
+        }
+    }
+
+    /// Barmoqlar touchpad'dan uzilganda: `vy` (px/ms) tezlikda inersiya bilan davom
+    /// etadi va sekinlashib to'xtaydi (tezlik e^(−t/325 ms) bo'yicha kamayadi).
+    pub fn fling(&self, x: f32, y: f32, vy: f32) {
+        const TAU: f32 = 325.0;
+        if vy.abs() < 0.1 || !self.st.borrow().smooth_scroll {
+            return;
+        }
+        let node = self.scroll_target(x, y);
+        let mut st = self.st.borrow_mut();
+        let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
+        let off = st.scroll.get(&node).copied().unwrap_or(0.0);
+        let goal = (off + vy * TAU).clamp(0.0, max);
+        if (goal - off).abs() < 0.5 {
+            return;
+        }
+        if st.scroll_goal.is_empty() {
+            st.scroll_step_at = st.now;
+        }
+        st.scroll_goal.insert(node, goal);
+        st.fling_tau.insert(node, TAU);
+        st.dirty = true;
+    }
+
+    /// Inersiyani joyida to'xtatadi (bosish, yangi touchpad harakati).
+    fn stop_fling(&self) {
+        let mut st = self.st.borrow_mut();
+        let nodes: Vec<NodeId> = st.fling_tau.drain().map(|(n, _)| n).collect();
+        for n in nodes {
+            st.scroll_goal.remove(&n);
+        }
+    }
+
     /// Gorizontal aylantirish (Shift + g'ildirak, touchpad): `overflow-x: auto`
     /// bo'lgan eng yaqin ota-element `dx` ga suriladi.
     pub fn wheel_x(&self, x: f32, y: f32, dx: f32) {
@@ -1162,6 +1234,10 @@ impl NativeBackend {
     /// Elementni `dy` ga yoki (`to` berilsa) aniq siljishga aylantiradi.
     fn scroll_node(&self, node: NodeId, dy: f32, to: Option<f32>) {
         let mut st = self.st.borrow_mut();
+        if st.fling_tau.remove(&node).is_some() {
+            // Inersiya to'xtaydi: yangi harakat joriy joydan boshlanadi.
+            st.scroll_goal.remove(&node);
+        }
         let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
         let off = st.scroll.get(&node).copied().unwrap_or(0.0);
         if st.smooth_scroll {
@@ -1218,9 +1294,10 @@ impl NativeBackend {
         }
         let dt = st.now.saturating_sub(st.scroll_step_at).min(100) as f32;
         st.scroll_step_at = st.now;
-        let keep = (-dt / 55.0).exp();
         let goals: Vec<(NodeId, f32)> = st.scroll_goal.iter().map(|(n, g)| (*n, *g)).collect();
         for (node, goal) in goals {
+            let tau = st.fling_tau.get(&node).copied().unwrap_or(55.0);
+            let keep = (-dt / tau).exp();
             // Kontent qisqargan bo'lsa, maqsad ham chegaraga tushadi.
             let max = st
                 .extents
@@ -1232,6 +1309,7 @@ impl NativeBackend {
             if (next - goal).abs() < 0.5 {
                 next = goal;
                 st.scroll_goal.remove(&node);
+                st.fling_tau.remove(&node);
             }
             st.scroll.insert(node, next);
         }

@@ -560,6 +560,11 @@ fokus o'tganda element ko'rinishga olib kelinadi (`scrollIntoView` "nearest" kab
 ham vertikal, ham gorizontal). Gorizontal aylanuvchilarda pastki chetda ham ingichka chiziq
 chiziladi (sudrash, trekni bosish); `scrollbar-width: none` chiziqni yashiradi.
 
+Wayland touchpad: barmoq bilan aylantirish aniq piksellarda va silliqlashsiz
+(`axis_source`), barmoqlar uzilganda (`axis_stop`) oxirgi ~100 ms tezligi bilan
+inersiya davom etadi va sekinlashadi (τ = 325 ms); bosish yoki yangi harakat uni
+to'xtatadi. `prefers-reduced-motion` da inersiya yo'q.
+
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,
 `translate`, kenglik/balandlik), `cubic-bezier` vaqt funksiyalari bilan. Shaffoflik

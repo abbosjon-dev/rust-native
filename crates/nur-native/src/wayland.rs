@@ -393,6 +393,10 @@ pub struct Wl {
     floating: (u32, u32),
     /// To'liq ekran: o'z sarlavhamiz va chetlar yashiriladi.
     fullscreen: bool,
+    /// wl_pointer.axis_source (0 — g'ildirak, 1 — barmoq, 2 — uzluksiz).
+    axis_src: u32,
+    /// Touchpad siljishlari (vaqt ms, dy) — inersiya tezligi uchun.
+    pan_hist: Vec<(u32, f32)>,
     /// Keyingi configure'da o'lcham o'zgarmasa ham Resize yuboriladi.
     reflow: bool,
     // Kiritish.
@@ -481,6 +485,8 @@ impl Wl {
             last_bar_click: None,
             floating: (w, h),
             fullscreen: false,
+            axis_src: 0,
+            pan_hist: Vec::new(),
             reflow: false,
             events: Vec::new(),
             pointer_at: (0.0, 0.0),
@@ -1043,9 +1049,24 @@ impl Wl {
                 }
             }
             (Obj::Pointer, 4) => {
-                let _time = a.u();
+                let time = a.u();
                 let (axis, value) = (a.u(), a.f());
-                if !self.in_bar {
+                // Touchpad (1 — barmoq, 2 — uzluksiz): qiymat — aniq piksellar.
+                if matches!(self.axis_src, 1 | 2) && !self.in_bar {
+                    let (x, y) = self.pointer_at;
+                    let k = self.scale;
+                    let y = y - self.bar_h() as f32;
+                    let (dx, dy) = if axis == 0 {
+                        (0.0, value)
+                    } else {
+                        (value, 0.0)
+                    };
+                    self.events.push(WinEvent::Pan(x * k, y * k, dx, dy));
+                    if axis == 0 {
+                        self.pan_hist.retain(|(t, _)| time.wrapping_sub(*t) < 150);
+                        self.pan_hist.push((time, value));
+                    }
+                } else if !self.in_bar {
                     // Bir pog'ona ≈ 10–15 birlik; X11'dagidek ~60 px. 1 — gorizontal o'q.
                     let (x, y) = self.pointer_at;
                     let k = self.scale;
@@ -1057,6 +1078,31 @@ impl Wl {
                     });
                 }
             }
+            // axis_source: keyingi axis voqealari qaysi qurilmadan.
+            (Obj::Pointer, 6) => self.axis_src = a.u(),
+            // axis_stop: barmoqlar uzildi — oxirgi ~100 ms tezligi bilan inersiya.
+            (Obj::Pointer, 7) => {
+                let (time, axis) = (a.u(), a.u());
+                if axis == 0 {
+                    let recent: Vec<(u32, f32)> = self
+                        .pan_hist
+                        .drain(..)
+                        .filter(|(t, _)| time.wrapping_sub(*t) < 100)
+                        .collect();
+                    if recent.len() >= 2 {
+                        let span = recent[recent.len() - 1].0.wrapping_sub(recent[0].0).max(8);
+                        // Birinchi namuna oraliq boshi: uning siljishi hisobga olinmaydi.
+                        let dist: f32 = recent[1..].iter().map(|r| r.1).sum();
+                        let v = dist / span as f32;
+                        let (x, y) = self.pointer_at;
+                        let k = self.scale;
+                        let y = y - self.bar_h() as f32;
+                        self.events.push(WinEvent::Fling(x * k, y * k, v));
+                    }
+                }
+            }
+            // frame: guruh tugadi — manba keyingi guruhda qayta keladi.
+            (Obj::Pointer, 5) => self.axis_src = 0,
             (Obj::Keyboard, 0) => {
                 let format = a.u();
                 let size = a.u() as usize;

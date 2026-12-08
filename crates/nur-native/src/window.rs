@@ -33,6 +33,10 @@ pub enum WinEvent {
     Wheel(f32, f32, f32),
     /// Gorizontal aylantirish (touchpad, g'ildirak yon tomonga): o'ngga — musbat.
     WheelX(f32, f32, f32),
+    /// Touchpad barmoq bilan: joy va aniq siljish (dx, dy), silliqlashsiz.
+    Pan(f32, f32, f32, f32),
+    /// Barmoqlar uzildi: vertikal tezlik (px/ms) — inersiya.
+    Fling(f32, f32, f32),
     Key {
         keysym: u32,
         shift: bool,
@@ -329,6 +333,8 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                 WinEvent::Wheel(x, y, d) if win.shift_held() => backend.wheel_x(x / k, y / k, d),
                 WinEvent::Wheel(x, y, dy) => backend.wheel(x / k, y / k, dy),
                 WinEvent::WheelX(x, y, dx) => backend.wheel_x(x / k, y / k, dx),
+                WinEvent::Pan(x, y, dx, dy) => backend.pan(x / k, y / k, dx, dy),
+                WinEvent::Fling(x, y, vy) => backend.fling(x / k, y / k, vy),
                 WinEvent::Leave => backend.pointer_leave(),
                 WinEvent::Key {
                     keysym, ctrl: true, ..
