@@ -661,6 +661,7 @@ Konteyner birliklari: `cqw`/`cqi`, `cqh`/`cqb`, `cqmin`/`cqmax` (eng yaqin konte
 `border-image: linear-gradient(...) 1` — chegara maydoni gradient bilan (`border-image-source`).
 `@scope (ildiz) to (chegara) { ... }` — qoidalar faqat ildiz ichida (chegara va uning ichidan tashqari); `:scope` — ildizning o'zi.
 `@starting-style { ... }` — element birinchi paydo bo'lganda (yoki `display: none`dan chiqqanda) `transition` shu uslubdan boshlanadi.
+`@font-face { font-family; src: url(fayl.ttf); font-weight }` — fayldan shrift oilasi (TrueType/OpenType; qalin varianti alohida qoida bilan), `font-family` nomi bilan tanlanadi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

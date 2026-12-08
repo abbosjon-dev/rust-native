@@ -359,6 +359,9 @@ fn set_radius(s: &mut Style, i: usize, l: Len) {
 fn font_family(v: &str) -> u8 {
     for name in v.split(',') {
         let n = name.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
+        if let Some(f) = crate::font::custom_family(&n) {
+            return f;
+        }
         let fam = match n.as_str() {
             "monospace" | "ui-monospace" => crate::font::MONO,
             "serif" | "ui-serif" => crate::font::SERIF,

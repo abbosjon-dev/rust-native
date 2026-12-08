@@ -310,7 +310,10 @@ impl Sheet {
                     self.keyframes
                         .insert(name.trim().to_owned(), parse_keyframes(body));
                 }
-                // @font-face va boshqalar — o'tkazib yuboriladi.
+                if at.trim() == "font-face" {
+                    font_face(body);
+                }
+                // Boshqalari — o'tkazib yuboriladi.
                 continue;
             }
             self.style_rule(prelude, body, media, layer);
@@ -1632,6 +1635,46 @@ fn match_compound(st: &State, id: NodeId, c: &Compound) -> bool {
         Pseudo::Open => matches!(dom.tag(id), "details" | "dialog") && dom.flag(id, "open"),
         Pseudo::Never => false,
     })
+}
+
+/// `@font-face`: `font-family`, `src: url(fayl)` (birinchi TrueType/OpenType fayl),
+/// `font-weight` (600+ yoki `bold` — qalin).
+fn font_face(body: &str) {
+    let decls = parse_decls(body);
+    let get = |n: &str| {
+        decls
+            .iter()
+            .rev()
+            .find(|d| d.name == n)
+            .map(|d| d.value.trim())
+    };
+    let (Some(family), Some(src)) = (get("font-family"), get("src")) else {
+        return;
+    };
+    let bold = get("font-weight").is_some_and(|w| {
+        w == "bold"
+            || w.split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<u16>().ok())
+                .is_some_and(|n| n >= 600)
+    });
+    for part in split_top(src, b',') {
+        let p = part.trim();
+        let Some(url) = p
+            .strip_prefix("url(")
+            .and_then(|r| r.split_once(')'))
+            .map(|r| r.0)
+        else {
+            continue;
+        };
+        let path = url.trim().trim_matches(['"', '\'']);
+        let path = path.strip_prefix("file://").unwrap_or(path);
+        let lower = path.to_ascii_lowercase();
+        if [".ttf", ".otf", ".ttc"].iter().any(|e| lower.ends_with(e)) {
+            crate::font::register_face(family, path, bold);
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

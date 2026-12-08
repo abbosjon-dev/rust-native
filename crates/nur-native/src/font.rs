@@ -464,6 +464,43 @@ impl From<bool> for FaceId {
 
 /// Qo'shimcha oilalar shriftlari indekslari: 250 — mono, 251 — mono qalin, 252 — serif, 253 — serif qalin.
 const FAMILY_BASE: u8 = 250;
+/// `@font-face` shriftlari: `CUSTOM_BASE + 2·k (+1 qalin)`.
+const CUSTOM_BASE: u8 = 200;
+/// `@font-face` oilalari [`FaceId::family`] da `CUSTOM_FAMILY + k`.
+pub const CUSTOM_FAMILY: u8 = 3;
+
+/// `@font-face` ro'yxati: (oila nomi — kichik harflarda, oddiy fayl, qalin fayl).
+type FaceList = Vec<(String, Option<String>, Option<String>)>;
+
+thread_local! {
+    static FACES: RefCell<FaceList> = const { RefCell::new(Vec::new()) };
+}
+
+/// `@font-face { font-family; src: url(...); font-weight }` — oilani ro'yxatga oladi.
+pub fn register_face(name: &str, path: &str, bold: bool) {
+    let name = name.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
+    FACES.with_borrow_mut(|f| {
+        let i = match f.iter().position(|e| e.0 == name) {
+            Some(i) => i,
+            None if f.len() < 24 => {
+                f.push((name, None, None));
+                f.len() - 1
+            }
+            None => return,
+        };
+        let slot = if bold { &mut f[i].2 } else { &mut f[i].1 };
+        *slot = Some(path.to_owned());
+    });
+}
+
+/// `font-family` nomi `@font-face` orqali ro'yxatdan o'tganmi — oila raqami.
+pub fn custom_family(name: &str) -> Option<u8> {
+    FACES.with_borrow(|f| {
+        f.iter()
+            .position(|e| e.0 == name)
+            .map(|i| CUSTOM_FAMILY + i as u8)
+    })
+}
 
 const MONO_REGULAR: &[&str] = &[
     "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
@@ -515,6 +552,8 @@ pub struct Fonts {
     resolved: RefCell<HashMap<ResolveKey, (u8, u16)>>,
     /// (shrift, harf, o'lcham·8) → tayyor harf.
     cache: RefCell<HashMap<(u8, u16, u32), Glyph>>,
+    /// `@font-face` shriftlari (indeks → o'qilgan shrift; dastur davomida yashaydi).
+    custom: RefCell<HashMap<u8, Option<&'static Font>>>,
 }
 
 /// Tayyor harf: (shrift, harf, belgining matndagi o'rni).
@@ -623,7 +662,27 @@ impl Fonts {
             fallback: OnceCell::new(),
             resolved: RefCell::new(HashMap::new()),
             cache: RefCell::new(HashMap::new()),
+            custom: RefCell::new(HashMap::new()),
         })
+    }
+
+    /// `@font-face` shrifti (`idx` = `CUSTOM_BASE + 2·k + qalin`), birinchi marta o'qiladi.
+    fn custom_font(&self, idx: u8) -> Option<&'static Font> {
+        if let Some(f) = self.custom.borrow().get(&idx) {
+            return *f;
+        }
+        let k = usize::from((idx - CUSTOM_BASE) / 2);
+        let bold = (idx - CUSTOM_BASE) % 2 == 1;
+        let path = FACES.with_borrow(|f| {
+            f.get(k)
+                .and_then(|e| if bold { e.2.clone() } else { e.1.clone() })
+        });
+        // Har bir fayl bir marta o'qiladi va dastur oxirigacha kerak.
+        let font = path
+            .and_then(|p| Font::parse(std::fs::read(p).ok()?))
+            .map(|f| &*Box::leak(Box::new(f)));
+        self.custom.borrow_mut().insert(idx, font);
+        font
     }
 
     pub fn face(&self, face: impl Into<FaceId>) -> &Font {
@@ -648,7 +707,19 @@ impl Fonts {
 
     /// Asosiy shrift indeksi: oila (bo'lsa) va qalinlik.
     fn primary(&self, face: FaceId) -> u8 {
-        if face.family != SANS {
+        if face.family >= CUSTOM_FAMILY {
+            let base = CUSTOM_BASE + 2 * (face.family - CUSTOM_FAMILY);
+            if face.bold && self.custom_font(base + 1).is_some() {
+                return base + 1;
+            }
+            if self.custom_font(base).is_some() {
+                return base;
+            }
+            // Faqat qalin fayl berilgan bo'lsa ham — shu.
+            if self.custom_font(base + 1).is_some() {
+                return base + 1;
+            }
+        } else if face.family != SANS {
             let base = if face.family == MONO { 0 } else { 2 };
             if face.bold && self.family_font(base + 1).is_some() {
                 return FAMILY_BASE + base as u8 + 1;
@@ -693,6 +764,7 @@ impl Fonts {
             FAMILY_BASE.. => self
                 .family_font(usize::from(idx - FAMILY_BASE))
                 .unwrap_or(&self.regular),
+            CUSTOM_BASE.. => self.custom_font(idx).unwrap_or(&self.regular),
             i => self
                 .fallback_font(usize::from(i - 2))
                 .unwrap_or(&self.regular),
