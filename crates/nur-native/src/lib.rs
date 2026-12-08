@@ -129,6 +129,33 @@ struct St {
     logs: Vec<(LogLevel, String)>,
     saved: Vec<(String, String)>,
     today: Option<String>,
+    popup: Option<PopupState>,
+}
+
+/// Ochilgan `<select>` ro'yxati.
+struct PopupState {
+    select: NodeId,
+    items: Vec<String>,
+    current: usize,
+    hover: Option<usize>,
+    panel: Rect,
+    item_h: f32,
+}
+
+impl PopupState {
+    fn item_at(&self, x: f32, y: f32) -> Option<usize> {
+        let p = self.panel;
+        if x < p.x || x >= p.x + p.w || y < p.y + render::POPUP_PAD {
+            return None;
+        }
+        let i = ((y - p.y - render::POPUP_PAD) / self.item_h) as usize;
+        (i < self.items.len()).then_some(i)
+    }
+
+    fn contains(&self, x: f32, y: f32) -> bool {
+        let p = self.panel;
+        x >= p.x && y >= p.y && x < p.x + p.w && y < p.y + p.h
+    }
 }
 
 pub struct NativeBackend {
@@ -200,6 +227,7 @@ impl NativeBackend {
                 logs: Vec::new(),
                 saved: Vec::new(),
                 today: None,
+                popup: None,
             }),
         })
     }
@@ -317,6 +345,36 @@ impl NativeBackend {
         let k = st.k;
         let mut canvas = Canvas::new((vw * k).round() as usize, (vh * k).round() as usize, bg);
         let hits = render::paint(&root, fonts, &mut canvas, k, viewport, st.focus, &st.scroll);
+        // Popup egasi ko'rinmay qolsa (sahifa almashdi) — yopiladi.
+        if let Some(pop) = &st.popup
+            && !hits.iter().any(|h| h.node == pop.select)
+        {
+            st.popup = None;
+        }
+        if let Some(pop) = &st.popup {
+            let option = options_of(&st.dom, pop.select).first().copied();
+            let style = style_chain(&builder, option.unwrap_or(pop.select));
+            let accent = style
+                .vars
+                .get("--nur-primary")
+                .and_then(|v| style::parse_color(&style::substitute(v, &style.vars), style.color))
+                .unwrap_or(Color::rgb(0x63, 0x66, 0xf1));
+            render::paint_popup(
+                &mut canvas,
+                fonts,
+                k,
+                &render::Popup {
+                    panel: pop.panel,
+                    item_h: pop.item_h,
+                    items: &pop.items,
+                    current: pop.current,
+                    hover: pop.hover,
+                    style: &style,
+                    accent,
+                    dark: st.dark,
+                },
+            );
+        }
         st.hits = hits;
         st.dirty = false;
         canvas
@@ -339,6 +397,17 @@ impl NativeBackend {
     }
 
     pub fn pointer_move(&self, x: f32, y: f32) {
+        {
+            let mut st = self.st.borrow_mut();
+            if let Some(pop) = &mut st.popup {
+                let h = pop.item_at(x, y);
+                if h != pop.hover {
+                    pop.hover = h;
+                    st.dirty = true;
+                }
+                return;
+            }
+        }
         let target = self.hit(x, y);
         let capture = {
             let mut st = self.st.borrow_mut();
@@ -363,6 +432,18 @@ impl NativeBackend {
     }
 
     pub fn pointer_down(&self, x: f32, y: f32) {
+        {
+            // Ochiq ro'yxat: tashqarida bosish uni yopadi (bosish sahifaga o'tmaydi).
+            let mut st = self.st.borrow_mut();
+            if let Some(pop) = &st.popup {
+                if !pop.contains(x, y) {
+                    st.popup = None;
+                    st.dirty = true;
+                    st.pressed = None;
+                }
+                return;
+            }
+        }
         let target = self.hit(x, y);
         {
             let mut st = self.st.borrow_mut();
@@ -410,6 +491,23 @@ impl NativeBackend {
     }
 
     pub fn pointer_up(&self, x: f32, y: f32) {
+        let chosen = {
+            let st = self.st.borrow();
+            st.popup.as_ref().map(|p| p.item_at(x, y))
+        };
+        if let Some(chosen) = chosen {
+            if let Some(i) = chosen {
+                self.choose(i);
+            }
+            return;
+        }
+        if self.st.borrow().pressed.is_none() && self.st.borrow().capture.is_none() {
+            // Popup'ni yopgan bosish — hech narsa qilmaydi.
+            let mut st = self.st.borrow_mut();
+            st.active = None;
+            st.dirty = true;
+            return;
+        }
         let target = self.hit(x, y);
         let (pressed, capture) = {
             let mut st = self.st.borrow_mut();
@@ -439,6 +537,10 @@ impl NativeBackend {
     pub fn wheel(&self, x: f32, y: f32, dy: f32) {
         let target = self.hit(x, y);
         let mut st = self.st.borrow_mut();
+        if st.popup.take().is_some() {
+            st.dirty = true;
+            return;
+        }
         let scrollable = target.and_then(|t| {
             ancestors(&st.dom, t).into_iter().find(|n| {
                 st.extents
@@ -504,7 +606,7 @@ impl NativeBackend {
             }
             self.toggle(control);
         } else if tag == "select" {
-            self.select_step(control, 1);
+            self.open_popup(control);
         } else if control != target {
             self.set_focus(Some(control), false);
         }
@@ -558,8 +660,114 @@ impl NativeBackend {
         self.st.borrow_mut().dirty = true;
     }
 
+    /// `<select>` ro'yxatini ochadi: element ostida (joy bo'lmasa — ustida).
+    fn open_popup(&self, select: NodeId) {
+        let mut st = self.st.borrow_mut();
+        let options = options_of(&st.dom, select);
+        let Some(anchor) = st.hits.iter().find(|h| h.node == select).map(|h| h.rect) else {
+            return;
+        };
+        if options.is_empty() {
+            return;
+        }
+        let items: Vec<String> = options.iter().map(|o| st.dom.text_content(*o)).collect();
+        let current = options
+            .iter()
+            .position(|o| st.dom.prop(*o, "selected") == Some("true"))
+            .unwrap_or(0);
+        let (vw, vh) = st.viewport;
+        let item_h = 40.0;
+        let h = (items.len() as f32 * item_h + 2.0 * render::POPUP_PAD).min(vh - 16.0);
+        let w = anchor.w.max(160.0).min(vw - 16.0);
+        let below = anchor.y + anchor.h + 6.0;
+        let above = anchor.y - 6.0 - h;
+        let y = if below + h <= vh - 8.0 {
+            below
+        } else if above >= 8.0 {
+            above
+        } else {
+            (vh - 8.0 - h).max(8.0)
+        };
+        let x = anchor.x.min(vw - 8.0 - w).max(8.0);
+        st.popup = Some(PopupState {
+            select,
+            items,
+            current,
+            hover: Some(current),
+            panel: Rect { x, y, w, h },
+            item_h,
+        });
+        st.dirty = true;
+    }
+
+    /// Ro'yxatdan variant tanlandi: yopiladi, qiymat o'zgargan bo'lsa `change`.
+    fn choose(&self, index: usize) {
+        let Some(pop) = self.st.borrow_mut().popup.take() else {
+            return;
+        };
+        self.st.borrow_mut().dirty = true;
+        self.set_focus(Some(pop.select), false);
+        if index != pop.current {
+            self.fire(
+                pop.select,
+                "change",
+                Event {
+                    value: index.to_string(),
+                    ..Event::default()
+                },
+            );
+        }
+    }
+
+    /// Ochiq ro'yxat bo'lsa, tugmalar unga tegishli. `true` — tugma ishlatildi.
+    fn popup_key(&self, key: &str) -> bool {
+        let mut st = self.st.borrow_mut();
+        let Some(pop) = &mut st.popup else {
+            return false;
+        };
+        let n = pop.items.len();
+        let cur = pop.hover.unwrap_or(pop.current);
+        match key {
+            "ArrowDown" => pop.hover = Some((cur + 1).min(n - 1)),
+            "ArrowUp" => pop.hover = Some(cur.saturating_sub(1)),
+            "Home" => pop.hover = Some(0),
+            "End" => pop.hover = Some(n - 1),
+            "Enter" | " " => {
+                drop(st);
+                self.choose(cur);
+                return true;
+            }
+            "Escape" | "Tab" => {
+                st.popup = None;
+            }
+            _ => return true,
+        }
+        st.dirty = true;
+        true
+    }
+
+    /// Ochiq ro'yxatdagi variantlar (sinovlar uchun).
+    pub fn popup_items(&self) -> Option<Vec<String>> {
+        self.st.borrow().popup.as_ref().map(|p| p.items.clone())
+    }
+
+    /// Ochiq ro'yxatdagi `i`-variant markazi (CSS px).
+    pub fn popup_item_center(&self, i: usize) -> Option<(f32, f32)> {
+        let st = self.st.borrow();
+        let p = st.popup.as_ref()?;
+        (i < p.items.len()).then(|| {
+            (
+                p.panel.x + p.panel.w / 2.0,
+                p.panel.y + render::POPUP_PAD + (i as f32 + 0.5) * p.item_h,
+            )
+        })
+    }
+
     /// Klaviatura: `key` — brauzerdagi nom (`"Enter"`, `"a"`, ...), `text` — kiritiladigan belgi.
     pub fn key(&self, key: &str, text: Option<char>, shift: bool, ctrl: bool) {
+        if self.popup_key(key) {
+            return;
+        }
         let (target, value, kind) = {
             let st = self.st.borrow();
             let target = st.focus.unwrap_or(st.body);
@@ -599,6 +807,7 @@ impl NativeBackend {
                 }
             }
             " " if kind == "checkbox" => self.activate(target),
+            "Enter" | " " if kind == "select" => self.open_popup(target),
             "ArrowDown" | "ArrowUp" if kind == "select" => {
                 self.select_step(target, if key == "ArrowDown" { 1 } else { -1 });
             }
@@ -854,6 +1063,17 @@ impl NativeBackend {
             .find_map(|n| st.hits.iter().rev().find(|h| h.node == n).map(|h| h.rect))
     }
 
+    /// `<select>` da hozir tanlangan variant matni.
+    pub fn selected_option(&self, select: NodeId) -> Option<String> {
+        let st = self.st.borrow();
+        let options = options_of(&st.dom, select);
+        options
+            .iter()
+            .find(|o| st.dom.prop(**o, "selected") == Some("true"))
+            .or(options.first())
+            .map(|o| st.dom.text_content(*o))
+    }
+
     /// `aria-label` bo'yicha element (sinovlar uchun).
     pub fn find_by_label(&self, label: &str) -> Option<NodeId> {
         let st = self.st.borrow();
@@ -964,6 +1184,29 @@ fn doc_height(b: &layout::LBox) -> f32 {
 }
 
 /// Sahifa foni: html yoki body foni (brauzerdagidek butun oynaga yoyiladi).
+/// `<select>` ichidagi `<option>` lar.
+fn options_of(dom: &Dom, select: NodeId) -> Vec<NodeId> {
+    let mut all = Vec::new();
+    dom.walk(select, &mut all);
+    all.into_iter()
+        .filter(|n| dom.tag(*n) == "option")
+        .collect()
+}
+
+/// Elementning hisoblangan uslubi (ildizdan boshlab meros bilan).
+fn style_chain(builder: &Builder, node: NodeId) -> style::Style {
+    let mut chain = ancestors(builder.dom, node);
+    chain.reverse();
+    let mut s = style::Style::initial();
+    s.font_size = 16.0;
+    for n in chain {
+        if builder.dom.is_element(n) {
+            s = builder.style_of(n, &s);
+        }
+    }
+    s
+}
+
 fn page_background(root: &layout::LBox) -> Color {
     if root.style.bg.is_visible() {
         return root.style.bg;

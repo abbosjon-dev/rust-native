@@ -772,6 +772,116 @@ pub fn paint(
     p.hits
 }
 
+/// Ochilgan `<select>` ro'yxati (brauzerdagi tizim popup'i o'rnida).
+pub struct Popup<'a> {
+    pub panel: Rect,
+    pub item_h: f32,
+    pub items: &'a [String],
+    pub current: usize,
+    pub hover: Option<usize>,
+    /// `option` elementining hisoblangan uslubi (fon, rang, shrift).
+    pub style: &'a Style,
+    /// Tanlangan qator va belgi rangi (`--nur-primary`).
+    pub accent: Color,
+    pub dark: bool,
+}
+
+pub const POPUP_PAD: f32 = 6.0;
+
+/// Popup'ni eng ustki qatlam sifatida chizadi.
+pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
+    let empty = HashMap::new();
+    let mut p = Painter {
+        canvas,
+        fonts,
+        k,
+        hits: Vec::new(),
+        focus: None,
+        scroll: &empty,
+    };
+    let clip = p.canvas.full();
+    let Rect { x, y, w, h } = pop.panel;
+    let radius = [14.0; 4];
+    // Soya.
+    let shadow = Color::rgba(0, 0, 0, if pop.dark { 0.55 } else { 0.18 });
+    let mut sp = Path::new();
+    p.rrect(&mut sp, x, y + 6.0, w, h, radius, false);
+    let wide = Clip {
+        x0: -100_000,
+        y0: -100_000,
+        x1: 100_000,
+        y1: 100_000,
+    };
+    if let Some(mask) = crate::raster::rasterize(&sp, wide) {
+        let blurred = crate::raster::blur(&mask, 9.0 * k);
+        p.canvas.fill_mask_at(&blurred, 0, 0, shadow, clip);
+    }
+    // Panel va chegara.
+    let mut bg = pop.style.bg;
+    if !bg.is_visible() {
+        bg = if pop.dark {
+            Color::rgb(0x1c, 0x1d, 0x24)
+        } else {
+            Color::WHITE
+        };
+    }
+    let border = pop.style.color.with_alpha(0.12);
+    let mut outer = Path::new();
+    p.rrect(&mut outer, x, y, w, h, radius, false);
+    p.canvas.fill_path(&outer, border, clip);
+    let mut inner = Path::new();
+    p.rrect(
+        &mut inner,
+        x + 1.0,
+        y + 1.0,
+        w - 2.0,
+        h - 2.0,
+        radius.map(|r| r - 1.0),
+        false,
+    );
+    p.canvas.fill_path(&inner, bg, clip);
+    let panel_clip = clip.intersect(p.clip_of(x, y, w, h));
+    let face = fonts.face(false);
+    let size = pop.style.font_size;
+    let asc = face.ascender * size;
+    let desc = -face.descender * size;
+    for (i, label) in pop.items.iter().enumerate() {
+        let iy = y + POPUP_PAD + i as f32 * pop.item_h;
+        let (ix, iw) = (x + POPUP_PAD, w - 2.0 * POPUP_PAD);
+        let selected = i == pop.current;
+        let fill = if selected {
+            Some(pop.accent.with_alpha(0.16))
+        } else if pop.hover == Some(i) {
+            Some(pop.style.color.with_alpha(0.07))
+        } else {
+            None
+        };
+        if let Some(fill) = fill {
+            let mut row = Path::new();
+            p.rrect(&mut row, ix, iy, iw, pop.item_h, [10.0; 4], false);
+            p.canvas.fill_path(&row, fill, panel_clip);
+        }
+        let baseline = iy + (pop.item_h - (asc + desc)) / 2.0 + asc;
+        let mut st = pop.style.clone();
+        if selected {
+            st.color = pop.accent;
+            st.weight = 650;
+        }
+        p.text(label, ix + 12.0, baseline, &st, 1.0, panel_clip);
+        if selected {
+            // Belgi (✓) o'ng tomonda.
+            let (cx, cy) = (ix + iw - 22.0, iy + pop.item_h / 2.0);
+            let line = vec![
+                pt((cx - 5.0) * k, cy * k),
+                pt((cx - 1.5) * k, (cy + 3.5) * k),
+                pt((cx + 5.5) * k, (cy - 4.0) * k),
+            ];
+            let tick = stroke(&[line], 2.0 * k);
+            p.canvas.fill_path(&tick, pop.accent, panel_clip);
+        }
+    }
+}
+
 /// Joylash: oqim + absolute/fixed.
 pub fn layout_root(root: &mut LBox, fonts: &Fonts, viewport: Rect) {
     let ctx = Ctx { fonts };

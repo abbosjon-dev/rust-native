@@ -56,6 +56,46 @@ fn add_toggle_open_and_back() {
     h.advance(400);
     shot(&h, "04-task-page");
     assert!(h.backend.find_text("Vazifa").is_some());
+    // Muhimlik: ochiladigan ro'yxat.
+    h.render();
+    assert!(h.click_text("Oddiy"));
+    let items = h.backend.popup_items().expect("ro'yxat ochildi");
+    assert!(items.len() >= 3, "{items:?}");
+    let high = items
+        .iter()
+        .position(|i| i == "Yuqori")
+        .expect("Yuqori varianti");
+    let (x, y) = h.backend.popup_item_center(high).unwrap();
+    h.backend.pointer_move(x, y);
+    shot(&h, "05-select-popup");
+    h.click_at(x, y);
+    assert!(
+        h.backend.popup_items().is_none(),
+        "tanlangandan keyin yopiladi"
+    );
+    let select = h.backend.focused().expect("select fokusda");
+    assert_eq!(h.backend.selected_option(select).as_deref(), Some("Yuqori"));
+    // Klaviatura bilan: Enter ochadi, ↓ va Enter tanlaydi; tashqarida bosish yopadi.
+    h.backend.key("Enter", None, false, false);
+    assert!(h.backend.popup_items().is_some());
+    h.backend.key("ArrowDown", None, false, false);
+    h.backend.key("Enter", None, false, false);
+    h.render();
+    assert!(h.backend.popup_items().is_none());
+    assert_eq!(h.backend.selected_option(select).as_deref(), Some("Oddiy"));
+    h.backend.key(" ", Some(' '), false, false);
+    assert!(h.backend.popup_items().is_some());
+    h.backend.key("Escape", None, false, false);
+    assert!(h.backend.popup_items().is_none(), "Escape yopadi");
+    h.backend.key(" ", Some(' '), false, false);
+    h.click_at(5.0, 5.0);
+    assert!(h.backend.popup_items().is_none());
+    assert!(
+        h.backend.find_text("Nomi").is_some(),
+        "tashqi bosish sahifaga o'tmadi"
+    );
+    assert_eq!(h.backend.selected_option(select).as_deref(), Some("Oddiy"));
+    shot(&h, "06-after-select");
     // Klaviatura: Escape → orqaga emas; "Orqaga" tugmasi.
     let logs = h.backend.logs();
     assert!(

@@ -425,9 +425,9 @@ cargo run -p vazifa-native --release              # X11 oyna
 cargo run -p vazifa-native --release -- --png a.png   # bitta kadrni PNG ga
 ```
 
-| Yorug' | Qorong'i | Vazifa sahifasi | Statistika | Dialog |
+| Yorug' | Qorong'i | Ochiladigan ro'yxat | Statistika | Dialog |
 |---|---|---|---|---|
-| ![](docs/native-light.png) | ![](docs/native-dark.png) | ![](docs/native-task.png) | ![](docs/native-stats.png) | ![](docs/native-dialog.png) |
+| ![](docs/native-light.png) | ![](docs/native-dark.png) | ![](docs/native-select.png) | ![](docs/native-stats.png) | ![](docs/native-dialog.png) |
 
 Barcha rasmlar native rendererda chizilgan (`apps/vazifa-native/tests/native.rs`).
 
@@ -461,8 +461,11 @@ Ma'lumotlar `~/.local/share/nur/<ilova>/` da, yuklab olingan fayllar `~/Download
 `Headless` — oynasiz rejim: sinovlarda haqiqiy layout va chizish bilan bosish,
 yozish va skrinshot (`NUR_SHOTS=papka cargo test -p vazifa-native`).
 
+`<select>` bosilganda o'zimiz chizgan ochiladigan ro'yxat chiqadi (sichqoncha, ↑/↓,
+Enter, Escape; tashqarida bosish yopadi).
+
 **Hozircha yo'q** (prototip): animatsiya va transition'lar; `::before`/`::after`;
-`<select>` ochiladigan ro'yxat o'rniga variantlarni aylantiradi; slayder tutqichi;
+slayder tutqichi;
 murakkab matn (RTL, ligatura, emoji); faqat X11 (Wayland — XWayland orqali);
 har kadrda to'liq qayta layout (birinchi kadr ~70 ms, keyingilari tezroq).
 
