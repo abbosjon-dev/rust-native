@@ -54,6 +54,7 @@ fn anonymous(parent: &Style) -> Style {
         letter_spacing: parent.letter_spacing,
         word_spacing: parent.word_spacing,
         indent: parent.indent,
+        text_justify: parent.text_justify,
         text_align: parent.text_align,
         rtl: parent.rtl,
         nowrap: parent.nowrap,

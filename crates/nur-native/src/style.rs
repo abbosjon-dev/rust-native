@@ -891,6 +891,8 @@ pub struct Style {
     pub word_spacing: f32,
     /// `text-indent`: blok birinchi qatorining chekinishi (meros).
     pub indent: Len,
+    /// `text-align: justify` (oxirgi qatordan tashqari ikki chetga tekislash; meros).
+    pub text_justify: bool,
     /// `vertical-align: super/sub/<uzunlik>` — elementning o'z siljishi (px, yuqoriga).
     pub raise: f32,
     /// Matn tayanch chizig'ining umumiy siljishi: inline ajdodlar `raise`lari yig'indisi.
@@ -1068,6 +1070,7 @@ impl Style {
             letter_spacing: 0.0,
             word_spacing: 0.0,
             indent: Len::ZERO,
+            text_justify: false,
             raise: 0.0,
             shift: 0.0,
             text_align: Align::Start,
@@ -1210,6 +1213,7 @@ pub fn compute(
         letter_spacing: parent.letter_spacing,
         word_spacing: parent.word_spacing,
         indent: parent.indent,
+        text_justify: parent.text_justify,
         text_align: parent.text_align,
         rtl: parent.rtl,
         nowrap: parent.nowrap,
@@ -1803,6 +1807,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
         "text-align" => {
             // Mantiqiy `start`/`end` yo'nalishga bog'liq, `left`/`right` — yo'q.
+            s.text_justify = v == "justify";
             s.text_align = match v {
                 "center" => Align::Center,
                 "end" => Align::End,

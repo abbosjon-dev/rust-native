@@ -169,3 +169,50 @@ fn space_between_inline_blocks() {
         "bo'shliqsiz — yopishgan"
     );
 }
+
+#[test]
+fn text_align_justify() {
+    let words = |p: nur::El| {
+        (0..12).fold(p, |p, i| {
+            p.child(
+                el("span")
+                    .attr("id", format!("w{i}"))
+                    .style("display", "inline-block")
+                    .child("so'z"),
+            )
+            .child(" ")
+        })
+    };
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 200), move || {
+        words(
+            el("p")
+                .style("width", "200px")
+                .style("text-align", "justify")
+                .style("margin", "0"),
+        )
+    }) else {
+        return;
+    };
+    h.settle();
+    let b = &h.backend;
+    let r = |i: usize| {
+        b.rect_of(b.find_by_attr("id", &format!("w{i}")).unwrap())
+            .unwrap()
+    };
+    let first_y = r(0).y;
+    let last_on_first = (0..12).take_while(|i| r(*i).y == first_y).last().unwrap();
+    assert!(last_on_first < 11, "bir necha qator bo'lishi kerak");
+    let right = r(last_on_first).x + r(last_on_first).w;
+    assert!(
+        (right - 200.0).abs() < 0.6,
+        "birinchi qator o'ng chetgacha: {right}"
+    );
+    assert_eq!(r(0).x, 0.0);
+    // Oxirgi qator — chapga (kengaymaydi).
+    let last = r(11);
+    let prev = r(10);
+    if prev.y == last.y {
+        let gap = last.x - (prev.x + prev.w);
+        assert!(gap < 6.0, "oxirgi qator oddiy bo'shliq: {gap}");
+    }
+}

@@ -339,6 +339,7 @@ fn layout_para(
     align: Align,
     rtl: bool,
     indent: f32,
+    justify: bool,
 ) -> (Vec<Line>, f32) {
     let atoms = atoms(runs);
     let nowrap = runs.iter().all(|r| r.style.nowrap);
@@ -465,6 +466,14 @@ fn layout_para(
             truncate(ctx, runs, line, max_w, true);
         }
     }
+    // Ikki chetga tekislash: oxirgi qatordan tashqari, bo'shliqlar kengayadi.
+    let hard = runs.iter().any(|r| r.style.ws >= 1);
+    if justify && !hard && !nowrap {
+        let n = lines.len();
+        for line in lines.iter_mut().take(n.saturating_sub(1)) {
+            justify_line(ctx, runs, line, max_w);
+        }
+    }
     let mut y = 0.0;
     for line in &mut lines {
         line.y = y;
@@ -487,6 +496,57 @@ fn layout_para(
         }
     }
     (lines, y)
+}
+
+/// Qatordagi bo'laklarni so'zlarga bo'lib, bo'sh joyni so'z oralariga taqsimlaydi.
+fn justify_line(ctx: &Ctx, runs: &[Run], line: &mut Line, max_w: f32) {
+    let extra = max_w - line.w;
+    if extra <= 0.5 {
+        return;
+    }
+    let mut pieces: Vec<Frag> = Vec::new();
+    for f in line.frags.drain(..) {
+        if f.text.is_empty() || !f.text.contains(' ') {
+            pieces.push(f);
+            continue;
+        }
+        let s = &runs[f.run].style;
+        let mut x = f.x;
+        for word in f.text.split_inclusive(' ') {
+            let w = measure(ctx, word, s)
+                + if word.ends_with(' ') {
+                    s.word_spacing
+                } else {
+                    0.0
+                };
+            pieces.push(Frag {
+                x,
+                text: word.to_owned(),
+                run: f.run,
+                w,
+            });
+            x += w;
+        }
+    }
+    let gaps = pieces
+        .iter()
+        .take(pieces.len().saturating_sub(1))
+        .filter(|p| p.text.ends_with(' '))
+        .count();
+    if gaps == 0 {
+        line.frags = pieces;
+        return;
+    }
+    let per = extra / gaps as f32;
+    let mut add = 0.0;
+    for p in &mut pieces {
+        p.x += add;
+        if p.text.ends_with(' ') {
+            add += per;
+        }
+    }
+    line.w = max_w;
+    line.frags = pieces;
 }
 
 /// Qatorni `…` bilan kesadi; `force` — sig'sa ham (davomi bor) `…` qo'yiladi.
@@ -749,6 +809,7 @@ pub fn layout(
                 s.text_align_x(),
                 s.rtl,
                 s.indent.or0(content_w),
+                s.text_justify,
             );
             *lines = l;
             for line in lines.iter_mut() {
