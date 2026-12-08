@@ -516,7 +516,7 @@ PNG (8/16 bit, palitra, kulrang, shaffoflik, Adam7 interlace) va JPEG (baseline 
 progressive, 4:2:0/4:2:2/4:4:4, kulrang, restart markerlari) o'zimizning
 o'quvchilarimiz bilan ochiladi — natija libjpeg/Pillow bilan ±3 daraja ichida mos.
 Tabiiy o'lcham va nisbat, `BoxFit` (`object-fit`: fill, contain, cover, none,
-scale-down), yumaloq burchaklar; kattalashtirish — bilinear, kichraytirish — o'rtacha.
+scale-down), `object-position` (kalit so'zlar, foiz, px), yumaloq burchaklar; kattalashtirish — bilinear, kichraytirish — o'rtacha.
 
 ![](docs/native-image.png)
 

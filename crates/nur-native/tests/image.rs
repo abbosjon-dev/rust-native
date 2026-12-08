@@ -152,3 +152,22 @@ fn gallery_screenshot() {
     h.settle();
     h.save_png(&format!("{dir}/image.png")).unwrap();
 }
+
+#[test]
+fn object_position() {
+    let src = sample_png();
+    // Contain + `object-position: top`: 80×80 qutida rasm tepada, pasti bo'sh.
+    let Some(h) = render(move || {
+        el("img")
+            .attr("src", src.as_str())
+            .style("width", "80px")
+            .style("height", "80px")
+            .style("object-fit", "contain")
+            .style("object-position", "top")
+            .into_view()
+    }) else {
+        return;
+    };
+    assert_eq!(px(&h, 20, 15), (255, 0, 0), "tepada rasm");
+    assert_eq!(px(&h, 20, 75), (255, 255, 255), "pasti bo'sh");
+}

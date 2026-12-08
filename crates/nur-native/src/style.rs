@@ -935,6 +935,8 @@ pub struct Style {
     /// Meros qilinadi.
     pub cursor: Cursor,
     pub object_fit: Fit,
+    /// `object-position` (standart — markaz).
+    pub object_pos: (Len, Len),
     pub box_sizing_border: bool,
     // ── Meros qilinadiganlar ──
     pub color: Color,
@@ -1130,6 +1132,10 @@ impl Style {
             pointer_events: true,
             cursor: Cursor::Auto,
             object_fit: Fit::Fill,
+            object_pos: (
+                Len::Val { px: 0.0, pct: 50.0 },
+                Len::Val { px: 0.0, pct: 50.0 },
+            ),
             box_sizing_border: true,
             color: Color::BLACK,
             font_size: 16.0,
@@ -1527,7 +1533,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 155] = [
+const PROPERTIES: [&str; 156] = [
     "-webkit-appearance",
     "-webkit-backdrop-filter",
     "-webkit-clip-path",
@@ -1632,6 +1638,7 @@ const PROPERTIES: [&str; 155] = [
     "min-height",
     "min-width",
     "object-fit",
+    "object-position",
     "opacity",
     "order",
     "outline",
@@ -2130,6 +2137,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "visibility" => s.visible = v != "hidden",
         "pointer-events" => s.pointer_events = v != "none",
         "cursor" => s.cursor = Cursor::parse(v),
+        "object-position" => s.object_pos = origin(v, fs, env),
         "object-fit" => {
             s.object_fit = match v {
                 "contain" => Fit::Contain,

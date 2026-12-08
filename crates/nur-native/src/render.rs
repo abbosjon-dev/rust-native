@@ -2389,7 +2389,10 @@ impl Painter<'_> {
                 (nw * r, nh * r)
             }
         };
-        let (ix, iy) = (cx + (cw - dw) / 2.0, cy + (ch - dh) / 2.0);
+        let (ix, iy) = (
+            cx + s.object_pos.0.or0(cw - dw),
+            cy + s.object_pos.1.or0(ch - dh),
+        );
         let (px0, py0) = (self.dx(ix).round(), self.dy(iy).round());
         let (px1, py1) = (self.dx(ix + dw).round(), self.dy(iy + dh).round());
         let (bw, bh) = ((px1 - px0).max(1.0) as usize, (py1 - py0).max(1.0) as usize);
