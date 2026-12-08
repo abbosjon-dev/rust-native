@@ -378,6 +378,24 @@ impl Animator {
 
     /// Hisoblangan uslubga animatsiyalarning joriy holatini qo'llaydi.
     pub fn apply(&mut self, id: NodeId, s: &mut Style, keyframes: &Keyframes, env: Env) {
+        self.apply_from(id, s, keyframes, env, None);
+    }
+
+    /// Element hali kuzatilmayaptimi (yangi paydo bo'lgan — `@starting-style` uchun).
+    pub fn is_new(&self, id: NodeId) -> bool {
+        !self.trans.contains_key(&id) && !self.seen.contains(&id)
+    }
+
+    /// [`Self::apply`]; `start` — yangi element uchun boshlang'ich uslub
+    /// (`@starting-style`): o'tish undan joriy uslubga boshlanadi.
+    pub fn apply_from(
+        &mut self,
+        id: NodeId,
+        s: &mut Style,
+        keyframes: &Keyframes,
+        env: Env,
+        start: Option<&Style>,
+    ) {
         self.seen.insert(id);
         let now = self.now;
         let target = Vals::of(s);
@@ -385,7 +403,7 @@ impl Animator {
         // ── transition ──
         if !s.transitions.is_empty() || self.trans.contains_key(&id) {
             let e = self.trans.entry(id).or_insert(NodeTrans {
-                target,
+                target: start.map_or(target, Vals::of),
                 running: [None; PROPS],
             });
             if e.target != target {

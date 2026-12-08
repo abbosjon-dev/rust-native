@@ -229,8 +229,27 @@ impl Builder<'_> {
         if let Some(anim) = self.anim
             && style.display != Display::None
         {
-            anim.borrow_mut()
-                .apply(id, &mut style, &self.sheet.keyframes, self.env_at(id));
+            // `@starting-style`: birinchi paydo bo'lganda o'tish shu uslubdan boshlanadi.
+            let start = (self.sheet.has_starting()
+                && !style.transitions.is_empty()
+                && anim.borrow().is_new(id))
+            .then(|| self.sheet.starting(self.state, id))
+            .flatten()
+            .map(|decls| {
+                let inline: Vec<(String, String)> = self
+                    .dom
+                    .inline_styles(id)
+                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                    .unwrap_or_default();
+                compute(self.dom.tag(id), &decls, &inline, parent, self.env_at(id))
+            });
+            anim.borrow_mut().apply_from(
+                id,
+                &mut style,
+                &self.sheet.keyframes,
+                self.env_at(id),
+                start.as_ref(),
+            );
         }
         if style.display != Display::None
             && let Some(ops) = &style.counters

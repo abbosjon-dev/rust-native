@@ -163,6 +163,8 @@ struct Rule {
     container: Option<std::rc::Rc<(Option<String>, String)>>,
     /// `@scope (ildiz) to (chegara)` ichidagi qoida.
     scope: Option<std::rc::Rc<Scope>>,
+    /// `@starting-style` ichidagi qoida (faqat element paydo bo'lgan kadrda).
+    starting: bool,
 }
 
 /// `@scope`: ildiz selektorlari va ixtiyoriy pastki chegara.
@@ -192,6 +194,10 @@ pub struct Sheet {
     cur_container: Option<std::rc::Rc<(Option<String>, String)>>,
     /// Parse paytida joriy `@scope`.
     cur_scope: Option<std::rc::Rc<Scope>>,
+    /// Parse paytida `@starting-style` ichida.
+    cur_starting: bool,
+    /// Kamida bitta `@starting-style` qoidasi bor.
+    has_starting: bool,
     /// Kamida bitta `@container` qoidasi bor.
     containers: bool,
 }
@@ -276,6 +282,12 @@ impl Sheet {
                     self.containers = true;
                     self.parse_rules(body, media, layer);
                     self.cur_container = saved;
+                } else if at.trim() == "starting-style" {
+                    let saved = self.cur_starting;
+                    self.cur_starting = true;
+                    self.has_starting = true;
+                    self.parse_rules(body, media, layer);
+                    self.cur_starting = saved;
                 } else if let Some(q) = at.strip_prefix("scope") {
                     let saved = self.cur_scope.clone();
                     if let Some(sc) = scope_prelude(q) {
@@ -405,6 +417,7 @@ impl Sheet {
                 decls: decls.clone(),
                 container: self.cur_container.clone(),
                 scope: self.cur_scope.clone(),
+                starting: self.cur_starting,
             });
         }
     }
@@ -421,6 +434,32 @@ impl Sheet {
 
     /// Elementga mos e'lonlar, kaskad tartibida (oxirgisi g'olib).
     pub fn matching(&self, st: &State, id: NodeId, pseudo: Option<&str>) -> Vec<Decl> {
+        self.matching_with(st, id, pseudo, false)
+    }
+
+    /// `@starting-style` qoidalari bormi.
+    pub fn has_starting(&self) -> bool {
+        self.has_starting
+    }
+
+    /// Elementga mos `@starting-style` qoidasi bo'lsa — boshlang'ich e'lonlar
+    /// (oddiy qoidalar bilan birga kaskadlangan).
+    pub fn starting(&self, st: &State, id: NodeId) -> Option<Vec<Decl>> {
+        let any = self.rules.iter().any(|r| {
+            r.starting
+                && r.selector.pseudo_element.is_none()
+                && matches_selector(st, id, &r.selector)
+        });
+        any.then(|| self.matching_with(st, id, None, true))
+    }
+
+    fn matching_with(
+        &self,
+        st: &State,
+        id: NodeId,
+        pseudo: Option<&str>,
+        starting: bool,
+    ) -> Vec<Decl> {
         let dom = st.dom;
         let mut candidates: Vec<usize> = self.other.clone();
         if let Some(t) = self.by_tag.get(dom.tag(id)) {
@@ -439,6 +478,7 @@ impl Sheet {
             .into_iter()
             .map(|i| &self.rules[i])
             .filter(|r| r.selector.pseudo_element.as_deref() == pseudo)
+            .filter(|r| !r.starting || starting)
             .filter(|r| {
                 r.container
                     .as_deref()
