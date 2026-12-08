@@ -673,3 +673,53 @@ fn caret_blinks_and_rests_while_typing() {
         assert!(!b.is_dirty());
     }
 }
+
+#[test]
+fn keyboard_and_smooth_scrolling() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    for i in 1..=30 {
+        add(&h, &format!("Vazifa {i}"));
+    }
+    h.settle();
+    let html = b.find_by_tag("html").expect("html");
+    // Fokusni matn maydonidan olamiz: chetdagi bo'sh joyni bosish.
+    h.click_at(3.0, 300.0);
+    assert_ne!(b.focused().map(|f| b.value_of(f)), Some(String::new()));
+    b.key("ArrowDown", None, false, false);
+    h.render();
+    assert_eq!(b.scroll_of(html), 40.0);
+    b.key(" ", None, false, false);
+    h.render();
+    let page = b.scroll_of(html) - 40.0;
+    assert!(page > 300.0, "bo'shliq — bir sahifa: {page}");
+    b.key("End", None, false, false);
+    h.render();
+    let bottom = b.scroll_of(html);
+    assert!(bottom > 40.0 + page);
+    b.key(" ", None, true, false);
+    h.render();
+    assert!(
+        (b.scroll_of(html) - (bottom - page)).abs() < 0.5,
+        "Shift+bo'shliq — yuqoriga"
+    );
+    b.key("Home", None, false, false);
+    h.render();
+    assert_eq!(b.scroll_of(html), 0.0);
+    // Silliq: siljish bir necha kadrda maqsadga yetadi.
+    b.set_smooth_scroll(true);
+    b.key("PageDown", None, false, false);
+    assert!(b.is_animating());
+    h.advance(16);
+    h.render();
+    let mid = b.scroll_of(html);
+    assert!(mid > 0.0 && mid < page, "yarim yo'lda: {mid}");
+    h.settle();
+    assert!((b.scroll_of(html) - page).abs() < 0.01);
+    assert!(!b.is_animating());
+    // G'ildirak qadamlari qo'shiladi (maqsad bo'yicha).
+    b.wheel(200.0, 400.0, 60.0);
+    b.wheel(200.0, 400.0, 60.0);
+    h.settle();
+    assert!((b.scroll_of(html) - (page + 120.0)).abs() < 0.01);
+}

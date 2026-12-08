@@ -157,6 +157,10 @@ struct St {
     tooltip: Option<(NodeId, u64, bool)>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
     tip_suppressed: Option<NodeId>,
+    /// Silliq aylantirish: har bir element uchun maqsad siljish va oxirgi qadam vaqti.
+    smooth_scroll: bool,
+    scroll_goal: HashMap<NodeId, f32>,
+    scroll_step_at: u64,
     /// Hujjat sarlavhasi va oynaga hali yuborilmagani.
     title: String,
     title_pending: bool,
@@ -299,6 +303,9 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 tooltip: None,
                 tip_suppressed: None,
+                smooth_scroll: false,
+                scroll_goal: HashMap::new(),
+                scroll_step_at: 0,
                 title: String::new(),
                 title_pending: false,
                 follow_key: None,
@@ -324,7 +331,19 @@ impl NativeBackend {
 
     /// Animatsiya davom etyapti — keyingi kadr kerak.
     pub fn is_animating(&self) -> bool {
-        self.st.borrow().animating
+        let st = self.st.borrow();
+        st.animating || !st.scroll_goal.is_empty()
+    }
+
+    /// G'ildirak va klaviatura aylantirishi silliq (animatsiyali) bo'lsinmi.
+    /// Oynada yoqilgan; `Headless` da sukut bo'yicha o'chiq (siljish darhol).
+    pub fn set_smooth_scroll(&self, on: bool) {
+        let mut st = self.st.borrow_mut();
+        st.smooth_scroll = on;
+        if !on {
+            let goals: Vec<_> = st.scroll_goal.drain().collect();
+            st.scroll.extend(goals);
+        }
     }
 
     pub fn logs(&self) -> Vec<(LogLevel, String)> {
@@ -366,6 +385,7 @@ impl NativeBackend {
     pub fn render(&self, fonts: &Fonts) -> Canvas {
         let mut st = self.st.borrow_mut();
         let st = &mut *st;
+        Self::step_scroll(st);
         let (vw, vh) = st.viewport;
         let media = (st.dark, vw as u32);
         if st.sheet_media != Some(media) {
@@ -620,6 +640,7 @@ impl NativeBackend {
         {
             let mut st = self.st.borrow_mut();
             if let Some((node, y0, off0, ratio)) = st.scrollbar_drag {
+                st.scroll_goal.remove(&node);
                 let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
                 st.scroll
                     .insert(node, (off0 + (y - y0) * ratio).clamp(0.0, max));
@@ -916,10 +937,86 @@ impl NativeBackend {
             })
         });
         let node = scrollable.unwrap_or(st.html);
+        drop(st);
+        self.scroll_node(node, dy, None);
+    }
+
+    /// Elementni `dy` ga yoki (`to` berilsa) aniq siljishga aylantiradi.
+    fn scroll_node(&self, node: NodeId, dy: f32, to: Option<f32>) {
+        let mut st = self.st.borrow_mut();
         let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
-        let off = st.scroll.entry(node).or_insert(0.0);
-        *off = (*off + dy).clamp(0.0, max);
+        let off = st.scroll.get(&node).copied().unwrap_or(0.0);
+        if st.smooth_scroll {
+            if st.scroll_goal.is_empty() {
+                st.scroll_step_at = st.now;
+            }
+            let from = st.scroll_goal.get(&node).copied().unwrap_or(off);
+            let goal = to.unwrap_or(from + dy).clamp(0.0, max);
+            if (goal - off).abs() < 0.5 {
+                st.scroll_goal.remove(&node);
+            } else {
+                st.scroll_goal.insert(node, goal);
+            }
+        } else {
+            st.scroll
+                .insert(node, to.unwrap_or(off + dy).clamp(0.0, max));
+        }
         st.dirty = true;
+    }
+
+    /// Element tugmalarni o'zi ishlatadimi (`keydown` tinglovchisi bor) — unda
+    /// strelkalar/Home/End sahifani aylantirmaydi (masalan, yorliqlar, tartiblash).
+    fn handles_keys(&self, target: NodeId) -> bool {
+        let st = self.st.borrow();
+        target != st.body
+            && st
+                .dom
+                .node(target)
+                .listeners
+                .iter()
+                .any(|(e, _)| e == "keydown")
+    }
+
+    /// Klaviatura bilan aylantirish: fokusdagi elementning aylanuvchi ota-elementi
+    /// (bo'lmasa — hujjat).
+    fn scroll_key(&self, dy: f32, to: Option<f32>) {
+        let node = {
+            let st = self.st.borrow();
+            st.focus
+                .and_then(|f| {
+                    ancestors(&st.dom, f).into_iter().find(|n| {
+                        *n != st.html && st.extents.get(n).is_some_and(|(c, v)| *c > *v + 0.5)
+                    })
+                })
+                .unwrap_or(st.html)
+        };
+        self.scroll_node(node, dy, to);
+    }
+
+    /// Silliq aylantirish: siljishlarni maqsadga yaqinlashtiradi (eksponensial).
+    fn step_scroll(st: &mut St) {
+        if st.scroll_goal.is_empty() {
+            return;
+        }
+        let dt = st.now.saturating_sub(st.scroll_step_at).min(100) as f32;
+        st.scroll_step_at = st.now;
+        let keep = (-dt / 55.0).exp();
+        let goals: Vec<(NodeId, f32)> = st.scroll_goal.iter().map(|(n, g)| (*n, *g)).collect();
+        for (node, goal) in goals {
+            // Kontent qisqargan bo'lsa, maqsad ham chegaraga tushadi.
+            let max = st
+                .extents
+                .get(&node)
+                .map_or(goal, |(c, v)| (c - v).max(0.0));
+            let goal = goal.min(max);
+            let off = st.scroll.get(&node).copied().unwrap_or(0.0);
+            let mut next = goal + (off - goal) * keep;
+            if (next - goal).abs() < 0.5 {
+                next = goal;
+                st.scroll_goal.remove(&node);
+            }
+            st.scroll.insert(node, next);
+        }
     }
 
     /// Bosish + brauzerning standart harakati (label → boshqaruv elementi, checkbox).
@@ -1236,18 +1333,22 @@ impl NativeBackend {
             "ArrowDown" | "ArrowUp" if kind == "select" => {
                 self.select_step(target, if key == "ArrowDown" { 1 } else { -1 });
             }
-            "PageDown" | "PageUp" if !editable => {
+            "PageDown" | "PageUp" | " " | "ArrowDown" | "ArrowUp" | "Home" | "End"
+                if !editable
+                    && !matches!(kind.as_str(), "select" | "range")
+                    && (key.starts_with("Page") || !self.handles_keys(target)) =>
+            {
                 let vh = self.st.borrow().viewport.1;
-                let (x, y) = (0.0, 0.0);
-                self.wheel(
-                    x,
-                    y,
-                    if key == "PageDown" {
-                        vh * 0.9
-                    } else {
-                        -vh * 0.9
-                    },
-                );
+                let page = vh * 0.9;
+                match key {
+                    "PageDown" => self.scroll_key(page, None),
+                    "PageUp" => self.scroll_key(-page, None),
+                    " " => self.scroll_key(if shift { -page } else { page }, None),
+                    "ArrowDown" => self.scroll_key(40.0, None),
+                    "ArrowUp" => self.scroll_key(-40.0, None),
+                    "Home" => self.scroll_key(0.0, Some(0.0)),
+                    _ => self.scroll_key(0.0, Some(f32::MAX)),
+                }
             }
             _ => {
                 if editable
@@ -2773,6 +2874,7 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
         )
     })?;
     let backend = NativeBackend::new(&opts);
+    backend.set_smooth_scroll(std::env::var_os("NUR_NO_SMOOTH").is_none());
     mount(&backend, app);
     let k = backend.scale();
     let (w, h) = (

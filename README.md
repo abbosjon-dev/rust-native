@@ -551,6 +551,11 @@ Hammasini belgilash (o'ngda qisqa tugmalari). Belgilash bo'lmasa yoki parol mayd
 kesish/nusxalash o'chirilgan; belgilangan joydan tashqarida bosilsa kursor o'sha yerga
 o'tadi. Menyu klaviatura bilan ham boshqariladi (↑/↓, Enter, Escape).
 
+Aylantirish silliq (g'ildirak qadamlari qo'shilib, ~55 ms da so'nadi; `NUR_NO_SMOOTH=1`
+o'chiradi). Klaviatura: ↑/↓ — 40 px, Bo'shliq / Shift+Bo'shliq va PageDown/PageUp —
+sahifa, Home/End — boshi/oxiri (fokus matn maydonida emas va element tugmalarni o'zi
+ishlatmasa — masalan, yorliqlar yoki tartiblash tutqichi).
+
 `title` atributli element (masalan, `IconButton::tooltip`) ustida sichqoncha ~600 ms
 tursa, ostida kichik maslahat yorlig'i chiqadi (joy bo'lmasa — ustida, oyna ichida
 qoladi; qorong'i mavzuda och rangli). Chiqib ketish, g'ildirak yoki bosish uni
