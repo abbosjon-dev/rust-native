@@ -553,6 +553,7 @@ KDE `kdeglobals` (`ColorScheme=…Dark`) yoki GNOME `gsettings … color-scheme`
 `fill`/`stroke`) o'zimizning rasterlagich bilan 16–128 px'ga chiziladi va X11'da
 `_NET_WM_ICON` sifatida beriladi (Vazifa web favicon'ining o'zini ishlatadi).
 
+`mix-blend-mode`: multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion — element avlodlari bilan orqa fonga aralashadi.
 `backdrop-filter: blur() saturate()` (dialog orqa foni, appbar "muzli oyna"si)
 native'da ham chiziladi: katta xiralik 2× yoki 4× kichraytirilgan holda
 hisoblanib, bilinear kattalashtiriladi. `position: sticky` ishlaydi: element eng

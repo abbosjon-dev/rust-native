@@ -1028,6 +1028,8 @@ pub struct Style {
     pub in_list: bool,
     /// `filter`: rang matritsasi (3×4, sRGB 0..1) va shaffoflik ko'paytuvchisi.
     pub filter: Option<Filter>,
+    /// `mix-blend-mode` (0 — normal; raqamlar [`crate::raster::Canvas::blend_mode`] da).
+    pub blend: u8,
     /// `clip-path`: element (bolalari bilan) shu shakl ichida chiziladi.
     pub clip_path: Option<std::rc::Rc<ClipShape>>,
     /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
@@ -1194,6 +1196,7 @@ impl Style {
             break_all: false,
             tab_size: 8,
             align_last: 0,
+            blend: 0,
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1593,7 +1596,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 175] = [
+const PROPERTIES: [&str; 176] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1710,6 +1713,7 @@ const PROPERTIES: [&str; 175] = [
     "max-width",
     "min-height",
     "min-width",
+    "mix-blend-mode",
     "object-fit",
     "object-position",
     "opacity",
@@ -2302,6 +2306,22 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.lh_factor = lh_factor(v);
         }
         "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
+        "mix-blend-mode" => {
+            s.blend = match v {
+                "multiply" => 1,
+                "screen" => 2,
+                "overlay" => 3,
+                "darken" => 4,
+                "lighten" => 5,
+                "color-dodge" => 6,
+                "color-burn" => 7,
+                "hard-light" => 8,
+                "soft-light" => 9,
+                "difference" => 10,
+                "exclusion" => 11,
+                _ => 0,
+            };
+        }
         "text-wrap" | "text-wrap-mode" | "text-wrap-style" => {
             for t in v.split_whitespace() {
                 match t {

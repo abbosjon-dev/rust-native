@@ -1324,6 +1324,41 @@ impl Painter<'_> {
         layers: &mut Vec<Layer<'b>>,
         is_root: bool,
     ) {
+        // `mix-blend-mode`: element (avlodlari bilan) chizilgach, orqa fon bilan aralashadi.
+        // Alohida qatlam bo'ladigan element — o'z qatlamida (is_root bilan) aralashadi.
+        let st = &b.style;
+        let layered = !is_root
+            && (st.position != Position::Static
+                || st.opacity < 0.997
+                || st.scale != (1.0, 1.0)
+                || st.rotate != 0.0
+                || st.skew != (0.0, 0.0));
+        if b.style.blend != 0 && !layered {
+            let area = clip.intersect(self.canvas.full());
+            if !area.is_empty() {
+                let before = self.canvas.copy_rect(area);
+                let mode = b.style.blend;
+                self.paint_tree_filtered(b, lx, ly, px, py, clip, opacity, layers, is_root);
+                self.canvas.blend_mode(area, &before, mode);
+                return;
+            }
+        }
+        self.paint_tree_filtered(b, lx, ly, px, py, clip, opacity, layers, is_root);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_tree_filtered<'b>(
+        &mut self,
+        b: &'b LBox,
+        lx: f32,
+        ly: f32,
+        px: f32,
+        py: f32,
+        clip: Clip,
+        opacity: f32,
+        layers: &mut Vec<Layer<'b>>,
+        is_root: bool,
+    ) {
         // `filter`: element (avlodlari bilan) chizgan piksellarga keyin qo'llanadi.
         let filtered = b.style.filter.filter(|_| {
             is_root || b.style.position == Position::Static && b.style.opacity >= 0.997

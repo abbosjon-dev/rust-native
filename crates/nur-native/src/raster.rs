@@ -1033,6 +1033,85 @@ impl Canvas {
         out
     }
 
+    /// `mix-blend-mode`: `area` da yangi chizilgan piksellarni (`before` — shu
+    /// sohaning oldingi nusxasi) orqa fon bilan aralashtirish rejimida birlashtiradi.
+    /// 1 multiply, 2 screen, 3 overlay, 4 darken, 5 lighten, 6 color-dodge,
+    /// 7 color-burn, 8 hard-light, 9 soft-light, 10 difference, 11 exclusion.
+    pub fn blend_mode(&mut self, area: Clip, before: &[u32], mode: u8) {
+        let aw = (area.x1 - area.x0).max(0) as usize;
+        let f = |b: f32, s: f32| -> f32 {
+            match mode {
+                1 => b * s,
+                2 => b + s - b * s,
+                3 => {
+                    if b <= 0.5 {
+                        2.0 * b * s
+                    } else {
+                        1.0 - 2.0 * (1.0 - b) * (1.0 - s)
+                    }
+                }
+                4 => b.min(s),
+                5 => b.max(s),
+                6 => {
+                    if b <= 0.0 {
+                        0.0
+                    } else if s >= 1.0 {
+                        1.0
+                    } else {
+                        (b / (1.0 - s)).min(1.0)
+                    }
+                }
+                7 => {
+                    if b >= 1.0 {
+                        1.0
+                    } else if s <= 0.0 {
+                        0.0
+                    } else {
+                        1.0 - ((1.0 - b) / s).min(1.0)
+                    }
+                }
+                8 => {
+                    if s <= 0.5 {
+                        2.0 * b * s
+                    } else {
+                        1.0 - 2.0 * (1.0 - b) * (1.0 - s)
+                    }
+                }
+                9 => {
+                    if s <= 0.5 {
+                        b - (1.0 - 2.0 * s) * b * (1.0 - b)
+                    } else {
+                        let d = if b <= 0.25 {
+                            ((16.0 * b - 12.0) * b + 4.0) * b
+                        } else {
+                            b.sqrt()
+                        };
+                        b + (2.0 * s - 1.0) * (d - b)
+                    }
+                }
+                10 => (b - s).abs(),
+                11 => b + s - 2.0 * b * s,
+                _ => s,
+            }
+        };
+        for y in area.y0.max(0)..area.y1.min(self.h as i32) {
+            for x in area.x0.max(0)..area.x1.min(self.w as i32) {
+                let i = y as usize * self.w + x as usize;
+                let o = before[(y - area.y0) as usize * aw + (x - area.x0) as usize];
+                let n = self.px[i];
+                if n == o {
+                    continue;
+                }
+                let ch = |sh: u32| {
+                    let b = ((o >> sh) & 255) as f32 / 255.0;
+                    let s = ((n >> sh) & 255) as f32 / 255.0;
+                    ((f(b, s).clamp(0.0, 1.0) * 255.0).round() as u32) << sh
+                };
+                self.px[i] = ch(16) | ch(8) | ch(0);
+            }
+        }
+    }
+
     /// `backdrop-filter: blur()`: `area` ichidagi piksellarni xiralashtiradi
     /// (uch marta box blur — Gaussga yaqin; `sigma` — piksellarda). Katta
     /// xiralikda yarim o'lchamda hisoblanib, bilinear kattalashtiriladi.
