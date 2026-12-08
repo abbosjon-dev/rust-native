@@ -576,6 +576,8 @@ belgilanganda `accent-color` foni va oq belgi/nuqta); `accent-color` slayderga h
 (`blur()`/`drop-shadow()` hozircha e'tiborsiz).
 Ro'yxatlar: `<ul>` — `•` (ichma-ich — `◦`), `<ol>` — `1.` (`start`, `<li value>`),
 `list-style(-type)`: `none / disc / circle / square / decimal`; marker birinchi qator tayanch chizig'ida.
+`border-style: dashed / dotted` (bir xil qalinlikdagi ramka; yumaloq burchaklarda ham) va
+foizli `border-radius` (`50%` — doira, qutining kichik tomonidan).
 `-webkit-line-clamp: N` — N qatordan keyin `…` bilan kesiladi; `aspect-ratio` (`16 / 9`) —
 balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
 `display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),

@@ -610,6 +610,14 @@ pub fn layout(
     b.content_bottom = oy + natural;
     let h = explicit_h.unwrap_or(natural + iv);
     b.h = clamp(h, min_h, max_h).max(iv);
+    // `border-radius: 50%` — endi o'lcham ma'lum.
+    if s.radius_pct.iter().any(|p| *p != 0.0) {
+        let side = b.w.min(b.h);
+        let st = Rc::make_mut(&mut b.style);
+        for i in 0..4 {
+            st.radius[i] = s.radius_px[i] + s.radius_pct[i] * side;
+        }
+    }
 }
 
 fn layout_block(

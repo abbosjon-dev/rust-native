@@ -1131,7 +1131,10 @@ impl Painter<'_> {
         }
         // Chegara: tashqi va ichki yumaloq to'rtburchak orasi.
         let bw = s.border;
-        if bw.iter().any(|v| *v > 0.0) && s.border_color.is_visible() {
+        let uniform = bw.iter().all(|v| (v - bw[0]).abs() < 0.01);
+        if s.border_style != 0 && uniform && bw[0] > 0.0 && s.border_color.is_visible() {
+            self.paint_dashes(x, y, w, h, bw[0], s, clip, opacity);
+        } else if bw.iter().any(|v| *v > 0.0) && s.border_color.is_visible() {
             let mut p = Path::new();
             self.rrect(&mut p, x, y, w, h, s.radius, false);
             let inner_r = [
@@ -1222,6 +1225,90 @@ impl Painter<'_> {
             self.canvas.fill_path(&p, bs.bg.with_alpha(opacity), clip);
             i = j + 1;
         }
+    }
+
+    /// `border-style: dashed / dotted` (bir xil qalinlikdagi ramka): o'rta chiziq bo'ylab
+    /// teng bo'laklar — chiziqchalar (3w + 3w) yoki doiracha nuqtalar (har 2w da).
+    #[allow(clippy::too_many_arguments)]
+    fn paint_dashes(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        bw: f32,
+        s: &Style,
+        clip: Clip,
+        opacity: f32,
+    ) {
+        let k = self.km();
+        let half = bw / 2.0;
+        let (x0, y0, x1, y1) = (x + half, y + half, x + w - half, y + h - half);
+        let max_r = ((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
+        let r = s.radius.map(|r| (r - half).clamp(0.0, max_r));
+        // Perimetr (soat yo'nalishida, chap-yuqori burchak yoyidan keyin boshlanadi).
+        let mut pts: Vec<Point> = Vec::new();
+        let corner = |pts: &mut Vec<Point>, cx: f32, cy: f32, r: f32, a0: f32| {
+            let n = if r > 0.0 { 8 } else { 0 };
+            for i in 0..=n {
+                let a = (a0 + 90.0 * i as f32 / n.max(1) as f32).to_radians();
+                pts.push(point(self.dx(cx + r * a.cos()), self.dy(cy + r * a.sin())));
+            }
+        };
+        corner(&mut pts, x1 - r[1], y0 + r[1], r[1], -90.0);
+        corner(&mut pts, x1 - r[2], y1 - r[2], r[2], 0.0);
+        corner(&mut pts, x0 + r[3], y1 - r[3], r[3], 90.0);
+        corner(&mut pts, x0 + r[0], y0 + r[0], r[0], 180.0);
+        pts.push(point(self.dx(x0 + r[0]), self.dy(y0)));
+        pts.push(pts[0]);
+        let seg: Vec<f32> = pts
+            .windows(2)
+            .map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y))
+            .collect();
+        let total: f32 = seg.iter().sum();
+        if total <= 0.0 {
+            return;
+        }
+        // Masofa bo'yicha perimetrdagi nuqta.
+        let at = |d: f32| -> Point {
+            let mut d = d.rem_euclid(total);
+            for (i, l) in seg.iter().enumerate() {
+                if d <= *l || i + 1 == seg.len() {
+                    let t = if *l > 0.0 { d / l } else { 0.0 };
+                    let (a, b) = (pts[i], pts[i + 1]);
+                    return point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                }
+                d -= l;
+            }
+            pts[0]
+        };
+        let color = s.border_color.with_alpha(opacity);
+        let wpx = bw * k;
+        let mut path = Path::new();
+        if s.border_style == 2 {
+            let n = (total / (2.0 * wpx)).round().max(1.0) as usize;
+            let step = total / n as f32;
+            for i in 0..n {
+                let c = at(i as f32 * step);
+                path.circle(c.x, c.y, wpx / 2.0);
+            }
+        } else {
+            let period = (6.0 * wpx).max(6.0 * k);
+            let n = (total / period).round().max(1.0) as usize;
+            let step = total / n as f32;
+            let mut dashes = Vec::new();
+            for i in 0..n {
+                let (a, b) = (i as f32 * step, i as f32 * step + step / 2.0);
+                // Yoy ustida ham egilsin: chiziqcha bir necha nuqtadan.
+                dashes.push(
+                    (0..=4)
+                        .map(|j| at(a + (b - a) * j as f32 / 4.0))
+                        .collect::<Vec<_>>(),
+                );
+            }
+            path = stroke(&dashes, wpx);
+        }
+        self.canvas.fill_path(&path, color, clip);
     }
 
     /// Ro'yxat markeri: kontent chap chetidan tashqarida, birinchi qator tayanch chizig'ida.

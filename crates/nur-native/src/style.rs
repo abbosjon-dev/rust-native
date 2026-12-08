@@ -295,6 +295,32 @@ fn filter(v: &str) -> Option<([f32; 12], f32)> {
     any.then_some((m, alpha))
 }
 
+fn set_radius(s: &mut Style, i: usize, l: Len) {
+    match l {
+        Len::Val { px, pct } => {
+            s.radius[i] = px;
+            s.radius_px[i] = px;
+            s.radius_pct[i] = pct;
+        }
+        Len::Auto => {
+            s.radius[i] = 0.0;
+            s.radius_px[i] = 0.0;
+            s.radius_pct[i] = 0.0;
+        }
+    }
+}
+
+fn border_style(v: &str) -> u8 {
+    v.split_whitespace()
+        .find_map(|t| match t {
+            "dashed" => Some(1),
+            "dotted" => Some(2),
+            "solid" | "double" | "groove" | "ridge" | "inset" | "outset" => Some(0),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
 /// `grid-column` qiymati: (boshlanish chizig'i, tugash chizig'i, span); 0 — avtomatik.
 fn grid_line(v: &str) -> (i16, i16, u16) {
     let side = |v: &str| -> (i16, u16) {
@@ -427,6 +453,12 @@ pub struct Style {
     pub appearance_none: bool,
     /// `list-style-type`: 0 — none, 1 — disc, 2 — circle, 3 — square, 4 — decimal (meros qilinadi).
     pub list_style: u8,
+    /// `border-style`: 0 — solid, 1 — dashed, 2 — dotted.
+    pub border_style: u8,
+    /// `border-radius` foizlarda (0..1, qutining kichik tomonidan) — layout'da px'ga aylanadi.
+    pub radius_pct: [f32; 4],
+    /// `radius_pct` bilan birga: CSS'dagi px qismi (`calc(50% + 2px)` kabi).
+    pub radius_px: [f32; 4],
     /// `ul`/`ol` ichidamiz (ichma-ich ro'yxat markeri uchun; meros qilinadi).
     pub in_list: bool,
     /// `filter`: rang matritsasi (3×4, sRGB 0..1) va shaffoflik ko'paytuvchisi.
@@ -560,6 +592,9 @@ impl Style {
             caret: None,
             appearance_none: false,
             list_style: 1,
+            border_style: 0,
+            radius_pct: [0.0; 4],
+            radius_px: [0.0; 4],
             in_list: false,
             filter: None,
             no_select: false,
@@ -960,7 +995,9 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             let (w, c) = border(v, s.color, fs, env);
             s.border = [w; 4];
             s.border_color = c;
+            s.border_style = border_style(v);
         }
+        "border-style" => s.border_style = border_style(v),
         "border-top" | "border-right" | "border-bottom" | "border-left" => {
             let (w, c) = border(v, s.color, fs, env);
             let i = ["border-top", "border-right", "border-bottom", "border-left"]
@@ -982,12 +1019,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             let first = v.split('/').next().unwrap_or(v);
             let r = sides(first, |x| len(x));
             // CSS tartibi: chap-yuqori, o'ng-yuqori, o'ng-past, chap-past.
-            s.radius = [r[0], r[1], r[2], r[3]].map(|l| l.or0(0.0));
+            for (i, l) in r.into_iter().enumerate() {
+                set_radius(s, i, l);
+            }
         }
-        "border-top-left-radius" => s.radius[0] = len(v).or0(0.0),
-        "border-top-right-radius" => s.radius[1] = len(v).or0(0.0),
-        "border-bottom-right-radius" => s.radius[2] = len(v).or0(0.0),
-        "border-bottom-left-radius" => s.radius[3] = len(v).or0(0.0),
+        "border-top-left-radius" => set_radius(s, 0, len(v)),
+        "border-top-right-radius" => set_radius(s, 1, len(v)),
+        "border-bottom-right-radius" => set_radius(s, 2, len(v)),
+        "border-bottom-left-radius" => set_radius(s, 3, len(v)),
         "background" => background(s, v, env),
         "background-color" => {
             if let Some(c) = parse_color(v, s.color) {
