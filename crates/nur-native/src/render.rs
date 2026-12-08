@@ -388,7 +388,7 @@ impl Builder<'_> {
         if matches!(content, "none" | "normal") {
             return None;
         }
-        let text = content.trim_matches(|c| c == '"' || c == '\'').to_owned();
+        let text = content_text(self.dom, id, content);
         let mut style = compute("span", &decls, &[], parent, self.env);
         if style.display == Display::None {
             return None;
@@ -595,6 +595,76 @@ fn meter_control(dom: &Dom, id: NodeId) -> Control {
         }),
         color: Some(color),
     }
+}
+
+/// `content` qiymati: satrlar (`"\2022 "` kabi escape'lar bilan), `attr(x)`,
+/// `open-quote`/`close-quote`; `counter()`, `url()` — bo'sh.
+fn content_text(dom: &Dom, id: NodeId, v: &str) -> String {
+    let mut out = String::new();
+    let b: Vec<char> = v.chars().collect();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == '"' || c == '\'' {
+            i += 1;
+            while i < b.len() && b[i] != c {
+                if b[i] == '\\' && i + 1 < b.len() {
+                    i += 1;
+                    let hex: String = b[i..]
+                        .iter()
+                        .take(6)
+                        .take_while(|h| h.is_ascii_hexdigit())
+                        .collect();
+                    if hex.is_empty() {
+                        out.push(b[i]);
+                        i += 1;
+                    } else {
+                        if let Some(ch) =
+                            u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                        {
+                            out.push(ch);
+                        }
+                        i += hex.len();
+                        // Escape'dan keyingi bitta bo'shliq — uning qismi.
+                        if b.get(i) == Some(&' ') {
+                            i += 1;
+                        }
+                    }
+                    continue;
+                }
+                out.push(b[i]);
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Funksiya yoki kalit so'z.
+        let start = i;
+        while i < b.len() && !b[i].is_whitespace() && b[i] != '(' {
+            i += 1;
+        }
+        let word: String = b[start..i].iter().collect();
+        let mut arg = String::new();
+        if b.get(i) == Some(&'(') {
+            i += 1;
+            while i < b.len() && b[i] != ')' {
+                arg.push(b[i]);
+                i += 1;
+            }
+            i += 1;
+        }
+        match word.as_str() {
+            "attr" => out.push_str(dom.attr(id, arg.trim()).unwrap_or("")),
+            "open-quote" => out.push('“'),
+            "close-quote" => out.push('”'),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `text-transform: capitalize`: har so'zning birinchi harfi katta.

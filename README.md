@@ -594,6 +594,7 @@ istalgan sondagi to'xtash, ikki o'rinli to'xtash (`red 0 25%`), o'rinsizlari ten
 `transform-origin` (`top left`, `100% 100%`, px), alohida `translate: x y`, `scale: x [y]`, `rotate: 45deg` xossalari.
 Ramka: har tomon rangi (`border-color: a b c d`, `border-left-color`, `border-top-width`…) — tomonlar burchak
 diagonali bo'yicha ajraladi, radius bilan ham.
+`::before`/`::after` `content`: bir nechta satr, `"\2022 "` kabi escape'lar, `attr(data-x)`, `open-quote`/`close-quote`.
 Fon rasmi: `background-image: url(rasm.png | .jpg | data:…;base64,…)`, `background-size: cover | contain | <px>`,
 `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x/y`) — plitkalar quti ichida, radius bilan kesiladi.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
