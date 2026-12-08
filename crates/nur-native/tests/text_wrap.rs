@@ -121,3 +121,35 @@ fn tab_size() {
     let (a, b) = (x_of("pre { tab-size: 2 }"), x_of("pre { tab-size: 8 }"));
     assert!(b > a * 2.0, "{a} {b}");
 }
+
+#[test]
+fn small_caps() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 200), || {
+        el("div")
+            .child(
+                el("p")
+                    .style("font-variant", "small-caps")
+                    .style("font-size", "20px")
+                    .child("Salom dunyo"),
+            )
+            .child(
+                el("p")
+                    .style("font-variant-caps", "all-small-caps")
+                    .style("font-size", "20px")
+                    .child("Ab"),
+            )
+    }) else {
+        return;
+    };
+    h.settle();
+    let rects = h.backend.text_rects();
+    let texts: Vec<&str> = rects.iter().map(|(s, _)| s.trim()).collect();
+    assert!(
+        texts.contains(&"S") && texts.contains(&"ALOM DUNYO"),
+        "{texts:?}"
+    );
+    assert!(texts.contains(&"AB"), "{texts:?}");
+    let w = |t: &str| rects.iter().find(|(s, _)| s.trim() == t).unwrap().1.w;
+    // "AB" kichraytirilgan: oddiy "S"dan bitta harf kengligi kichikroq.
+    assert!(w("AB") / 2.0 < w("S"), "{} {}", w("AB"), w("S"));
+}

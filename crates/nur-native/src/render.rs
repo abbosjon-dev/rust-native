@@ -71,6 +71,7 @@ fn anonymous(parent: &Style) -> Style {
         deco: parent.deco,
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
+        small_caps: parent.small_caps,
         list_inside: parent.list_inside,
         bar_colors: parent.bar_colors,
         thin_scrollbar: parent.thin_scrollbar,
@@ -592,7 +593,11 @@ impl Builder<'_> {
                     3 => capitalize(t),
                     _ => t.to_owned(),
                 };
-                out.push(Item::Text(Run::new(text, style.clone())));
+                if style.small_caps != 0 {
+                    small_caps(&text, style, &mut out);
+                } else {
+                    out.push(Item::Text(Run::new(text, style.clone())));
+                }
             } else {
                 out.extend(self.element(c, style));
             }
@@ -3920,6 +3925,37 @@ pub fn paint_calendar(
             blob(&mut p, r, 10.0, accent.with_alpha(0.1));
         }
         centered(&mut p, label, r, &text_style(14.0, 600, accent));
+    }
+}
+
+/// `font-variant-caps: small-caps`: kichik harflar — kichraytirilgan bosh harflar
+/// (`all-small-caps` — barcha harflar).
+fn small_caps(text: &str, style: &Rc<Style>, out: &mut Vec<Item>) {
+    let small = Rc::new(Style {
+        font_size: style.font_size * 0.8,
+        ..(**style).clone()
+    });
+    let all = style.small_caps == 2;
+    let mut cur = String::new();
+    let mut cur_small = false;
+    for ch in text.chars() {
+        let is_small = ch.is_lowercase() || (all && ch.is_uppercase());
+        // Bo'shliqlar oldingi bo'lakda qoladi.
+        let is_small = if ch.is_alphabetic() {
+            is_small
+        } else {
+            cur_small
+        };
+        if is_small != cur_small && !cur.is_empty() {
+            let st = if cur_small { &small } else { style };
+            out.push(Item::Text(Run::new(std::mem::take(&mut cur), st.clone())));
+        }
+        cur_small = is_small;
+        cur.extend(ch.to_uppercase());
+    }
+    if !cur.is_empty() {
+        let st = if cur_small { &small } else { style };
+        out.push(Item::Text(Run::new(cur, st.clone())));
     }
 }
 

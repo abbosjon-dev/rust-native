@@ -1022,6 +1022,8 @@ pub struct Style {
     pub deco: u8,
     /// `text-decoration-thickness` (0 — shrift o'lchamidan).
     pub deco_thick: f32,
+    /// `font-variant-caps`: 1 — small-caps, 2 — all-small-caps.
+    pub small_caps: u8,
     /// `text-underline-offset` (`None` — avtomatik).
     pub deco_offset: Option<f32>,
     /// `list-style-position: inside` — marker matn qatorining boshida.
@@ -1262,6 +1264,7 @@ impl Style {
             deco: 0,
             deco_thick: 0.0,
             deco_offset: None,
+            small_caps: 0,
             list_inside: false,
             bar_colors: None,
             thin_scrollbar: false,
@@ -1445,6 +1448,7 @@ pub fn compute(
         deco: parent.deco,
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
+        small_caps: parent.small_caps,
         list_inside: parent.list_inside,
         bar_colors: parent.bar_colors,
         thin_scrollbar: parent.thin_scrollbar,
@@ -1709,7 +1713,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 197] = [
+const PROPERTIES: [&str; 199] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1791,6 +1795,8 @@ const PROPERTIES: [&str; 197] = [
     "font-family",
     "font-size",
     "font-style",
+    "font-variant",
+    "font-variant-caps",
     "font-weight",
     "gap",
     "grid-area",
@@ -2643,6 +2649,16 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "text-decoration-style" => s.deco_style = deco_style(v).unwrap_or(0),
         "text-decoration-color" => {
             s.deco_color = parse_color(v, s.color).filter(|_| v != "currentcolor");
+        }
+        "font-variant" | "font-variant-caps" => {
+            for t in v.split_whitespace() {
+                match t {
+                    "normal" | "none" => s.small_caps = 0,
+                    "small-caps" => s.small_caps = 1,
+                    "all-small-caps" => s.small_caps = 2,
+                    _ => {}
+                }
+            }
         }
         "text-transform" => {
             s.upper = match v {
