@@ -969,6 +969,16 @@ pub struct Style {
     pub indent: Len,
     /// `text-align: justify` (oxirgi qatordan tashqari ikki chetga tekislash; meros).
     pub text_justify: bool,
+    /// `text-wrap: balance` — qatorlar teng uzunlikda.
+    pub wrap_balance: bool,
+    /// `hyphens`: 0 — none, 1 — manual (`&shy;`), 2 — auto (manual kabi).
+    pub hyphens: u8,
+    /// `word-break: break-all` / `line-break: anywhere`: istalgan harf orasida uziladi.
+    pub break_all: bool,
+    /// `tab-size` (bo'shliqlar soni).
+    pub tab_size: u8,
+    /// `text-align-last`: 0 auto, 1 start, 2 end, 3 left, 4 right, 5 center, 6 justify.
+    pub align_last: u8,
     /// `vertical-align: super/sub/<uzunlik>` — elementning o'z siljishi (px, yuqoriga).
     pub raise: f32,
     /// Matn tayanch chizig'ining umumiy siljishi: inline ajdodlar `raise`lari yig'indisi.
@@ -1179,6 +1189,11 @@ impl Style {
             float: 0,
             clear: 0,
             flow_root: false,
+            wrap_balance: false,
+            hyphens: 1,
+            break_all: false,
+            tab_size: 8,
+            align_last: 0,
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1350,6 +1365,11 @@ pub fn compute(
         indent: parent.indent,
         text_justify: parent.text_justify,
         text_align: parent.text_align,
+        wrap_balance: parent.wrap_balance,
+        hyphens: parent.hyphens,
+        break_all: parent.break_all,
+        tab_size: parent.tab_size,
+        align_last: parent.align_last,
         rtl: parent.rtl,
         nowrap: parent.nowrap,
         ws: parent.ws,
@@ -1573,13 +1593,17 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 165] = [
+const PROPERTIES: [&str; 175] = [
+    "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
+    "-webkit-background-clip",
     "-webkit-clip-path",
+    "-webkit-hyphens",
     "-webkit-line-clamp",
     "-webkit-mask",
     "-webkit-mask-image",
+    "-webkit-text-fill-color",
     "-webkit-user-select",
     "accent-color",
     "align-items",
@@ -1588,8 +1612,6 @@ const PROPERTIES: [&str; 165] = [
     "appearance",
     "aspect-ratio",
     "backdrop-filter",
-    "-webkit-background-clip",
-    "-webkit-text-fill-color",
     "background",
     "background-clip",
     "background-color",
@@ -1662,6 +1684,7 @@ const PROPERTIES: [&str; 165] = [
     "grid-template-columns",
     "grid-template-rows",
     "height",
+    "hyphens",
     "inline-size",
     "inset",
     "justify-content",
@@ -1669,6 +1692,7 @@ const PROPERTIES: [&str; 165] = [
     "justify-self",
     "left",
     "letter-spacing",
+    "line-break",
     "line-clamp",
     "line-height",
     "list-style",
@@ -1717,7 +1741,9 @@ const PROPERTIES: [&str; 165] = [
     "scroll-snap-align",
     "scroll-snap-type",
     "scrollbar-width",
+    "tab-size",
     "text-align",
+    "text-align-last",
     "text-decoration",
     "text-decoration-color",
     "text-decoration-line",
@@ -1727,6 +1753,9 @@ const PROPERTIES: [&str; 165] = [
     "text-overflow",
     "text-shadow",
     "text-transform",
+    "text-wrap",
+    "text-wrap-mode",
+    "text-wrap-style",
     "top",
     "transform",
     "transform-origin",
@@ -1737,6 +1766,7 @@ const PROPERTIES: [&str; 165] = [
     "visibility",
     "white-space",
     "width",
+    "word-break",
     "word-spacing",
     "z-index",
 ];
@@ -2272,6 +2302,40 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.lh_factor = lh_factor(v);
         }
         "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
+        "text-wrap" | "text-wrap-mode" | "text-wrap-style" => {
+            for t in v.split_whitespace() {
+                match t {
+                    "nowrap" => s.nowrap = true,
+                    "wrap" => s.nowrap = false,
+                    "balance" => s.wrap_balance = true,
+                    "pretty" | "stable" | "auto" => s.wrap_balance = false,
+                    _ => {}
+                }
+            }
+        }
+        "hyphens" | "-webkit-hyphens" => {
+            s.hyphens = match v {
+                "none" => 0,
+                "auto" => 2,
+                _ => 1,
+            };
+        }
+        "word-break" => s.break_all = v == "break-all",
+        "line-break" => s.break_all = v == "anywhere",
+        "tab-size" | "-moz-tab-size" => {
+            s.tab_size = v.parse::<f32>().map_or(8, |n| n.clamp(0.0, 64.0) as u8);
+        }
+        "text-align-last" => {
+            s.align_last = match v {
+                "start" => 1,
+                "end" => 2,
+                "left" => 3,
+                "right" => 4,
+                "center" => 5,
+                "justify" => 6,
+                _ => 0,
+            };
+        }
         "text-align" => {
             // Mantiqiy `start`/`end` yo'nalishga bog'liq, `left`/`right` — yo'q.
             s.text_justify = v == "justify";

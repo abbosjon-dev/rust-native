@@ -58,6 +58,11 @@ fn anonymous(parent: &Style) -> Style {
         indent: parent.indent,
         text_justify: parent.text_justify,
         text_align: parent.text_align,
+        wrap_balance: parent.wrap_balance,
+        hyphens: parent.hyphens,
+        break_all: parent.break_all,
+        tab_size: parent.tab_size,
+        align_last: parent.align_last,
         rtl: parent.rtl,
         nowrap: parent.nowrap,
         ws: parent.ws,
@@ -501,6 +506,11 @@ impl Builder<'_> {
         let shown = (dom.tag(id) == "details" && !dom.flag(id, "open")).then(|| dom.summary_of(id));
         for &c in &self.dom.node(id).children {
             if shown.is_some_and(|s| s != Some(c)) {
+                continue;
+            }
+            if self.dom.is_element(c) && self.dom.tag(c) == "wbr" {
+                // Uzilish imkoniyati (nol enli).
+                out.push(Item::Text(Run::new("\u{200b}".into(), style.clone())));
                 continue;
             }
             if self.dom.is_element(c) && self.dom.tag(c) == "br" {

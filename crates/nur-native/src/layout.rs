@@ -262,6 +262,15 @@ fn measure(ctx: &Ctx, text: &str, s: &Style) -> f32 {
         .measure(text, s.font_size, s.face(), s.letter_spacing)
 }
 
+/// Yumshoq defis (`&shy;`): uzilish joyi, qator oxirida `-` ko'rinadi.
+const SHY: &str = "\u{ad}";
+/// Nol enli uzilish joyi (`<wbr>`, U+200B, `word-break: break-all`).
+const ZWSP: &str = "\u{200b}";
+
+fn is_break_mark(t: &str) -> bool {
+    t == SHY || t == ZWSP
+}
+
 /// Bo'shliqlarni yig'ib, so'z/bo'shliq bo'laklariga ajratadi: (matn, run, bo'shliqmi).
 fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
     let mut out: Vec<(String, usize, bool)> = Vec::new();
@@ -285,13 +294,30 @@ fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
                     out.push((std::mem::take(&mut word), ri, false));
                 }
                 if ws >= 2 {
-                    // Bo'shliqlar saqlanadi (tab — 8 ta).
-                    let n = if c == '\t' { 8 } else { 1 };
+                    // Bo'shliqlar saqlanadi (tab — `tab-size` ta).
+                    let n = if c == '\t' {
+                        usize::from(run.style.tab_size)
+                    } else {
+                        1
+                    };
                     out.push((" ".repeat(n), ri, true));
                 } else if !out.last().is_some_and(|a| a.2) {
                     out.push((" ".to_owned(), ri, true));
                 }
+            } else if c == '\u{ad}' || c == '\u{200b}' {
+                // Uzilish belgisi: `hyphens: none` da yumshoq defis e'tiborsiz.
+                if c == '\u{ad}' && run.style.hyphens == 0 {
+                    continue;
+                }
+                if !word.is_empty() {
+                    out.push((std::mem::take(&mut word), ri, false));
+                }
+                out.push((c.to_string(), ri, false));
             } else {
+                if run.style.break_all && !word.is_empty() && !c.is_ascii_punctuation() {
+                    out.push((std::mem::take(&mut word), ri, false));
+                    out.push((ZWSP.to_owned(), ri, false));
+                }
                 word.push(c);
             }
         }
@@ -307,6 +333,7 @@ fn para_intrinsic(ctx: &Ctx, runs: &[Run], kids: &[LBox], min: bool) -> f32 {
     let nowrap = runs.iter().all(|r| r.style.nowrap);
     let width = |a: &(String, usize, bool)| match runs[a.1].atom.and_then(|i| kids.get(i)) {
         Some(k) => intrinsic(ctx, k, min) + outer_x(k),
+        None if is_break_mark(&a.0) => 0.0,
         None => measure(ctx, &a.0, &runs[a.1].style) + runs[a.1].spacer,
     };
     if min && !nowrap {
@@ -382,8 +409,55 @@ fn box_baseline(ctx: &Ctx, b: &LBox) -> Option<f32> {
     }
 }
 
+/// Paragraf qatorlari; `text-wrap: balance` — qatorlar soni o'zgarmaydigan eng
+/// tor en topiladi (qatorlar teng uzunlikka yaqin).
 #[allow(clippy::too_many_arguments)]
 fn layout_para(
+    ctx: &Ctx,
+    runs: &[Run],
+    max_w: f32,
+    align: Align,
+    rtl: bool,
+    indent: f32,
+    justify: bool,
+    bands: &[Float],
+) -> (Vec<Line>, f32) {
+    let lay = |w: f32| layout_para_lines(ctx, runs, w, align, rtl, indent, justify, bands);
+    let (lines, h) = lay(max_w);
+    let balance = runs.iter().any(|r| r.style.wrap_balance);
+    let n = lines.len();
+    if !balance || !bands.is_empty() || !(2..=10).contains(&n) || max_w <= 0.0 {
+        return (lines, h);
+    }
+    let (mut lo, mut hi) = (max_w / n as f32, max_w);
+    while hi - lo > 1.0 {
+        let mid = (lo + hi) / 2.0;
+        if lay(mid).0.len() <= n {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let (mut lines, h) = lay(hi);
+    if lines.len() != n {
+        return lay(max_w);
+    }
+    // Tor en bo'yicha tekislangan — asl en bo'yicha qayta siljitamiz.
+    let extra = match align {
+        Align::Center => (max_w - hi) / 2.0,
+        Align::End => max_w - hi,
+        _ => 0.0,
+    };
+    if extra > 0.0 {
+        for f in lines.iter_mut().flat_map(|l| l.frags.iter_mut()) {
+            f.x += extra;
+        }
+    }
+    (lines, h)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_para_lines(
     ctx: &Ctx,
     runs: &[Run],
     max_w: f32,
@@ -418,9 +492,17 @@ fn layout_para(
     let mut cur_w = indent;
     let flush = |cur: &mut Vec<(String, usize, f32)>, lines: &mut Vec<Line>| {
         let lead = if lines.is_empty() { indent } else { 0.0 };
-        while cur.last().is_some_and(|a| a.0 == " ") {
+        while cur.last().is_some_and(|a| a.0 == " " || a.0 == ZWSP) {
             cur.pop();
         }
+        // Yumshoq defisda uzildi — `-` ko'rinadi.
+        if let Some(last) = cur.last_mut()
+            && last.0 == SHY
+        {
+            last.2 = measure(ctx, "-", &runs[last.1].style);
+            last.0 = "-".to_owned();
+        }
+        cur.retain(|a| !is_break_mark(&a.0));
         let mut frags: Vec<Frag> = Vec::new();
         let mut x = lead;
         for (text, run, w) in cur.drain(..) {
@@ -479,7 +561,11 @@ fn layout_para(
         if space && cur.is_empty() && s.ws < 2 {
             continue;
         }
-        let mut w = measure(ctx, &text, s) + runs[run].spacer;
+        let mut w = if is_break_mark(&text) {
+            0.0
+        } else {
+            measure(ctx, &text, s) + runs[run].spacer
+        };
         if space {
             w += s.word_spacing;
         }
@@ -487,8 +573,14 @@ fn layout_para(
         if !nowrap && !space && cur_w + w > line_w + 0.01 && !cur.is_empty() {
             // Faqat bo'sh joyda uziladi: oxirgi bo'shliqdan keyingi "yopishgan"
             // bo'laklar (`foo<b>bar</b>`, inline padding) yangi qatorga ko'chadi.
-            let carry = match cur.iter().rposition(|a| a.0 == " ") {
-                Some(k) if cur.last().is_some_and(|a| a.0 != " ") => cur.split_off(k + 1),
+            let carry = match cur.iter().rposition(|a| a.0 == " " || is_break_mark(&a.0)) {
+                Some(k)
+                    if cur
+                        .last()
+                        .is_some_and(|a| a.0 != " " && !is_break_mark(&a.0)) =>
+                {
+                    cur.split_off(k + 1)
+                }
                 _ => Vec::new(),
             };
             flush(&mut cur, &mut lines);
@@ -549,7 +641,25 @@ fn layout_para(
             justify_line(ctx, runs, line, lw);
         }
     }
-    for line in &mut lines {
+    // `text-align-last`: oxirgi qator tekislanishi.
+    let last_align = runs.first().map_or(0, |r| r.style.align_last);
+    let n_lines = lines.len();
+    if last_align == 6
+        && !nowrap
+        && let Some(line) = lines.last_mut()
+    {
+        let lw = width_at(line.y).1;
+        justify_line(ctx, runs, line, lw);
+    }
+    for (li, line) in lines.iter_mut().enumerate() {
+        let align = match last_align {
+            1..=5 if li + 1 == n_lines => match (last_align, rtl) {
+                (5, _) => Align::Center,
+                (3, _) | (1, false) | (2, true) => Align::Start,
+                _ => Align::End,
+            },
+            _ => align,
+        };
         let (off, lw) = width_at(line.y);
         // O'ngdan chapga paragraf: qatordagi bo'laklar o'ngdan chapga tiziladi.
         if rtl {

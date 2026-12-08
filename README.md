@@ -581,6 +581,8 @@ Oila shriftida harf bo'lmasa — asosiy shrift, so'ng zaxiralar. `NUR_FONT_MONO`
 UA uslublari: `h3`–`h6`, `blockquote`, `hr`, `small`, `sub`/`sup`.
 `vertical-align: super | sub | <px> | <%>` — matn tayanch chizig'i siljiydi (qator balandligi kengayadi);
 `text-indent` (birinchi qator), `word-spacing`, `text-align: justify` (oxirgi qatordan tashqari), `text-transform: uppercase | lowercase | capitalize`; inline-block'lar orasidagi bo'shliq saqlanadi.
+Qatorga bo'lish: yumshoq defis (`&shy;`, qator oxirida `-`; `hyphens: none`), `<wbr>`/U+200B, `word-break: break-all`
+(`line-break: anywhere`), `text-wrap: balance` (qatorlar teng), `text-align-last`, `tab-size`.
 Selektorlar: `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:first/last/only-of-type`, `:only-child`,
 `:has(.x)` / `:has(> .x)`, `:where()` (aniqligi 0), `:any-link`, `:placeholder-shown`, `:required`/`:optional`,
 `:read-only`/`:read-write` — mavzudagi `body:has(.nur-dialog-layer)` ham endi vebdagidek ishlaydi.

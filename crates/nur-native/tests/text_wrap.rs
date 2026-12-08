@@ -1,0 +1,123 @@
+//! Qatorga bo'lish: yumshoq defis (`&shy;`, `hyphens`), `<wbr>`, `word-break: break-all`,
+//! `text-wrap: balance`, `text-align-last`, `tab-size`.
+
+use nur::backend::Backend as _;
+use nur::el;
+use nur_native::{Headless, Options};
+
+fn page(css: &str, view: impl Fn() -> nur::El + 'static) -> Option<Headless> {
+    let h = Headless::new(&Options::new("t").ephemeral().size(400, 400), view)?;
+    h.backend
+        .add_stylesheet(&format!("body {{ margin: 0; font-size: 16px }} {css}"));
+    h.settle();
+    Some(h)
+}
+
+fn lines(h: &Headless) -> Vec<String> {
+    h.backend
+        .painted_text()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn soft_hyphen() {
+    let word = "Muvaffaqiyat\u{ad}siz\u{ad}liklarimiz\u{ad}dan";
+    let Some(h) = page("p { width: 150px }", move || {
+        el("div").child(el("p").child(word))
+    }) else {
+        return;
+    };
+    let l = lines(&h);
+    assert!(l.len() >= 2, "{l:?}");
+    assert!(l[0].ends_with('-'), "qator defis bilan tugaydi: {l:?}");
+    assert_eq!(l.concat().replace('-', ""), word.replace('\u{ad}', ""));
+    let Some(h) = page("p { width: 150px; hyphens: none }", move || {
+        el("div").child(el("p").child(word))
+    }) else {
+        return;
+    };
+    assert!(!h.backend.painted_text().contains('-'), "hyphens: none");
+}
+
+#[test]
+fn wbr_and_break_all() {
+    let Some(h) = page("p { width: 120px }", || {
+        el("div").child(
+            el("p")
+                .child("bir.ikki.uch.")
+                .child(el("wbr"))
+                .child("tort.besh.olti"),
+        )
+    }) else {
+        return;
+    };
+    let l = lines(&h);
+    assert_eq!(
+        l,
+        vec!["bir.ikki.uch.", "tort.besh.olti"],
+        "<wbr> da uziladi"
+    );
+    let Some(h) = page("p { width: 100px; word-break: break-all }", || {
+        el("div").child(el("p").child("ab cdefghijklmnopqrstuvwxyz"))
+    }) else {
+        return;
+    };
+    let l = lines(&h);
+    // Birinchi qatorga "ab" dan keyin ham harflar sig'adi (so'z bo'linadi).
+    assert!(l[0].starts_with("ab c"), "{l:?}");
+    assert!(l.len() >= 2);
+}
+
+#[test]
+fn balance_and_align_last() {
+    let text = "Bir ikki uch tort besh olti yetti sakkiz to'qqiz o'n bir";
+    let widths = |css: &str| -> Vec<f32> {
+        let Some(h) = page(css, move || el("div").child(el("p").child(text))) else {
+            return Vec::new();
+        };
+        h.backend.text_rects().iter().map(|(_, r)| r.w).collect()
+    };
+    let plain = widths("p { width: 300px }");
+    let bal = widths("p { width: 300px; text-wrap: balance }");
+    if plain.is_empty() {
+        return;
+    }
+    assert_eq!(plain.len(), 2, "{plain:?}");
+    assert_eq!(bal.len(), 2, "{bal:?}");
+    let diff = |w: &[f32]| (w[0] - w[1]).abs();
+    assert!(
+        diff(&bal) < diff(&plain) / 2.0,
+        "teng: {bal:?} vs {plain:?}"
+    );
+
+    let Some(h) = page("p { width: 300px; text-align-last: right }", move || {
+        el("div").child(el("p").child(text))
+    }) else {
+        return;
+    };
+    let r = h.backend.text_rects();
+    assert_eq!(r[0].1.x, 0.0, "birinchi qator chapda");
+    assert!(
+        (r[1].1.x + r[1].1.w - 300.0).abs() < 1.0,
+        "oxirgi qator o'ngda: {r:?}"
+    );
+}
+
+#[test]
+fn tab_size() {
+    let x_of = |css: &str| -> f32 {
+        let Some(h) = page(css, || el("div").child(el("pre").child("\tX"))) else {
+            return 0.0;
+        };
+        let r = h.backend.text_rects();
+        r.iter()
+            .find(|(t, _)| t.contains('X'))
+            .map_or(0.0, |(t, r)| {
+                r.x + r.w * (t.find('X').unwrap() as f32 / t.chars().count() as f32)
+            })
+    };
+    let (a, b) = (x_of("pre { tab-size: 2 }"), x_of("pre { tab-size: 8 }"));
+    assert!(b > a * 2.0, "{a} {b}");
+}
