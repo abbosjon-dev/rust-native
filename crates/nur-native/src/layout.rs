@@ -186,7 +186,7 @@ impl LBox {
     }
 
     /// Ichki chegaralar yig'indisi: (chap+o'ng, yuqori+past).
-    fn insets(&self, base: f32) -> (f32, f32) {
+    pub fn insets(&self, base: f32) -> (f32, f32) {
         let p = self.pad(base);
         let b = self.style.border;
         (p[1] + p[3] + b[1] + b[3], p[0] + p[2] + b[0] + b[2])

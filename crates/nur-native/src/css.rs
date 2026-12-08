@@ -159,6 +159,8 @@ struct Rule {
     /// Kaskad qatlami (`@layer`): kichigi kuchsizroq; qatlamsiz — `u16::MAX`.
     layer: u16,
     decls: std::rc::Rc<Vec<Decl>>,
+    /// `@container [nom] (shart)` ichidagi qoida: (konteyner nomi, shart).
+    container: Option<std::rc::Rc<(Option<String>, String)>>,
 }
 
 /// `@keyframes` nomi → kalit kadrlar (ulush 0..1 va e'lonlar), ulush bo'yicha tartiblangan.
@@ -176,7 +178,14 @@ pub struct Sheet {
     layers: Vec<String>,
     /// Qoidalarda uchragan psevdo-elementlar (`marker`, `first-letter`…).
     pseudos: Vec<String>,
+    /// Parse paytida joriy `@container` sharti.
+    cur_container: Option<std::rc::Rc<(Option<String>, String)>>,
+    /// Kamida bitta `@container` qoidasi bor.
+    containers: bool,
 }
+
+/// Konteyner o'lchamlari (oxirgi layoutdan): tugun → (nomlar, kontent eni, bo'yi).
+pub type Containers = HashMap<NodeId, (Vec<String>, f32, f32)>;
 
 /// Selektorlarni tekshirish uchun joriy holat.
 pub struct State<'a> {
@@ -188,6 +197,8 @@ pub struct State<'a> {
     pub root: NodeId,
     /// `:target` — oxirgi bosilgan `#id` havolasining elementi.
     pub target: Option<NodeId>,
+    /// `@container` so'rovlari uchun konteyner o'lchamlari.
+    pub containers: Option<&'a Containers>,
 }
 
 /// Media so'rovlari uchun muhit.
@@ -248,6 +259,11 @@ impl Sheet {
                     if supports(q) {
                         self.parse_rules(body, media, layer);
                     }
+                } else if let Some(q) = at.strip_prefix("container") {
+                    let saved = self.cur_container.replace(container_prelude(q));
+                    self.containers = true;
+                    self.parse_rules(body, media, layer);
+                    self.cur_container = saved;
                 } else if let Some(name) = at.strip_prefix("layer") {
                     let name = if name.trim().is_empty() {
                         format!("#anon{}", self.layers.len())
@@ -263,7 +279,7 @@ impl Sheet {
                     self.keyframes
                         .insert(name.trim().to_owned(), parse_keyframes(body));
                 }
-                // @font-face, @container… — o'tkazib yuboriladi.
+                // @font-face va boshqalar — o'tkazib yuboriladi.
                 continue;
             }
             self.style_rule(prelude, body, media, layer);
@@ -290,6 +306,14 @@ impl Sheet {
         for (inner_prelude, inner_body) in nested {
             let inner_prelude = inner_prelude.trim();
             if let Some(at) = inner_prelude.strip_prefix('@') {
+                // Qoida ichidagi `@container` — shu selektor, konteyner sharti bilan.
+                if let Some(q) = at.strip_prefix("container") {
+                    let saved = self.cur_container.replace(container_prelude(q));
+                    self.containers = true;
+                    self.style_rule(prelude, &inner_body, media, layer);
+                    self.cur_container = saved;
+                    continue;
+                }
                 // Qoida ichidagi `@media`/`@supports` — shu selektor uchun.
                 let ok = if let Some(q) = at.strip_prefix("media") {
                     media_matches(q, media)
@@ -348,8 +372,14 @@ impl Sheet {
                 order: idx as u32,
                 layer,
                 decls: decls.clone(),
+                container: self.cur_container.clone(),
             });
         }
+    }
+
+    /// `@container` qoidalari bormi (bo'lsa — layoutdan keyin o'lchamlar tekshiriladi).
+    pub fn uses_containers(&self) -> bool {
+        self.containers
     }
 
     /// Shu psevdo-element uchun biror qoida bormi (arzon oldindan tekshiruv).
@@ -377,6 +407,11 @@ impl Sheet {
             .into_iter()
             .map(|i| &self.rules[i])
             .filter(|r| r.selector.pseudo_element.as_deref() == pseudo)
+            .filter(|r| {
+                r.container
+                    .as_deref()
+                    .is_none_or(|c| container_ok(st, id, c))
+            })
             .filter(|r| matches_selector(st, id, &r.selector))
             .collect();
         // Qatlam (keyingisi kuchli, qatlamsiz — eng kuchli), so'ng aniqlik, so'ng tartib.
@@ -444,6 +479,44 @@ fn nest_selector(parent: &str, inner: &str) -> String {
         }
     }
     out.join(", ")
+}
+
+/// `@container` boshi: ixtiyoriy nom va shart (`card (min-width: 400px)`).
+fn container_prelude(q: &str) -> std::rc::Rc<(Option<String>, String)> {
+    let q = q.trim();
+    let named = !q.starts_with('(') && !q.starts_with("not ") && !q.starts_with("style(");
+    let (name, cond) = match q.split_once(char::is_whitespace) {
+        Some((n, rest)) if named => (Some(n.to_owned()), rest.trim().to_owned()),
+        _ if named && !q.is_empty() => (Some(q.to_owned()), String::new()),
+        _ => (None, q.to_owned()),
+    };
+    std::rc::Rc::new((name, cond))
+}
+
+/// Eng yaqin mos konteyner (ota-bobolar orasida) o'lchami shartga mosmi.
+fn container_ok(st: &State, id: NodeId, (name, cond): &(Option<String>, String)) -> bool {
+    let Some(map) = st.containers else {
+        return false;
+    };
+    let mut cur = st.dom.node(id).parent;
+    while let Some(a) = cur {
+        if let Some((names, w, h)) = map.get(&a)
+            && name.as_ref().is_none_or(|n| names.contains(n))
+        {
+            return cond.is_empty()
+                || media_matches(
+                    cond,
+                    Media {
+                        dark: false,
+                        width: *w,
+                        height: *h,
+                        reduced_motion: false,
+                    },
+                );
+        }
+        cur = st.dom.node(a).parent;
+    }
+    false
 }
 
 /// `@supports` sharti: `(xossa: qiymat)`, `not`, `and`, `or`, `selector(...)`.
@@ -1495,6 +1568,7 @@ mod tests {
             focus_visible: false,
             root,
             target: None,
+            containers: None,
         };
         assert_eq!(value(&sheet, &st, btn, "color").as_deref(), Some("blue"));
         assert_eq!(value(&sheet, &st, btn, "padding").as_deref(), Some("2px"));
@@ -1544,6 +1618,7 @@ mod tests {
             focus_visible: false,
             root,
             target: None,
+            containers: None,
         };
         let v = |id, n| value(&sheet, &st, id, n);
         assert_eq!(v(lis[0], "color").as_deref(), Some("red"));
@@ -1640,6 +1715,7 @@ mod tests {
             focus_visible: false,
             root,
             target: None,
+            containers: None,
         };
         let v = |id, n| value(&sheet, &st, id, n);
         assert_eq!(

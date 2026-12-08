@@ -1091,6 +1091,10 @@ pub struct Style {
     pub table: u8,
     /// `table-layout: fixed` — ustunlar eni birinchi qatordan, kontent o'lchanmaydi.
     pub table_fixed: bool,
+    /// `container-type`: 0 normal, 1 inline-size, 2 size.
+    pub container_type: u8,
+    /// `container-name` (bo'sh — nomsiz).
+    pub container_names: Rc<Vec<String>>,
     /// `width: fit-content | max-content` (1, 2) yoki `min-content` (3).
     pub width_fit: u8,
     /// `scroll-margin-top` (`#id` va snap — element tepasidan shuncha oldin to'xtaydi).
@@ -1237,6 +1241,8 @@ impl Style {
             width_fit: 0,
             align_content: Align::Stretch,
             grid_dense: false,
+            container_type: 0,
+            container_names: Rc::default(),
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1678,7 +1684,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 190] = [
+const PROPERTIES: [&str; 193] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1741,6 +1747,9 @@ const PROPERTIES: [&str; 190] = [
     "column-rule",
     "column-width",
     "columns",
+    "container",
+    "container-name",
+    "container-type",
     "cursor",
     "direction",
     "display",
@@ -2453,6 +2462,29 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
         "table-layout" => s.table_fixed = v == "fixed",
+        "container-type" => {
+            s.container_type = match v {
+                "inline-size" => 1,
+                "size" => 2,
+                _ => 0,
+            };
+        }
+        "container-name" => {
+            s.container_names = Rc::new(
+                v.split_whitespace()
+                    .filter(|n| *n != "none")
+                    .map(str::to_owned)
+                    .collect(),
+            );
+        }
+        "container" => {
+            let (names, ty) = match v.split_once('/') {
+                Some((n, t)) => (n.trim(), t.trim()),
+                None => (v, "normal"),
+            };
+            apply(s, "container-name", names, parent, env);
+            apply(s, "container-type", ty, parent, env);
+        }
         "scroll-margin" | "scroll-margin-block" => {
             s.scroll_margin_top = v.split_whitespace().next().map_or(0.0, |x| len(x).or0(0.0));
         }

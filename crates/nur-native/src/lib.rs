@@ -200,6 +200,10 @@ struct St {
     scroll_insets: HashMap<NodeId, (f32, f32)>,
     /// `:target` elementi.
     target: Option<NodeId>,
+    /// `@container` uchun konteyner o'lchamlari (oxirgi layoutdan).
+    containers: css::Containers,
+    /// Konteyner o'lchami o'zgardi — kadr qayta chiziladi.
+    containers_changed: bool,
     dirty: bool,
     logs: Vec<(LogLevel, String)>,
     saved: Vec<(String, String)>,
@@ -383,6 +387,8 @@ impl NativeBackend {
                 snaps: HashMap::new(),
                 scroll_insets: HashMap::new(),
                 target: None,
+                containers: HashMap::new(),
+                containers_changed: false,
                 dirty: true,
                 logs: Vec::new(),
                 saved: Vec::new(),
@@ -507,6 +513,18 @@ impl NativeBackend {
 
     /// Bitta kadr: uslub → layout → chizish. Bosish maydonlari saqlanadi.
     pub fn render(&self, fonts: &Fonts) -> Canvas {
+        let mut canvas = self.render_once(fonts);
+        // `@container`: konteyner o'lchami o'zgargan bo'lsa — yangi o'lcham bilan qayta.
+        for _ in 0..3 {
+            if !std::mem::take(&mut self.st.borrow_mut().containers_changed) {
+                break;
+            }
+            canvas = self.render_once(fonts);
+        }
+        canvas
+    }
+
+    fn render_once(&self, fonts: &Fonts) -> Canvas {
         let mut st = self.st.borrow_mut();
         let st = &mut *st;
         Self::step_scroll(st);
@@ -536,6 +554,7 @@ impl NativeBackend {
             focus_visible: st.focus_visible,
             root: st.html,
             target: st.target,
+            containers: Some(&st.containers),
         };
         let env = Env {
             root_font: 16.0,
@@ -595,6 +614,13 @@ impl NativeBackend {
         };
         let t1 = Instant::now();
         render::layout_root(&mut root, fonts, viewport);
+        let new_containers = if st.sheet.uses_containers() {
+            let mut m = HashMap::new();
+            collect_containers(&root, &mut m);
+            (m != st.containers).then_some(m)
+        } else {
+            None
+        };
         let t2 = Instant::now();
         if std::env::var("NUR_DUMP").is_ok() {
             let mut out = String::new();
@@ -779,6 +805,10 @@ impl NativeBackend {
         st.hits = hits;
         st.dirty = false;
         st.animating = animating;
+        if let Some(m) = new_containers {
+            st.containers = m;
+            st.containers_changed = true;
+        }
         canvas
     }
 
@@ -3591,6 +3621,26 @@ fn collect_extents_x(b: &layout::LBox, out: &mut HashMap<NodeId, (f32, f32)>) {
     }
     for c in &b.children {
         collect_extents_x(c, out);
+    }
+}
+
+/// `container-type` li tugunlar: nomlari va kontent o'lchami.
+fn collect_containers(b: &layout::LBox, out: &mut css::Containers) {
+    if b.style.container_type != 0
+        && let Some(n) = b.node
+    {
+        let (ih, iv) = b.insets(b.w);
+        out.insert(
+            n,
+            (
+                b.style.container_names.to_vec(),
+                (b.w - ih).max(0.0),
+                (b.h - iv).max(0.0),
+            ),
+        );
+    }
+    for c in &b.children {
+        collect_containers(c, out);
     }
 }
 
