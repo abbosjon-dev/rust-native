@@ -294,7 +294,7 @@ impl Builder<'_> {
         }
         let style = Rc::new(style);
         if style.display == Display::Inline {
-            return (!text.is_empty()).then_some(Item::Text(Run { text, style }));
+            return (!text.is_empty()).then_some(Item::Text(Run::new(text, style)));
         }
         let mut b = LBox::new(None, style.clone(), kind_for(&style));
         if !text.is_empty() {
@@ -302,10 +302,7 @@ impl Builder<'_> {
                 None,
                 Rc::new(anonymous(&style)),
                 Kind::Para {
-                    runs: vec![Run {
-                        text,
-                        style: style.clone(),
-                    }],
+                    runs: vec![Run::new(text, style.clone())],
                     lines: Vec::new(),
                 },
             ));
@@ -322,10 +319,7 @@ impl Builder<'_> {
                 } else {
                     t.to_owned()
                 };
-                out.push(Item::Text(Run {
-                    text,
-                    style: style.clone(),
-                }));
+                out.push(Item::Text(Run::new(text, style.clone())));
             } else {
                 out.extend(self.element(c, style));
             }
@@ -407,8 +401,31 @@ fn collect_runs(b: LBox, runs: &mut Vec<Run>, boxes: &mut Vec<LBox>) {
     match b.kind {
         Kind::Para { runs: r, .. } => runs.extend(r),
         _ if b.style.display == Display::Inline => {
+            let style = b.style;
+            let painted = style.bg.is_visible();
+            let pad = style.padding.map(|p| p.or0(0.0));
+            let mar = style.margin.map(|m| m.or0(0.0));
+            let (bl, br) = (style.border[3], style.border[1]);
+            if mar[3] > 0.0 {
+                runs.push(Run::spacer(mar[3], style.clone(), None));
+            }
+            let start = runs.len();
+            if pad[3] + bl > 0.0 {
+                runs.push(Run::spacer(pad[3] + bl, style.clone(), None));
+            }
             for c in b.children {
                 collect_runs(c, runs, boxes);
+            }
+            if pad[1] + br > 0.0 {
+                runs.push(Run::spacer(pad[1] + br, style.clone(), None));
+            }
+            if painted {
+                for r in &mut runs[start..] {
+                    r.boxed.get_or_insert_with(|| style.clone());
+                }
+            }
+            if mar[1] > 0.0 {
+                runs.push(Run::spacer(mar[1], style.clone(), None));
             }
         }
         _ => boxes.push(b),
@@ -1048,7 +1065,8 @@ impl Painter<'_> {
                 let para = self.paras;
                 self.paras += 1;
                 for (li, line) in lines.iter().enumerate() {
-                    for f in &line.frags {
+                    self.inline_backgrounds(runs, line, x, y, opacity, clip);
+                    for f in line.frags.iter().filter(|f| !f.text.is_empty()) {
                         let rs = &runs[f.run].style;
                         self.record_frag(b.node, (para, li), f, line, (x, y), rs, clip, opacity);
                         self.text(
@@ -1068,6 +1086,49 @@ impl Painter<'_> {
             }
             Kind::Control(c) => self.paint_control(b, c, x, y, clip, opacity),
             _ => {}
+        }
+    }
+
+    /// Fonli inline elementlar: qatordagi ketma-ket bo'laklari ostiga bitta
+    /// (padding bilan kengaytirilgan) yumaloq to'rtburchak.
+    fn inline_backgrounds(
+        &mut self,
+        runs: &[Run],
+        line: &crate::layout::Line,
+        x: f32,
+        y: f32,
+        opacity: f32,
+        clip: Clip,
+    ) {
+        let mut i = 0;
+        while i < line.frags.len() {
+            let Some(bs) = runs[line.frags[i].run].boxed.clone() else {
+                i += 1;
+                continue;
+            };
+            let mut j = i;
+            while j + 1 < line.frags.len()
+                && runs[line.frags[j + 1].run]
+                    .boxed
+                    .as_ref()
+                    .is_some_and(|o| Rc::ptr_eq(o, &bs))
+            {
+                j += 1;
+            }
+            let (a, z) = (&line.frags[i], &line.frags[j]);
+            let pad = bs.padding.map(|p| p.or0(0.0));
+            let face = self.fonts.face(bs.bold());
+            let (asc, desc) = (face.ascender * bs.font_size, -face.descender * bs.font_size);
+            let base = y + line.y + line.baseline;
+            // Gorizontal padding — spacer bo'laklari ichida.
+            let left = x + a.x;
+            let top = base - asc - pad[0];
+            let w = z.x + z.w - a.x;
+            let h = asc + desc + pad[0] + pad[2];
+            let mut p = Path::new();
+            self.rrect(&mut p, left, top, w, h, bs.radius, false);
+            self.canvas.fill_path(&p, bs.bg.with_alpha(opacity), clip);
+            i = j + 1;
         }
     }
 

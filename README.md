@@ -565,6 +565,9 @@ bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi
 `font-style: italic` (`<em>`, `<i>`) — kursiv shrift yuklanmaydi, harf konturi ~11° egiladi
 (sintetik oblique, keshda alohida). `text-shadow` — siljish, rang va xiralik (harflar bitta
 niqobga yig'ilib xiralashtiriladi).
+Inline elementlar foni (`<mark>`, `code { background; padding; border-radius }`) qator bo'yicha
+chiziladi, gorizontal padding/margin matnni suradi; qator faqat bo'sh joyda uziladi
+(`yyy<b>zzz</b>` — bitta so'z).
 `-webkit-line-clamp: N` — N qatordan keyin `…` bilan kesiladi; `aspect-ratio` (`16 / 9`) —
 balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
 `display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),

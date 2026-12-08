@@ -20,6 +20,30 @@ use crate::style::{Align, Display, Len, Position, Style, Track, TrackMax};
 pub struct Run {
     pub text: String,
     pub style: Rc<Style>,
+    /// Fonli inline element (`<mark>`, `code{background…}`): uning uslubi.
+    pub boxed: Option<Rc<Style>>,
+    /// Matnsiz bo'sh joy (inline elementning padding/margin'i), px.
+    pub spacer: f32,
+}
+
+impl Run {
+    pub fn new(text: String, style: Rc<Style>) -> Self {
+        Self {
+            text,
+            style,
+            boxed: None,
+            spacer: 0.0,
+        }
+    }
+
+    pub fn spacer(w: f32, style: Rc<Style>, boxed: Option<Rc<Style>>) -> Self {
+        Self {
+            text: String::new(),
+            style,
+            boxed,
+            spacer: w,
+        }
+    }
 }
 
 pub struct Frag {
@@ -150,6 +174,10 @@ fn measure(ctx: &Ctx, text: &str, s: &Style) -> f32 {
 fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
     let mut out: Vec<(String, usize, bool)> = Vec::new();
     for (ri, run) in runs.iter().enumerate() {
+        if run.spacer > 0.0 {
+            out.push((String::new(), ri, false));
+            continue;
+        }
         let mut word = String::new();
         for c in run.text.chars() {
             if c.is_whitespace() && c != '\u{a0}' {
@@ -173,7 +201,7 @@ fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
 fn para_intrinsic(ctx: &Ctx, runs: &[Run], min: bool) -> f32 {
     let atoms = atoms(runs);
     let nowrap = runs.iter().all(|r| r.style.nowrap);
-    let width = |a: &(String, usize, bool)| measure(ctx, &a.0, &runs[a.1].style);
+    let width = |a: &(String, usize, bool)| measure(ctx, &a.0, &runs[a.1].style) + runs[a.1].spacer;
     if min && !nowrap {
         atoms.iter().filter(|a| !a.2).map(width).fold(0.0, f32::max)
     } else {
@@ -242,10 +270,17 @@ fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> 
         if space && cur.is_empty() {
             continue;
         }
-        let w = measure(ctx, &text, s);
+        let w = measure(ctx, &text, s) + runs[run].spacer;
         if !nowrap && !space && cur_w + w > max_w + 0.01 && !cur.is_empty() {
+            // Faqat bo'sh joyda uziladi: oxirgi bo'shliqdan keyingi "yopishgan"
+            // bo'laklar (`foo<b>bar</b>`, inline padding) yangi qatorga ko'chadi.
+            let carry = match cur.iter().rposition(|a| a.0 == " ") {
+                Some(k) if cur.last().is_some_and(|a| a.0 != " ") => cur.split_off(k + 1),
+                _ => Vec::new(),
+            };
             flush(&mut cur, &mut lines);
-            cur_w = 0.0;
+            cur_w = carry.iter().map(|a| a.2).sum();
+            cur = carry;
         }
         if !nowrap && !space && w > max_w + 0.01 && max_w > 0.0 {
             // Juda uzun so'z — harflar bo'yicha bo'lamiz (overflow-wrap: anywhere).
