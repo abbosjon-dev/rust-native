@@ -425,6 +425,10 @@ pub struct Style {
     pub caret: Option<Color>,
     /// `appearance: none` — brauzer ko'rinishi o'chiq (o'zimiz bezaymiz).
     pub appearance_none: bool,
+    /// `list-style-type`: 0 — none, 1 — disc, 2 — circle, 3 — square, 4 — decimal (meros qilinadi).
+    pub list_style: u8,
+    /// `ul`/`ol` ichidamiz (ichma-ich ro'yxat markeri uchun; meros qilinadi).
+    pub in_list: bool,
     /// `filter`: rang matritsasi (3×4, sRGB 0..1) va shaffoflik ko'paytuvchisi.
     pub filter: Option<([f32; 12], f32)>,
     /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
@@ -555,6 +559,8 @@ impl Style {
             accent: None,
             caret: None,
             appearance_none: false,
+            list_style: 1,
+            in_list: false,
             filter: None,
             no_select: false,
             visible: true,
@@ -666,6 +672,8 @@ pub fn compute(
         text_shadow: parent.text_shadow,
         accent: parent.accent,
         caret: parent.caret,
+        list_style: parent.list_style,
+        in_list: parent.in_list,
         no_select: parent.no_select,
         visible: parent.visible,
         vars: parent.vars.clone(),
@@ -699,7 +707,20 @@ pub fn compute(
             s.font_size = 13.333;
             s.color = Color::BLACK;
         }
-        "ul" | "ol" => s.padding[3] = Len::px(40.0),
+        "ul" | "ol" | "menu" => {
+            s.padding[3] = Len::px(40.0);
+            s.list_style = match tag {
+                "ol" => 4,
+                // Ichma-ich `ul` — aylana.
+                _ if parent.list_style == 1 && parent.in_list => 2,
+                _ => 1,
+            };
+            if !parent.in_list {
+                s.margin[0] = Len::px(parent.font_size);
+                s.margin[2] = Len::px(parent.font_size);
+            }
+            s.in_list = true;
+        }
         "p" => {
             s.margin[0] = Len::px(parent.font_size);
             s.margin[2] = Len::px(parent.font_size);
@@ -992,6 +1013,19 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "box-shadow" => s.shadows = shadows(v, s.color, fs, env),
         "filter" => s.filter = filter(v),
+        "list-style" | "list-style-type" => {
+            for t in v.split_whitespace() {
+                let kind = match t {
+                    "none" => 0,
+                    "disc" => 1,
+                    "circle" => 2,
+                    "square" => 3,
+                    "decimal" | "decimal-leading-zero" => 4,
+                    _ => continue,
+                };
+                s.list_style = kind;
+            }
+        }
         "accent-color" => s.accent = parse_color(v, s.color).filter(|_| v != "auto"),
         "caret-color" => s.caret = parse_color(v, s.color).filter(|_| v != "auto"),
         "appearance" | "-webkit-appearance" => s.appearance_none = v == "none",

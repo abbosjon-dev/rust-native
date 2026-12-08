@@ -574,6 +574,8 @@ belgilanganda `accent-color` foni va oq belgi/nuqta); `accent-color` slayderga h
 `filter: grayscale() sepia() saturate() brightness() contrast() invert() hue-rotate() opacity()`
 — bitta 3×4 rang matritsasiga yig'iladi va element (avlodlari bilan) chizgan piksellarga qo'llanadi
 (`blur()`/`drop-shadow()` hozircha e'tiborsiz).
+Ro'yxatlar: `<ul>` — `•` (ichma-ich — `◦`), `<ol>` — `1.` (`start`, `<li value>`),
+`list-style(-type)`: `none / disc / circle / square / decimal`; marker birinchi qator tayanch chizig'ida.
 `-webkit-line-clamp: N` — N qatordan keyin `…` bilan kesiladi; `aspect-ratio` (`16 / 9`) —
 balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
 `display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),

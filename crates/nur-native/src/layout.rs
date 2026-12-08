@@ -121,6 +121,8 @@ pub struct LBox {
     pub h: f32,
     /// Ichidagi kontentning pastki cheti (aylantirish uchun).
     pub content_bottom: f32,
+    /// `<li>` markeri: `•`, `◦`, `▪` yoki raqam (`"3."`).
+    pub marker: Option<String>,
 }
 
 impl LBox {
@@ -135,6 +137,7 @@ impl LBox {
             w: 0.0,
             h: 0.0,
             content_bottom: 0.0,
+            marker: None,
         }
     }
 

@@ -189,12 +189,45 @@ impl Builder<'_> {
         }
         let is_flex = style.display == Display::Flex;
         let mut b = LBox::new(Some(id), style.clone(), kind_for(&style));
+        if tag == "li" && style.display == Display::Block {
+            b.marker = self.list_marker(id, &style);
+        }
         b.children = self.children(id, &style, is_flex);
         // `order`: flex/grid bolalari shu tartibda joylanadi va chiziladi.
         if is_flex && b.children.iter().any(|c| c.style.order != 0) {
             b.children.sort_by_key(|c| c.style.order);
         }
         b
+    }
+
+    /// `<li>` markeri: tur — `list-style-type`, raqam — oldingi `li`lar soni (`<ol start>`).
+    fn list_marker(&self, id: NodeId, style: &Style) -> Option<String> {
+        Some(match style.list_style {
+            1 => "•".into(),
+            2 => "◦".into(),
+            3 => "▪".into(),
+            4 => {
+                let dom = self.dom;
+                let parent = dom.node(id).parent?;
+                let start: i64 = dom
+                    .attr(parent, "start")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(1);
+                let before = dom
+                    .node(parent)
+                    .children
+                    .iter()
+                    .take_while(|c| **c != id)
+                    .filter(|c| dom.is_element(**c) && dom.tag(**c) == "li")
+                    .count() as i64;
+                let n = dom
+                    .attr(id, "value")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(start + before);
+                format!("{n}.")
+            }
+            _ => return None,
+        })
     }
 
     fn range_control(&self, id: NodeId, style: &Style) -> Control {
@@ -859,6 +892,9 @@ impl Painter<'_> {
         }
         if s.visible && painted {
             self.paint_box(b, px, py, clip, opacity);
+            if let Some(m) = &b.marker {
+                self.paint_marker(b, m, px, py, clip, opacity);
+            }
         } else {
             // Ko'rinmasa ham bosish uchun matn chegaralari kerak.
             self.record_stops(b, px, py);
@@ -1186,6 +1222,41 @@ impl Painter<'_> {
             self.canvas.fill_path(&p, bs.bg.with_alpha(opacity), clip);
             i = j + 1;
         }
+    }
+
+    /// Ro'yxat markeri: kontent chap chetidan tashqarida, birinchi qator tayanch chizig'ida.
+    fn paint_marker(&mut self, b: &LBox, m: &str, x: f32, y: f32, clip: Clip, opacity: f32) {
+        // Birinchi matn qatori (ichma-ich qutilar orqali).
+        fn first_line(b: &LBox, oy: f32) -> Option<(f32, Rc<Style>)> {
+            if let Kind::Para { lines, runs } = &b.kind {
+                let l = lines.first()?;
+                let run = l.frags.first().map_or(0, |f| f.run);
+                return Some((oy + l.y + l.baseline, runs.get(run)?.style.clone()));
+            }
+            b.children
+                .iter()
+                .filter(|c| !c.style.out_of_flow())
+                .find_map(|c| first_line(c, oy + c.y))
+        }
+        let s = &b.style;
+        let left = x + s.border[3] + s.padding[3].or0(b.w);
+        let (base, ts) = first_line(b, y).unwrap_or_else(|| {
+            let f = self.fonts.face(s.bold());
+            (
+                y + s.padding[0].or0(b.w) + f.ascender * s.font_size,
+                b.style.clone(),
+            )
+        });
+        let mut ms = (*ts).clone();
+        ms.color = s.color;
+        ms.deco = 0;
+        ms.italic = false;
+        let w = self
+            .fonts
+            .measure(m, ms.font_size, ms.bold(), ms.letter_spacing);
+        // Brauzer: marker va matn orasida ~0.5em.
+        let gap = if m.ends_with('.') { 0.3 } else { 0.55 } * ms.font_size;
+        self.text(m, left - gap - w, base, &ms, opacity, clip);
     }
 
     /// Brauzerdagidek checkbox (yumaloq burchakli kvadrat, belgi) yoki radio (doira, nuqta).
