@@ -1402,7 +1402,7 @@ fn layout_flex(
     oy: f32,
 ) -> f32 {
     let s = b.style.clone();
-    if s.grid && (!s.grid_cols.is_empty() || !s.grid_areas.is_empty()) {
+    if s.grid && (!s.grid_cols.is_empty() || !s.grid_areas.is_empty() || s.grid_col_flow) {
         return layout_grid(ctx, b, &s, content_w, content_h, ox, oy);
     }
     if s.row {
@@ -1503,6 +1503,72 @@ fn grid_area_rect(areas: &[Vec<String>], name: &str) -> Option<(usize, usize, us
         }
     }
     found.map(|(r0, c0, r1, c1)| (r0, c0, r1 - r0 + 1, c1 - c0 + 1))
+}
+
+/// `grid-auto-flow: column`: ustun bo'yicha joylash (`rows` ta qator, ustunlar kerakcha).
+/// Natija: kataklar va ustunlar soni.
+fn grid_place_cols(b: &LBox, explicit_cols: usize, rows: usize) -> (Vec<Cell>, usize) {
+    let mut taken = std::collections::HashSet::new();
+    let free = |taken: &std::collections::HashSet<(usize, usize)>, r, c, rs, cs| {
+        (r..r + rs).all(|r| (c..c + cs).all(|c| !taken.contains(&(r, c))))
+    };
+    let (mut cr, mut cc) = (0usize, 0usize);
+    let mut out = Vec::new();
+    let mut ncols = explicit_cols;
+    for (i, c) in b.children.iter().enumerate() {
+        if c.style.out_of_flow() {
+            continue;
+        }
+        let (col0, cspan) = grid_span(c.style.grid_col, explicit_cols.max(1), true);
+        let (row0, rspan) = grid_span(c.style.grid_row, rows, false);
+        let rspan = rspan.min(rows);
+        let (row, col) = match (row0, col0) {
+            (Some(r), Some(cl)) => (r.min(rows - rspan), cl),
+            (None, Some(cl)) => {
+                let r = (0..=rows - rspan)
+                    .find(|&r| free(&taken, r, cl, rspan, cspan))
+                    .unwrap_or(0);
+                (r, cl)
+            }
+            (fixed, None) => {
+                let (mut r, mut cl) = if b.style.grid_dense { (0, 0) } else { (cr, cc) };
+                loop {
+                    let r_try = fixed.map_or(r, |f| f.min(rows - rspan));
+                    if fixed.is_some_and(|f| f < r) {
+                        cl += 1;
+                        r = 0;
+                        continue;
+                    }
+                    if r_try + rspan <= rows && free(&taken, r_try, cl, rspan, cspan) {
+                        r = r_try;
+                        break;
+                    }
+                    r += 1;
+                    if r + rspan > rows || fixed.is_some() {
+                        cl += 1;
+                        r = 0;
+                    }
+                }
+                cr = r + rspan;
+                cc = cl;
+                (r, cl)
+            }
+        };
+        for rr in row..row + rspan {
+            for cc in col..col + cspan {
+                taken.insert((rr, cc));
+            }
+        }
+        ncols = ncols.max(col + cspan);
+        out.push(Cell {
+            i,
+            row,
+            col,
+            rspan,
+            cspan,
+        });
+    }
+    (out, ncols)
 }
 
 fn grid_place(b: &LBox, n: usize, explicit_rows: usize) -> Vec<Cell> {
@@ -1664,9 +1730,23 @@ fn layout_grid(
     oy: f32,
 ) -> f32 {
     let items = flow(b).count();
-    let tracks = grid_tracks(s, content_w, items);
+    let mut tracks = grid_tracks(s, content_w, items);
+    let explicit_rows = s.grid_rows.len().max(s.grid_areas.len());
+    let cells = if s.grid_col_flow {
+        let (cells, ncols) = grid_place_cols(b, tracks.len(), explicit_rows.max(1));
+        let auto = s.grid_auto_cols.unwrap_or(Track {
+            min: None,
+            max: TrackMax::Auto,
+        });
+        tracks.resize(ncols.max(tracks.len()), auto);
+        cells
+    } else {
+        if tracks.is_empty() && s.grid_auto_cols.is_some() {
+            tracks.extend(s.grid_auto_cols);
+        }
+        grid_place(b, tracks.len().max(1), explicit_rows)
+    };
     let n = tracks.len().max(1);
-    let cells = grid_place(b, n, s.grid_rows.len().max(s.grid_areas.len()));
     let ws = grid_widths(ctx, b, &tracks, content_w, s.col_gap, &cells);
     let mut xs = Vec::with_capacity(n + 1);
     let mut x = 0.0;

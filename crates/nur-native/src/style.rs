@@ -1076,6 +1076,10 @@ pub struct Style {
     pub grid_fill: u8,
     /// `grid-auto-flow: dense` — avtomatik elementlar oldingi bo'sh kataklarni to'ldiradi.
     pub grid_dense: bool,
+    /// `grid-auto-flow: column` — avtomatik elementlar ustun bo'yicha, yangi ustunlar qo'shiladi.
+    pub grid_col_flow: bool,
+    /// `grid-auto-columns` (yashirin ustunlar uchun).
+    pub grid_auto_cols: Option<Track>,
     /// `grid-column`: boshlanish, tugash chizig'i (manfiy — oxiridan), span.
     pub grid_col: (i16, i16, u16),
     /// `grid-template-rows` va `grid-auto-rows` (yashirin qatorlar uchun; bo'sh — `auto`).
@@ -1249,6 +1253,8 @@ impl Style {
             width_fit: 0,
             align_content: Align::Stretch,
             grid_dense: false,
+            grid_col_flow: false,
+            grid_auto_cols: None,
             container_type: 0,
             container_names: Rc::default(),
             line_clamp: 0,
@@ -1693,6 +1699,7 @@ pub fn compute(
     if s.grid
         && s.grid_cols.is_empty()
         && s.grid_areas.is_empty()
+        && !s.grid_col_flow
         && let Some(a) = s.place_items
     {
         s.justify = a;
@@ -1702,7 +1709,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 196] = [
+const PROPERTIES: [&str; 197] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1787,6 +1794,7 @@ const PROPERTIES: [&str; 196] = [
     "font-weight",
     "gap",
     "grid-area",
+    "grid-auto-columns",
     "grid-auto-flow",
     "grid-auto-rows",
     "grid-column",
@@ -2043,7 +2051,11 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.grid_row.2 = span;
             }
         }
-        "grid-auto-flow" => s.grid_dense = v.split_whitespace().any(|t| t == "dense"),
+        "grid-auto-flow" => {
+            s.grid_dense = v.split_whitespace().any(|t| t == "dense");
+            s.grid_col_flow = v.split_whitespace().any(|t| t == "column");
+        }
+        "grid-auto-columns" => s.grid_auto_cols = track(v, fs, env),
         "grid-template" => {
             // `qatorlar / ustunlar` yoki `"a a" 40px "b c" 1fr / 100px 1fr`.
             let parts = split_top(v, b'/');

@@ -128,3 +128,31 @@ fn grid_template_shorthand_and_dense() {
     assert_eq!(d3.y, d1.y, "dense");
     assert_eq!(d3.x, 50.0);
 }
+
+#[test]
+fn grid_column_flow() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(600, 300), || {
+        let mut g = el("div")
+            .style("display", "grid")
+            .style("grid-template-rows", "50px 50px")
+            .style("grid-auto-flow", "column")
+            .style("grid-auto-columns", "80px")
+            .style("width", "500px");
+        for i in 0..5 {
+            g = g.child(el("div").attr("id", format!("c{i}")));
+        }
+        g.child(el("div").attr("id", "wide").style("grid-row", "span 2"))
+    }) else {
+        return;
+    };
+    h.settle();
+    let b = &h.backend;
+    let r = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+    let pos = |id: &str| (r(id).x, r(id).y, r(id).w);
+    let (x0, y0, _) = pos("c0");
+    assert_eq!(pos("c1"), (x0, y0 + 50.0, 80.0));
+    assert_eq!(pos("c2"), (x0 + 80.0, y0, 80.0));
+    assert_eq!(pos("c4"), (x0 + 160.0, y0, 80.0));
+    // c4 dan keyingi bo'sh katak (2-qator) ikki qatorli elementga sig'maydi — yangi ustun.
+    assert_eq!((r("wide").x, r("wide").h), (x0 + 240.0, 100.0));
+}
