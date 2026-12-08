@@ -548,7 +548,8 @@ Belgilangan matn avtomatik `PRIMARY` bo'ladi (X11 va Wayland
 `zwp_primary_selection`), o'rta tugma uni bosilgan joyga qo'yadi — Linux odaticha.
 Sahifadagi oddiy matnni ham sichqoncha bilan belgilash mumkin (brauzerdagidek): sudrash,
 ikki marta bosish — so'z, uch marta — paragraf, Shift+bosish — kengaytirish (matn
-maydonlarida ham), Ctrl+A — butun sahifa; Ctrl+C, PRIMARY
+maydonlarida ham), Ctrl+A — butun sahifa; sudrab belgilashda ko'rsatkich oyna yoki
+maydon chetidan chiqsa, u o'zi aylanadi (uzoqlashgan sari tezroq); Ctrl+C, PRIMARY
 va o'ng tugma menyusi (Nusxalash) uni nusxalaydi. Qatorlar bo'shliq, paragraflar yangi
 qator bilan qo'shiladi. Tugma, havola va bosiladigan qatorlar (`cursor: pointer`) matni
 belgilanmaydi; matn ustida kursor I shaklida bo'ladi.

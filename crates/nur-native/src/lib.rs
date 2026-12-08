@@ -158,6 +158,9 @@ struct St {
     tooltip: Option<(NodeId, u64, bool)>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
     tip_suppressed: Option<NodeId>,
+    /// Belgilab sudrashda chetdan chiqilsa: aylanayotgan element, tezlik (px/ms),
+    /// ko'rsatkich joyi va oxirgi qadam vaqti.
+    autoscroll: Option<(NodeId, f32, (f32, f32), u64)>,
     /// Joriy bosishda Shift bosilganmi (belgilashni kengaytirish).
     shift: bool,
     /// Ochiq sana tanlagich.
@@ -316,6 +319,7 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 tooltip: None,
                 tip_suppressed: None,
+                autoscroll: None,
                 shift: false,
                 calendar: None,
                 frags: Vec::new(),
@@ -351,7 +355,7 @@ impl NativeBackend {
     /// Animatsiya davom etyapti — keyingi kadr kerak.
     pub fn is_animating(&self) -> bool {
         let st = self.st.borrow();
-        st.animating || !st.scroll_goal.is_empty()
+        st.animating || !st.scroll_goal.is_empty() || st.autoscroll.is_some()
     }
 
     /// Keyingi `pointer_down` Shift bilanmi (oyna sikli o'rnatadi).
@@ -747,30 +751,7 @@ impl NativeBackend {
                 return;
             }
         }
-        if self.st.borrow().doc_drag {
-            let at = self.frag_at(x, y, false);
-            let mut st = self.st.borrow_mut();
-            if let (Some(at), Some((a, head))) = (at, st.doc_sel)
-                && head != at
-            {
-                st.doc_sel = Some((a, at));
-                st.dirty = true;
-            }
-            st.cursor = style::Cursor::Text;
-            return;
-        }
-        let selecting = {
-            let st = self.st.borrow();
-            st.focus.filter(|_| st.text_drag)
-        };
-        if let Some(field) = selecting {
-            if let Some(c) = self.stop_at(field, x, y) {
-                let mut st = self.st.borrow_mut();
-                if st.caret != Some(c) {
-                    st.caret = Some(c);
-                    st.dirty = true;
-                }
-            }
+        if self.drag_select(x, y) {
             return;
         }
         let found = self.hit_with_cursor(x, y);
@@ -966,6 +947,7 @@ impl NativeBackend {
         {
             let mut st = self.st.borrow_mut();
             st.text_drag = false;
+            st.autoscroll = None;
             // Bo'sh (bir nuqtali) belgilash qoladi — Shift+bosish undan kengaytiradi.
             st.doc_drag = false;
         }
@@ -1952,6 +1934,86 @@ impl NativeBackend {
         Some((r.x + r.w / 2.0, r.y + r.h / 2.0))
     }
 
+    /// Belgilab sudrash (sahifa matni yoki matn maydoni): belgilash oxirini
+    /// ko'rsatkichga suradi; chetdan chiqilsa, avtomatik aylantirishni yoqadi.
+    /// `true` — sudrash davom etmoqda.
+    fn drag_select(&self, x: f32, y: f32) -> bool {
+        let (doc, field) = {
+            let st = self.st.borrow();
+            (st.doc_drag, st.focus.filter(|_| st.text_drag))
+        };
+        if !doc && field.is_none() {
+            self.st.borrow_mut().autoscroll = None;
+            return false;
+        }
+        if doc {
+            let at = self.frag_at(x, y, false);
+            let mut st = self.st.borrow_mut();
+            if let (Some(at), Some((a, head))) = (at, st.doc_sel)
+                && head != at
+            {
+                st.doc_sel = Some((a, at));
+                st.dirty = true;
+            }
+            st.cursor = style::Cursor::Text;
+        } else if let Some(field) = field
+            && let Some(c) = self.stop_at(field, x, y)
+        {
+            let mut st = self.st.borrow_mut();
+            if st.caret != Some(c) {
+                st.caret = Some(c);
+                st.dirty = true;
+            }
+        }
+        // Avtomatik aylantirish: chetdan qancha uzoq bo'lsa, shuncha tez.
+        let mut st = self.st.borrow_mut();
+        let (node, top, bottom) = match field {
+            Some(f) if st.extents.get(&f).is_some_and(|(c, v)| *c > *v + 0.5) => {
+                match st.hits.iter().find(|h| h.node == f) {
+                    Some(h) => (f, h.rect.y, h.rect.y + h.rect.h),
+                    None => return true,
+                }
+            }
+            Some(_) => return true,
+            None => (st.html, 24.0, st.viewport.1 - 24.0),
+        };
+        let past = if y < top {
+            y - top
+        } else if y > bottom {
+            y - bottom
+        } else {
+            0.0
+        };
+        if past == 0.0 {
+            st.autoscroll = None;
+        } else {
+            let speed = past.clamp(-150.0, 150.0) * 0.02;
+            let at = st.autoscroll.map_or(st.now, |a| a.3);
+            st.autoscroll = Some((node, speed, (x, y), at));
+        }
+        true
+    }
+
+    /// Avtomatik aylantirish qadami (taymerlar bilan har kadrda).
+    fn autoscroll_tick(&self) {
+        let pos = {
+            let mut st = self.st.borrow_mut();
+            let Some((node, speed, pos, at)) = st.autoscroll else {
+                return;
+            };
+            let dt = st.now.saturating_sub(at).min(50) as f32;
+            let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
+            let off = st.scroll.get(&node).copied().unwrap_or(0.0);
+            st.scroll.insert(node, (off + speed * dt).clamp(0.0, max));
+            st.scroll_goal.remove(&node);
+            let now = st.now;
+            st.autoscroll = Some((node, speed, pos, now));
+            st.dirty = true;
+            pos
+        };
+        self.drag_select(pos.0, pos.1);
+    }
+
     /// Sahifa matnini belgilashni boshlaydi (oldingisi tozalanadi). Ikki marta
     /// bosish — so'z, uch marta — paragraf.
     fn begin_doc_select(&self, x: f32, y: f32) {
@@ -2586,6 +2648,11 @@ impl NativeBackend {
             {
                 st.tooltip = Some((node, since, true));
                 st.dirty = true;
+            }
+            if st.autoscroll.is_some() {
+                drop(st);
+                self.autoscroll_tick();
+                st = self.st.borrow_mut();
             }
             if st
                 .focus

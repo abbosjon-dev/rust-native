@@ -896,3 +896,46 @@ fn shift_click_extends_selection() {
     b.set_shift(false);
     assert_eq!(b.doc_selection().as_deref(), Some("Hozircha vazifa yo'q"));
 }
+
+#[test]
+fn drag_selection_autoscrolls_textarea() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    add(&h, "Uzun izoh");
+    h.advance(0);
+    assert!(h.click_text("Uzun izoh"));
+    h.settle();
+    let area = b.find_by_tag("textarea").expect("izoh maydoni");
+    let r = b.rect_of(area).expect("ko'rinadi");
+    h.click_at(r.x + 10.0, r.y + 10.0);
+    let text: Vec<String> = (1..=12).map(|i| format!("Qator {i}")).collect();
+    for (i, line) in text.iter().enumerate() {
+        b.type_text(line);
+        if i < 11 {
+            b.key("Enter", None, false, false);
+        }
+    }
+    b.key("Home", None, false, true);
+    h.render();
+    assert_eq!(b.scroll_of(area), 0.0);
+    // Birinchi qatordan maydon ostiga sudrash — maydon o'zi aylanadi.
+    h.advance(1000);
+    b.pointer_down(r.x + 2.0, r.y + 14.0);
+    b.pointer_move(r.x + 60.0, r.y + r.h + 40.0);
+    assert!(b.is_animating());
+    for _ in 0..30 {
+        h.advance(16);
+        h.render();
+    }
+    let scrolled = b.scroll_of(area);
+    assert!(scrolled > 40.0, "aylandi: {scrolled}");
+    b.pointer_up(r.x + 60.0, r.y + r.h + 40.0);
+    let sel = b.selected_text().expect("belgilandi");
+    assert!(sel.starts_with("Qator 1\nQator 2\n"), "{sel:?}");
+    assert!(sel.lines().count() > 5, "{sel:?}");
+    // Qo'yib yuborilgach aylanish to'xtaydi.
+    h.advance(100);
+    h.render();
+    assert_eq!(b.scroll_of(area), scrolled);
+    assert!(!b.is_animating());
+}
