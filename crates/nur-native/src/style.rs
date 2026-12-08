@@ -966,6 +966,8 @@ pub struct Style {
     pub ellipsis: bool,
     /// `-webkit-line-clamp`: shuncha qatordan keyin `…` bilan kesiladi (0 — yo'q).
     pub line_clamp: u16,
+    /// `counter-reset` (0) / `counter-set` (1) / `counter-increment` (2) amallari.
+    pub counters: Option<Rc<[CounterOp]>>,
     /// `text-decoration-line` bitlari: [`UNDERLINE`], [`OVERLINE`], [`LINE_THROUGH`].
     pub deco: u8,
     /// `text-decoration-thickness` (0 — shrift o'lchamidan).
@@ -1154,6 +1156,7 @@ impl Style {
             ws: 0,
             ellipsis: false,
             line_clamp: 0,
+            counters: None,
             deco: 0,
             deco_thick: 0.0,
             deco_style: 0,
@@ -2027,23 +2030,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "list-style" | "list-style-type" => {
             for t in v.split_whitespace() {
-                let kind = match t {
-                    "none" => 0,
-                    "disc" => 1,
-                    "circle" => 2,
-                    "square" => 3,
-                    "decimal" => 4,
-                    "decimal-leading-zero" => 5,
-                    "lower-alpha" | "lower-latin" => 6,
-                    "upper-alpha" | "upper-latin" => 7,
-                    "lower-roman" => 8,
-                    "upper-roman" => 9,
-                    "lower-greek" => 10,
-                    _ => continue,
-                };
-                s.list_style = kind;
+                if let Some(kind) = list_kind(t) {
+                    s.list_style = kind;
+                }
             }
         }
+        "counter-reset" => s.counters = counter_ops(v, 0, 0, s.counters.take()),
+        "counter-set" => s.counters = counter_ops(v, 1, 0, s.counters.take()),
+        "counter-increment" => s.counters = counter_ops(v, 2, 1, s.counters.take()),
         "accent-color" => s.accent = parse_color(v, s.color).filter(|_| v != "auto"),
         "caret-color" => s.caret = parse_color(v, s.color).filter(|_| v != "auto"),
         "appearance" | "-webkit-appearance" => s.appearance_none = v == "none",
@@ -3215,6 +3209,56 @@ fn hsl_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
         l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
     };
     (f(0.0), f(8.0), f(4.0))
+}
+
+/// Hisoblagich amali: (tur, nom, qiymat) — tur 0 reset, 1 set, 2 increment.
+pub type CounterOp = (u8, Rc<str>, i64);
+
+/// `list-style-type` kalit so'zi → ichki kod (0 — none, 1..3 belgi, 4.. raqam).
+pub fn list_kind(t: &str) -> Option<u8> {
+    Some(match t {
+        "none" => 0,
+        "disc" => 1,
+        "circle" => 2,
+        "square" => 3,
+        "decimal" => 4,
+        "decimal-leading-zero" => 5,
+        "lower-alpha" | "lower-latin" => 6,
+        "upper-alpha" | "upper-latin" => 7,
+        "lower-roman" => 8,
+        "upper-roman" => 9,
+        "lower-greek" => 10,
+        _ => return None,
+    })
+}
+
+/// `counter-reset: a 2 b` → amallar; boshqa turdagi oldingi amallar saqlanadi.
+fn counter_ops(
+    v: &str,
+    kind: u8,
+    default: i64,
+    prev: Option<Rc<[CounterOp]>>,
+) -> Option<Rc<[CounterOp]>> {
+    let mut out: Vec<CounterOp> = prev
+        .map(|p| p.iter().filter(|o| o.0 != kind).cloned().collect())
+        .unwrap_or_default();
+    if v != "none" {
+        let words: Vec<&str> = v.split_whitespace().collect();
+        let mut i = 0;
+        while i < words.len() {
+            let name = words[i];
+            i += 1;
+            if name.parse::<i64>().is_ok() {
+                continue;
+            }
+            let n = words.get(i).and_then(|w| w.parse::<i64>().ok());
+            if n.is_some() {
+                i += 1;
+            }
+            out.push((kind, name.into(), n.unwrap_or(default)));
+        }
+    }
+    (!out.is_empty()).then(|| out.into())
 }
 
 #[cfg(test)]

@@ -598,6 +598,7 @@ diagonali bo'yicha ajraladi, radius bilan ham.
 `scroll-snap-type: x | y | both [mandatory]` + bolalarda `scroll-snap-align: start | center | end` — g'ildirak,
 klaviatura, inersiya va gorizontal aylantirish snap nuqtalariga tortiladi (`mandatory` — har harakat keyingi elementga).
 `::before`/`::after` `content`: bir nechta satr, `"\2022 "` kabi escape'lar, `attr(data-x)`, `open-quote`/`close-quote`.
+CSS hisoblagichlari: `counter-reset`/`counter-set`/`counter-increment`, `counter(nom, uslub)` va ichma-ich `counters(nom, ".")` — sarlavha raqamlash, ko'p darajali ro'yxatlar.
 Ro'yxat markerlari: `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower/upper-alpha`, `lower/upper-roman`,
 `lower-greek`; `<ol type="a|A|i|I">`, `start`, `reversed`, `<li value>`.
 Fon rasmi: `background-image: url(rasm.png | .jpg | data:…;base64,…)`, `background-size: cover | contain | <px>`,

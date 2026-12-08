@@ -35,6 +35,8 @@ pub struct Builder<'a> {
     pub anchor: Option<usize>,
     /// Kursor miltillab, hozir ko'rinmaydi.
     pub blink_off: bool,
+    /// CSS hisoblagichlari: (nom, qiymat, ko'lam — reset qilingan elementning ota-onasi).
+    pub counters: std::cell::RefCell<Vec<(Rc<str>, i64, NodeId)>>,
 }
 
 enum Item {
@@ -160,6 +162,12 @@ impl Builder<'_> {
         {
             anim.borrow_mut()
                 .apply(id, &mut style, &self.sheet.keyframes, self.env);
+        }
+        if style.display != Display::None
+            && let Some(ops) = &style.counters
+        {
+            let scope = self.dom.node(id).parent.unwrap_or(id);
+            self.counter_ops(ops, scope);
         }
         match style.display {
             Display::None => Vec::new(),
@@ -409,11 +417,14 @@ impl Builder<'_> {
         if matches!(content, "none" | "normal") {
             return None;
         }
-        let text = content_text(self.dom, id, content);
         let mut style = compute("span", &decls, &[], parent, self.env);
         if style.display == Display::None {
             return None;
         }
+        if let Some(ops) = &style.counters {
+            self.counter_ops(ops, id);
+        }
+        let text = content_text(self.dom, id, content, &self.counters.borrow());
         if let Some(anim) = self.anim {
             // Psevdo-elementning DOM tuguni yo'q — animatsiya uchun barqaror kalit.
             let key = NodeId(0x8000_0000 | (id.0 << 1) | u32::from(which == "after"));
@@ -478,7 +489,27 @@ impl Builder<'_> {
             }
         }
         out.extend(self.pseudo(id, "after", style));
+        // Shu element ichida ochilgan hisoblagichlar ko'lami tugadi.
+        self.counters.borrow_mut().retain(|c| c.2 != id);
         out
+    }
+
+    /// `counter-reset` → `counter-set` → `counter-increment` (CSS tartibi).
+    fn counter_ops(&self, ops: &[crate::style::CounterOp], scope: NodeId) {
+        let mut cs = self.counters.borrow_mut();
+        for kind in 0..3 {
+            for (_, name, n) in ops.iter().filter(|o| o.0 == kind) {
+                let found = cs.iter().rposition(|c| c.0 == *name);
+                match (kind, found) {
+                    // Aka-uka reset — o'sha hisoblagich qayta boshlanadi.
+                    (0, Some(i)) if cs[i].2 == scope => cs[i].1 = *n,
+                    // Yangi hisoblagich (reset bo'lmasa — 0 dan, so'ng amal).
+                    (0, _) | (_, None) => cs.push((name.clone(), *n, scope)),
+                    (1, Some(i)) => cs[i].1 = *n,
+                    (_, Some(i)) => cs[i].1 += *n,
+                }
+            }
+        }
     }
 
     /// Bolalar qutilari: flex ichida har bir matn/inline — alohida element,
@@ -671,8 +702,8 @@ fn counter_text(n: i64, kind: u8) -> String {
 }
 
 /// `content` qiymati: satrlar (`"\2022 "` kabi escape'lar bilan), `attr(x)`,
-/// `open-quote`/`close-quote`; `counter()`, `url()` — bo'sh.
-fn content_text(dom: &Dom, id: NodeId, v: &str) -> String {
+/// `open-quote`/`close-quote`, `counter()`/`counters()`; `url()` — bo'sh.
+fn content_text(dom: &Dom, id: NodeId, v: &str, counters: &[(Rc<str>, i64, NodeId)]) -> String {
     let mut out = String::new();
     let b: Vec<char> = v.chars().collect();
     let mut i = 0;
@@ -732,12 +763,75 @@ fn content_text(dom: &Dom, id: NodeId, v: &str) -> String {
         }
         match word.as_str() {
             "attr" => out.push_str(dom.attr(id, arg.trim()).unwrap_or("")),
+            "counter" | "counters" => {
+                // `counter(nom, uslub)` / `counters(nom, "ajratgich", uslub)`.
+                let args: Vec<&str> = split_args(&arg);
+                let name = args.first().copied().unwrap_or("");
+                let (sep, kind) = if word == "counters" {
+                    (args.get(1).map(|s| unquote(s)), args.get(2))
+                } else {
+                    (None, args.get(1))
+                };
+                let kind = kind.and_then(|k| crate::style::list_kind(k)).unwrap_or(4);
+                let fmt = |n: i64| match kind {
+                    0 => String::new(),
+                    1 => "•".into(),
+                    2 => "◦".into(),
+                    3 => "▪".into(),
+                    _ => counter_text(n, kind),
+                };
+                let vals: Vec<i64> = counters
+                    .iter()
+                    .filter(|c| &*c.0 == name)
+                    .map(|c| c.1)
+                    .collect();
+                match sep {
+                    Some(sep) => {
+                        let all: Vec<String> = if vals.is_empty() {
+                            vec![fmt(0)]
+                        } else {
+                            vals.iter().map(|n| fmt(*n)).collect()
+                        };
+                        out.push_str(&all.join(&sep));
+                    }
+                    None => out.push_str(&fmt(vals.last().copied().unwrap_or(0))),
+                }
+            }
             "open-quote" => out.push('“'),
             "close-quote" => out.push('”'),
             _ => {}
         }
     }
     out
+}
+
+/// Funksiya argumentlari: vergul bilan (qo'shtirnoq ichidagisi hisobga olinmaydi).
+fn split_args(arg: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut quote) = (0, None);
+    for (i, c) in arg.char_indices() {
+        match (c, quote) {
+            ('"' | '\'', None) => quote = Some(c),
+            (q, Some(o)) if q == o => quote = None,
+            (',', None) => {
+                out.push(arg[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(arg[start..].trim());
+    out
+}
+
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    let inner = s
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .or_else(|| s.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')))
+        .unwrap_or(s);
+    inner.to_owned()
 }
 
 /// `text-transform: capitalize`: har so'zning birinchi harfi katta.

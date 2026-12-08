@@ -546,6 +546,7 @@ impl NativeBackend {
                 caret: None,
                 anchor: None,
                 blink_off: false,
+                counters: Default::default(),
             };
             let mut base = style::Style::initial();
             base.font_size = 16.0;
@@ -571,6 +572,7 @@ impl NativeBackend {
             caret: st.caret,
             anchor: st.anchor,
             blink_off: !blink_on(st.now, st.blink_at),
+            counters: Default::default(),
         };
         let mut root = builder.build_root(st.html);
         let animating = {
