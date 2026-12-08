@@ -934,10 +934,12 @@ impl Painter<'_> {
         let (shift, caret_px) = self.record_stops(b, x);
         let caret_px = caret.and(caret_px).or(caret.map(|_| 0.0));
         if let (Some((from, to, bg)), Some((_, x0, stops))) = (selection, self.text_stops.last()) {
-            let (a, z) = (
+            // O'ngdan chapga matnda to'xtash joylari kamaymasligi mumkin.
+            let (p, q) = (
                 x0 + stops[from.min(stops.len() - 1)],
                 x0 + stops[to.min(stops.len() - 1)],
             );
+            let (a, z) = (p.min(q), p.max(q));
             let mut path = Path::new();
             self.rrect(
                 &mut path,

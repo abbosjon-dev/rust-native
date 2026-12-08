@@ -308,6 +308,8 @@ fn emoji_symbols_and_cjk() {
         "Yugurish 🏃 ❤️ ✅",
         "Oila bilan sayohat 👨\u{200D}👩\u{200D}👧 🇺🇿",
         "Sport 👍🏽 1\u{FE0F}\u{20E3} 🏳\u{FE0F}\u{200D}🌈",
+        "Arabcha: السلام عليكم (2024)",
+        "שלום עולם — 3 kun",
     ] {
         add(&h, title);
     }

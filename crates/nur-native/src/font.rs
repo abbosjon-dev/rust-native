@@ -12,6 +12,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
+use crate::bidi;
 use crate::gsub::{Gsub, Slot};
 use crate::raster::{Bitmap, Canvas, Clip, Color, Mask, Path, pt, rasterize};
 
@@ -448,6 +449,9 @@ pub struct Fonts {
     cache: RefCell<HashMap<(u8, u16, u32), Glyph>>,
 }
 
+/// Tayyor harf: (shrift, harf, belgining matndagi o'rni).
+type Shaped = (u8, u16, usize);
+
 /// (qalin, belgi, keyingi ko'rinish tanlagichi).
 type ResolveKey = (bool, char, Option<char>);
 
@@ -627,9 +631,34 @@ impl Fonts {
     /// Rangli emoji ketma-ketligi (ZWJ, teri rangi, tugma halqasi, teglar)
     /// bitta shriftda qoladi va GSUB orqali bitta rasmga birlashtiriladi.
     fn shape(&self, text: &str, bold: bool) -> Vec<(u8, u16, usize)> {
+        self.shape_bidi(text, bold).0
+    }
+
+    /// [`Self::shape`] + har bir belgining bidi darajasi (o'ngdan chapga belgi
+    /// bo'lsa). Harflar ko'rinish tartibida (chapdan o'ngga chiziladi).
+    fn shape_bidi(&self, text: &str, bold: bool) -> (Vec<Shaped>, Option<Vec<u8>>) {
         let mut out: Vec<(u8, u16, usize)> = Vec::with_capacity(text.len());
-        let mut chars = text.chars().enumerate().peekable();
-        while let Some((ci, c)) = chars.next() {
+        let levels = if bidi::has_rtl(text) {
+            bidi::levels(&text.chars().collect::<Vec<_>>())
+        } else {
+            None
+        };
+        // (ko'rinadigan belgi, asl belgi, o'rni): arab shakllari, qavslar aksi.
+        let seq: Vec<(char, char, usize)> = match &levels {
+            Some(lv) => {
+                let chars: Vec<char> = text.chars().collect();
+                let mut v = bidi::shape_arabic(&chars);
+                for x in &mut v {
+                    if lv[x.2] % 2 == 1 {
+                        x.0 = bidi::mirror(x.0);
+                    }
+                }
+                v
+            }
+            None => text.chars().enumerate().map(|(i, c)| (c, c, i)).collect(),
+        };
+        let mut chars = seq.iter().copied().peekable();
+        while let Some((c, orig, ci)) = chars.next() {
             if matches!(c, '\u{FE0E}' | '\u{FE0F}') {
                 continue;
             }
@@ -652,13 +681,25 @@ impl Fonts {
             if invisible(c) {
                 continue;
             }
-            let (idx, gid) = self.resolve(bold, c, chars.peek().map(|p| p.1));
+            let next = chars.peek().map(|p| p.0);
+            let (mut idx, mut gid) = self.resolve(bold, c, next);
+            if gid == 0 && c != orig {
+                // Shriftda taqdimot shakli yo'q — asl harf.
+                (idx, gid) = self.resolve(bold, orig, next);
+            }
             out.push((idx, gid, ci));
         }
         if out.iter().any(|g| g.0 >= 2) {
             self.ligatures(&mut out);
         }
-        out
+        if let Some(lv) = &levels {
+            let glyph_levels: Vec<u8> = out.iter().map(|g| lv[g.2]).collect();
+            out = bidi::reorder(&glyph_levels)
+                .into_iter()
+                .map(|i| out[i])
+                .collect();
+        }
+        (out, levels)
     }
 
     /// Bir xil rangli shriftdagi ketma-ket harflarga GSUB qo'llaydi.
@@ -686,17 +727,32 @@ impl Fonts {
     /// Birlashgan emoji ichidagi belgilar uning oxiriga to'g'ri keladi.
     pub fn stops(&self, text: &str, size: f32, bold: bool, spacing: f32) -> Vec<f32> {
         let n = text.chars().count();
-        let mut start = vec![None; n];
+        let (glyphs, levels) = self.shape_bidi(text, bold);
+        let rtl = |i: usize| levels.as_ref().is_some_and(|l| l[i] % 2 == 1);
+        // Har bir belgining birinchi harfi: chap cheti va kengligi.
+        let mut span: Vec<Option<(f32, f32)>> = vec![None; n];
         let mut pen = 0.0;
-        for (idx, gid, ci) in self.shape(text, bold) {
-            if let Some(s) = start.get_mut(ci) {
-                s.get_or_insert(pen);
+        for (idx, gid, ci) in glyphs {
+            let w = self.font(idx).advance(gid) * size + spacing;
+            if let Some(s) = span.get_mut(ci) {
+                s.get_or_insert((pen, w));
             }
-            pen += self.font(idx).advance(gid) * size + spacing;
+            pen += w;
         }
+        // Belgi oldidagi kursor: chapdan o'ngga matnda chap chetda, o'ngdan
+        // chapgada — o'ng chetda.
         let mut stops = vec![pen; n + 1];
+        if let Some(last) = (0..n).rev().find(|&i| span[i].is_some())
+            && let Some((x, w)) = span[last]
+        {
+            stops[n] = if rtl(last) { x } else { x + w };
+        }
         for i in (0..n).rev() {
-            stops[i] = start[i].unwrap_or(stops[i + 1]);
+            stops[i] = match span[i] {
+                Some((x, w)) if rtl(i) => x + w,
+                Some((x, _)) => x,
+                None => stops[i + 1],
+            };
         }
         stops
     }
@@ -901,5 +957,25 @@ mod shaping_tests {
         assert!((st[2] - st[1] - one).abs() < 0.5);
         // Oddiy matnga ta'sir qilmaydi.
         assert_eq!(fonts.shape("office", false).len(), 6);
+    }
+
+    #[test]
+    fn rtl_stops_and_arabic_forms() {
+        let Some(fonts) = Fonts::system() else {
+            return;
+        };
+        // Ibroniy: kursor o'ngdan chapga yuradi.
+        let st = fonts.stops("אבג", 20.0, false, 0.0);
+        assert!(st[0] > st[1] && st[1] > st[2] && st[2] > st[3], "{st:?}");
+        assert!(st[3].abs() < 0.01);
+        // Lotin + ibroniy: lotin qismi odatdagidek, keyin ibroniy so'z oxiridan.
+        let st = fonts.stops("ab אב", 20.0, false, 0.0);
+        assert!(st[0] < st[1] && st[1] < st[2] && st[2] < st[3]);
+        assert!(st[3] > st[4], "{st:?}");
+        // Arab: taqdimot shakllari (shriftda bo'lsa) — "بب" ikki xil harf bo'ladi.
+        let g = fonts.shape("بب", false);
+        if g.len() == 2 && fonts.font(g[0].0).glyph_id('\u{FE91}') != 0 {
+            assert_ne!(g[0].1, g[1].1, "bosh va oxirgi shakl farq qiladi");
+        }
     }
 }

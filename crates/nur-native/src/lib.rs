@@ -18,6 +18,7 @@
 //! - [`Headless`] — oynasiz: testlar va skrinshotlar uchun.
 
 pub mod anim;
+pub mod bidi;
 pub mod css;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub mod deco;

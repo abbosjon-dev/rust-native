@@ -445,6 +445,7 @@ crates/nur-native/src/
 ├── font.rs     TrueType o'quvchi (cmap 4/12, glyf, composite, .ttc), rangli emoji
 │               (CBLC/CBDT), zaxira shriftlar, glif keshi
 ├── gsub.rs     OpenType GSUB (1/2/4/5/6/7-turlar): emoji ketma-ketliklarini birlashtirish
+├── bidi.rs     o'ngdan chapga matn: Unicode bidi (W/N0/N/I qoidalari, L2), arab harf shakllari
 ├── anim.rs     @keyframes va transition: vaqt funksiyalari, oraliq qiymatlar
 ├── raster.rs   anti-aliasing'li rasterizator: path, egri chiziqlar, stroke,
 │               yumaloq to'rtburchak, blur soyalar, gradient, kesish maskasi
@@ -515,10 +516,15 @@ Emoji ketma-ketliklari shriftning GSUB (`ccmp`) jadvali bo'yicha bitta rasmga
 birlashadi: oilalar (👨‍👩‍👧), bayroqlar (🇺🇿, 🏳️‍🌈, teg-bayroqlar), teri rangi (👍🏽),
 tugmalar (1️⃣). Kursor bunday emojini bitta belgidek aylanib o'tadi.
 
+O'ngdan chapga yozuvlar (arab, ibroniy, fors) — Unicode bidi algoritmi bo'yicha: so'zlar
+o'ngdan chapga, ular ichidagi raqamlar va lotin so'zlar chapdan o'ngga, qavslar ko'zgu
+aksida va juft bo'lib. Arab harflari qo'shnilariga qarab bosh/o'rta/oxirgi shaklda
+ulanadi, lam-alif — bitta belgi. Kursor va belgilash RTL matnda ham ishlaydi.
+
 ![](docs/native-emoji.png)
 
 **Hozircha yo'q** (prototip):
-murakkab matn (RTL, lotin ligaturalari, arab/hind yozuvlari shakllanishi);
+murakkab matn (lotin ligaturalari, hind yozuvlari, arab harakatlarining joylashuvi, `direction: rtl`);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat
