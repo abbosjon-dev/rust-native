@@ -15,7 +15,10 @@ fn sample_png() -> String {
             });
         }
     }
-    let path = std::env::temp_dir().join(format!("nur-img-{}.png", std::process::id()));
+    // Testlar parallel ishlaydi: har chaqiruvga alohida fayl.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("nur-img-{}-{n}.png", std::process::id()));
     std::fs::write(&path, nur_native::png::encode_rgba(4, 2, &rgba)).unwrap();
     path.to_string_lossy().into_owned()
 }
