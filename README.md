@@ -539,6 +539,11 @@ ulanadi, lam-alif — bitta belgi. Kursor va belgilash RTL matnda ham ishlaydi.
 
 ![](docs/native-emoji.png)
 
+Kontenti sig'maydigan elementlar (`overflow: auto|scroll` va sahifaning o'zi) o'ng
+chetida ingichka ustki aylantirish chizig'i bilan chiziladi: tutqich fonga qarab och
+yoki to'q, sichqoncha ustiga kelganda kengayadi. Tutqichni sudrash mumkin, trekning
+bo'sh joyini bosish bir sahifa (ko'rinishning 90%) aylantiradi.
+
 **Hozircha yo'q** (prototip):
 murakkab matn (lotin ligaturalari, hind yozuvlari, arab harakatlarining joylashuvi, `direction: rtl`);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).

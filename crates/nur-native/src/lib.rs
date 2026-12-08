@@ -147,6 +147,11 @@ struct St {
     text_stops: Vec<render::TextStops>,
     /// Sichqoncha ostidagi element kursori.
     cursor: style::Cursor,
+    /// Chizilgan aylantirish chiziqlari, sichqoncha ustidagisi va sudralayotgani
+    /// (tugun, boshlang'ich y, boshlang'ich siljish, px → siljish nisbati).
+    scrollbars: Vec<Scrollbar>,
+    scrollbar_hover: Option<NodeId>,
+    scrollbar_drag: Option<(NodeId, f32, f32, f32)>,
     ranges: Vec<(NodeId, f32, f32)>,
     /// Sudralayotgan slayder.
     range_drag: Option<NodeId>,
@@ -267,6 +272,9 @@ impl NativeBackend {
                 caret: None,
                 text_stops: Vec::new(),
                 cursor: style::Cursor::Default,
+                scrollbars: Vec::new(),
+                scrollbar_hover: None,
+                scrollbar_drag: None,
                 ranges: Vec::new(),
                 range_drag: None,
                 anchor: None,
@@ -429,6 +437,29 @@ impl NativeBackend {
         {
             st.popup = None;
         }
+        // Aylantirish chiziqlari: kontent sig'maydigan har bir element ustida.
+        let mut bars: Vec<Scrollbar> = st
+            .extents
+            .iter()
+            .filter(|(_, (c, v))| *c > *v + 0.5)
+            .filter_map(|(&node, &(content, view))| {
+                let (rect, clip) = if node == st.html {
+                    (viewport, None)
+                } else {
+                    let h = hits.iter().rev().find(|h| h.node == node)?;
+                    (h.rect, Some(h.clip))
+                };
+                let off = st.scroll.get(&node).copied().unwrap_or(0.0);
+                Some(Scrollbar::new(node, rect, clip, content, view, off))
+            })
+            .collect();
+        // Ichkilar (kichikroq) ustida chiziladi va birinchi ushlanadi.
+        bars.sort_by(|a, b| b.track_h.total_cmp(&a.track_h));
+        let active = st.scrollbar_drag.map(|d| d.0).or(st.scrollbar_hover);
+        for bar in &bars {
+            bar.paint(&mut canvas, k, active == Some(bar.node));
+        }
+        st.scrollbars = bars;
         if let Some(pop) = &st.popup {
             let option = options_of(&st.dom, pop.select).first().copied();
             let style = style_chain(&builder, option.unwrap_or(pop.select));
@@ -514,6 +545,34 @@ impl NativeBackend {
             self.range_to_x(r, x);
             return;
         }
+        // Aylantirish chizig'i: sudrash va ustiga kelish.
+        {
+            let mut st = self.st.borrow_mut();
+            if let Some((node, y0, off0, ratio)) = st.scrollbar_drag {
+                let max = st.extents.get(&node).map_or(0.0, |(c, v)| (c - v).max(0.0));
+                st.scroll
+                    .insert(node, (off0 + (y - y0) * ratio).clamp(0.0, max));
+                st.dirty = true;
+                return;
+            }
+            let over = st
+                .scrollbars
+                .iter()
+                .rev()
+                .find(|b| b.hit_track(x, y))
+                .map(|b| b.node);
+            if over != st.scrollbar_hover {
+                st.scrollbar_hover = over;
+                st.dirty = true;
+            }
+            if over.is_some() {
+                st.cursor = style::Cursor::Default;
+                if !st.hover.is_empty() {
+                    st.hover.clear();
+                }
+                return;
+            }
+        }
         let selecting = {
             let st = self.st.borrow();
             st.focus.filter(|_| st.text_drag)
@@ -547,6 +606,9 @@ impl NativeBackend {
 
     pub fn pointer_leave(&self) {
         let mut st = self.st.borrow_mut();
+        if st.scrollbar_hover.take().is_some() {
+            st.dirty = true;
+        }
         if !st.hover.is_empty() {
             st.hover.clear();
             st.dirty = true;
@@ -563,6 +625,28 @@ impl NativeBackend {
                     st.dirty = true;
                     st.pressed = None;
                 }
+                return;
+            }
+        }
+        // Aylantirish chizig'i: tutqichni sudrash yoki trekni bosish (sahifalab).
+        {
+            let mut st = self.st.borrow_mut();
+            let bar = st
+                .scrollbars
+                .iter()
+                .rev()
+                .find(|b| b.hit_track(x, y))
+                .copied();
+            if let Some(bar) = bar {
+                let off = st.scroll.get(&bar.node).copied().unwrap_or(0.0);
+                if bar.hit_thumb(y) {
+                    st.scrollbar_drag = Some((bar.node, y, off, bar.ratio()));
+                } else {
+                    let step = bar.view * 0.9 * if y < bar.thumb_y { -1.0 } else { 1.0 };
+                    let max = bar.content - bar.view;
+                    st.scroll.insert(bar.node, (off + step).clamp(0.0, max));
+                }
+                st.dirty = true;
                 return;
             }
         }
@@ -672,6 +756,10 @@ impl NativeBackend {
     }
 
     pub fn pointer_up(&self, x: f32, y: f32) {
+        if self.st.borrow_mut().scrollbar_drag.take().is_some() {
+            self.st.borrow_mut().dirty = true;
+            return;
+        }
         self.st.borrow_mut().text_drag = false;
         let dragged = self.st.borrow_mut().range_drag.take();
         if let Some(r) = dragged {
@@ -1554,6 +1642,11 @@ impl NativeBackend {
 
     /// Element chizilgan joy (CSS px), agar ko'rinsa. Paragraf ichidagi inline
     /// element (masalan, `span`) uchun — uni o'z ichiga olgan eng yaqin quti.
+    /// Elementning joriy aylantirish siljishi (CSS px).
+    pub fn scroll_of(&self, id: NodeId) -> f32 {
+        self.st.borrow().scroll.get(&id).copied().unwrap_or(0.0)
+    }
+
     pub fn rect_of(&self, id: NodeId) -> Option<Rect> {
         let st = self.st.borrow();
         ancestors(&st.dom, id)
@@ -1659,6 +1752,100 @@ fn ancestors(dom: &Dom, id: NodeId) -> Vec<NodeId> {
 
 fn is_inert(dom: &Dom, id: NodeId) -> bool {
     ancestors(dom, id).into_iter().any(|n| dom.flag(n, "inert"))
+}
+
+/// Aylantirish chizig'i (CSS px): ingichka, yumaloq tutqich element o'ng chetida.
+#[derive(Clone, Copy, Debug)]
+struct Scrollbar {
+    node: NodeId,
+    /// Trek: x (o'ng chet), yuqori, balandlik.
+    right: f32,
+    top: f32,
+    track_h: f32,
+    thumb_y: f32,
+    thumb_h: f32,
+    content: f32,
+    view: f32,
+    clip: Option<raster::Clip>,
+}
+
+impl Scrollbar {
+    const HIT: f32 = 14.0;
+
+    fn new(
+        node: NodeId,
+        rect: Rect,
+        clip: Option<raster::Clip>,
+        content: f32,
+        view: f32,
+        off: f32,
+    ) -> Scrollbar {
+        let (top, track_h) = (rect.y + 3.0, (rect.h - 6.0).max(0.0));
+        let thumb_h = (track_h * view / content).clamp(24.0_f32.min(track_h), track_h);
+        let max = (content - view).max(1e-3);
+        Scrollbar {
+            node,
+            right: rect.x + rect.w - 2.0,
+            top,
+            track_h,
+            thumb_y: top + (off / max).clamp(0.0, 1.0) * (track_h - thumb_h),
+            thumb_h,
+            content,
+            view,
+            clip,
+        }
+    }
+
+    fn hit_track(&self, x: f32, y: f32) -> bool {
+        x >= self.right - Self::HIT
+            && x <= self.right + 2.0
+            && y >= self.top
+            && y <= self.top + self.track_h
+    }
+
+    fn hit_thumb(&self, y: f32) -> bool {
+        y >= self.thumb_y && y <= self.thumb_y + self.thumb_h
+    }
+
+    /// Tutqich 1 px siljiganda kontent qancha siljiydi.
+    fn ratio(&self) -> f32 {
+        (self.content - self.view) / (self.track_h - self.thumb_h).max(1.0)
+    }
+
+    fn paint(&self, canvas: &mut Canvas, k: f32, active: bool) {
+        let w = if active { 8.0 } else { 5.0 };
+        let x = self.right - w;
+        let clip = self.clip.unwrap_or(canvas.full()).intersect(canvas.full());
+        // Fon yorqinligiga qarab: och fonda to'q, to'q fonda och tutqich.
+        let (cx, cy) = (
+            ((x + w / 2.0) * k) as usize,
+            ((self.thumb_y + self.thumb_h / 2.0) * k) as usize,
+        );
+        let under = canvas
+            .px
+            .get(cy.min(canvas.h.saturating_sub(1)) * canvas.w + cx.min(canvas.w.saturating_sub(1)))
+            .copied()
+            .unwrap_or(0xFFFFFF);
+        let lum = 0.299 * ((under >> 16) & 255) as f32
+            + 0.587 * ((under >> 8) & 255) as f32
+            + 0.114 * (under & 255) as f32;
+        let ink = if lum < 110.0 {
+            Color::WHITE
+        } else {
+            Color::BLACK
+        };
+        let alpha = if active { 0.5 } else { 0.3 };
+        let mut p = raster::Path::new();
+        p.rounded_rect(
+            x * k,
+            self.thumb_y * k,
+            w * k,
+            self.thumb_h * k,
+            [w * k / 2.0; 4],
+            false,
+        );
+        canvas.fill_path(&p, ink.with_alpha(alpha), clip);
+    }
 }
 
 fn collect_extents(b: &layout::LBox, out: &mut HashMap<NodeId, (f32, f32)>) {
