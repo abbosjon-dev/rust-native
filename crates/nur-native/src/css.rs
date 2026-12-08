@@ -303,6 +303,10 @@ impl Sheet {
     fn style_rule(&mut self, prelude: &str, body: &str, media: Media, layer: u16) {
         let (decl_text, nested) = split_nested(body);
         let decls = std::rc::Rc::new(parse_decls(&decl_text));
+        if decls.iter().any(|d| d.name.starts_with("container")) {
+            // `cq*` birliklari uchun ham konteyner o'lchamlari kerak.
+            self.containers = true;
+        }
         for (inner_prelude, inner_body) in nested {
             let inner_prelude = inner_prelude.trim();
             if let Some(at) = inner_prelude.strip_prefix('@') {

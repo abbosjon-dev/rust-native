@@ -560,6 +560,7 @@ impl NativeBackend {
             root_font: 16.0,
             vw,
             vh,
+            cq: (vw, vh),
         };
         // `rem` — html elementining shrift o'lchami.
         let root_font = {

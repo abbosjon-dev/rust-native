@@ -51,3 +51,29 @@ fn container_queries() {
     // Konteynersiz element — so'rovlar mos kelmaydi.
     assert_eq!((r("loose").w, r("loose").h), (10.0, 10.0));
 }
+
+#[test]
+fn container_units() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(800, 400), || {
+        el("div").child(
+            el("div")
+                .attr("class", "box")
+                .style("width", "400px")
+                .style("height", "200px")
+                .child(el("div").attr("id", "a"))
+                .child(el("div").attr("id", "b")),
+        )
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        ".box { container-type: size }
+         #a { width: 50cqw; height: 10cqh }
+         #b { width: calc(25cqi + 10px); height: 5vmin }",
+    );
+    h.settle();
+    let b = &h.backend;
+    let r = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+    assert_eq!((r("a").w, r("a").h), (200.0, 20.0));
+    assert_eq!((r("b").w, r("b").h), (110.0, 20.0));
+}

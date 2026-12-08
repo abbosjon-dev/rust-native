@@ -1355,6 +1355,8 @@ pub struct Env {
     pub root_font: f32,
     pub vw: f32,
     pub vh: f32,
+    /// Eng yaqin konteynerning kontent o'lchami (`cqw`/`cqh`); yo'q bo'lsa — viewport.
+    pub cq: (f32, f32),
 }
 
 pub const UNDERLINE: u8 = 1;
@@ -2932,6 +2934,12 @@ pub fn parse_len(v: &str, fs: f32, env: Env) -> Len {
         "%" => Len::Val { px: 0.0, pct: n },
         "vh" | "dvh" | "svh" | "lvh" => Len::px(n * env.vh / 100.0),
         "vw" | "dvw" | "svw" => Len::px(n * env.vw / 100.0),
+        "vmin" => Len::px(n * env.vw.min(env.vh) / 100.0),
+        "vmax" => Len::px(n * env.vw.max(env.vh) / 100.0),
+        "cqw" | "cqi" => Len::px(n * env.cq.0 / 100.0),
+        "cqh" | "cqb" => Len::px(n * env.cq.1 / 100.0),
+        "cqmin" => Len::px(n * env.cq.0.min(env.cq.1) / 100.0),
+        "cqmax" => Len::px(n * env.cq.0.max(env.cq.1) / 100.0),
         "ch" => Len::px(n * fs * 0.55),
         _ => Len::px(n),
     }
@@ -3767,6 +3775,7 @@ mod tests {
         root_font: 15.0,
         vw: 400.0,
         vh: 800.0,
+        cq: (400.0, 800.0),
     };
 
     #[test]

@@ -86,6 +86,24 @@ fn anonymous(parent: &Style) -> Style {
 }
 
 impl Builder<'_> {
+    /// `cq*` birliklari uchun: eng yaqin ota konteynerning o'lchami.
+    fn env_at(&self, id: NodeId) -> Env {
+        let Some(map) = self.state.containers.filter(|m| !m.is_empty()) else {
+            return self.env;
+        };
+        let mut cur = self.dom.node(id).parent;
+        while let Some(a) = cur {
+            if let Some((_, w, h)) = map.get(&a) {
+                return Env {
+                    cq: (*w, *h),
+                    ..self.env
+                };
+            }
+            cur = self.dom.node(a).parent;
+        }
+        self.env
+    }
+
     pub fn style_of(&self, id: NodeId, parent: &Style) -> Style {
         let dom = self.dom;
         let decls = self.sheet.matching(self.state, id, None);
@@ -115,7 +133,7 @@ impl Builder<'_> {
             }
             _ => parent,
         };
-        let mut s = compute(dom.tag(id), &decls, &inline, parent, self.env);
+        let mut s = compute(dom.tag(id), &decls, &inline, parent, self.env_at(id));
         // UA qoidasi: `[hidden] { display: none }` (agar CSS boshqacha demasa).
         if dom.flag(id, "hidden") && !decls.iter().any(|d| d.name == "display") {
             s.display = Display::None;
@@ -206,7 +224,7 @@ impl Builder<'_> {
             && style.display != Display::None
         {
             anim.borrow_mut()
-                .apply(id, &mut style, &self.sheet.keyframes, self.env);
+                .apply(id, &mut style, &self.sheet.keyframes, self.env_at(id));
         }
         if style.display != Display::None
             && let Some(ops) = &style.counters
