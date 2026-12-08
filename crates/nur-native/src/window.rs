@@ -21,6 +21,8 @@ pub enum WinEvent {
     Motion(f32, f32),
     Down(f32, f32),
     Up(f32, f32),
+    /// O'rta tugma (PRIMARY'ni qo'yish).
+    Middle(f32, f32),
     /// Aylantirish: joy va siljish (CSS piksellarda, pastga — musbat).
     Wheel(f32, f32, f32),
     Key {
@@ -51,6 +53,14 @@ pub trait Window {
     /// Kadrning `region` qismi o'zgargan. `false` — hozir chiqarib bo'lmadi
     /// (bo'sh bufer yo'q), keyinroq yana urinish kerak.
     fn present(&mut self, canvas: &Canvas, region: Region) -> io::Result<bool>;
+    /// Belgilangan matn (PRIMARY: o'rta tugma bilan qo'yiladi).
+    fn set_primary(&mut self, _text: String) -> io::Result<()> {
+        Ok(())
+    }
+    /// PRIMARY matni: bizda bo'lsa — darhol, aks holda keyinroq [`WinEvent::Paste`].
+    fn request_primary(&mut self) -> io::Result<Option<String>> {
+        Ok(None)
+    }
     /// Matnni tizim buferiga qo'yadi.
     fn set_clipboard(&mut self, text: String) -> io::Result<()>;
     /// Bufer bizda bo'lsa — matni darhol; aks holda javob keyinroq
@@ -100,6 +110,7 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
     let mut size = None;
     // `Auto` — birinchi aylanishda strelka albatta o'rnatiladi.
     let mut cursor = Cursor::Auto;
+    let mut primary: Option<String> = None;
     backend.set_system_clipboard(true);
     loop {
         let wait = backend
@@ -136,6 +147,13 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                 WinEvent::Motion(x, y) => backend.pointer_move(x / k, y / k),
                 WinEvent::Down(x, y) => backend.pointer_down(x / k, y / k),
                 WinEvent::Up(x, y) => backend.pointer_up(x / k, y / k),
+                WinEvent::Middle(x, y) => {
+                    if backend.middle_click(x / k, y / k)
+                        && let Some(text) = win.request_primary()?
+                    {
+                        backend.paste_text(&text);
+                    }
+                }
                 WinEvent::Wheel(x, y, dy) => backend.wheel(x / k, y / k, dy),
                 WinEvent::Leave => backend.pointer_leave(),
                 WinEvent::Key {
@@ -157,6 +175,13 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
         if backend.cursor() != cursor {
             cursor = backend.cursor();
             win.set_cursor(cursor)?;
+        }
+        // Belgilangan matn PRIMARY bo'ladi (faqat o'zgarganda).
+        if let Some(text) = backend.primary_text()
+            && primary.as_ref() != Some(&text)
+        {
+            primary = Some(text.clone());
+            win.set_primary(text)?;
         }
         // Nusxalash/qo'yish: tizim buferi.
         if let Some(text) = backend.take_copied() {
@@ -215,6 +240,7 @@ impl Window for crate::x11::Conn {
                     XEvent::Press(4, x, y) => WinEvent::Wheel(f32::from(x), f32::from(y), -60.0),
                     XEvent::Press(5, x, y) => WinEvent::Wheel(f32::from(x), f32::from(y), 60.0),
                     XEvent::Release(1, x, y) => WinEvent::Up(f32::from(x), f32::from(y)),
+                    XEvent::Press(2, x, y) => WinEvent::Middle(f32::from(x), f32::from(y)),
                     XEvent::Press(..) | XEvent::Release(..) => return None,
                     XEvent::Key { keysym, state } => WinEvent::Key {
                         keysym,
@@ -240,6 +266,14 @@ impl Window for crate::x11::Conn {
 
     fn request_paste(&mut self) -> io::Result<Option<String>> {
         crate::x11::Conn::request_paste(self)
+    }
+
+    fn set_primary(&mut self, text: String) -> io::Result<()> {
+        crate::x11::Conn::set_primary(self, text)
+    }
+
+    fn request_primary(&mut self) -> io::Result<Option<String>> {
+        crate::x11::Conn::request_primary(self)
     }
 
     fn set_cursor(&mut self, cursor: Cursor) -> io::Result<()> {

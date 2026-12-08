@@ -343,3 +343,35 @@ fn cursor_shapes_follow_css() {
     h.backend.pointer_move(5.0, 700.0);
     assert_eq!(h.backend.cursor(), Cursor::Default);
 }
+
+#[test]
+fn primary_selection_and_middle_click() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    let input = b.focused().expect("autofocus");
+    b.type_text("Non olish");
+    assert_eq!(b.primary_text(), None, "belgilash yo'q");
+    b.key("ArrowLeft", None, true, true);
+    assert_eq!(b.primary_text().as_deref(), Some("olish"));
+    // Sudrash davomida PRIMARY o'zgarmaydi — faqat qo'yib yuborilganda.
+    h.render();
+    let r = b.rect_of(input).expect("ko'rinadi");
+    let y = r.y + r.h / 2.0;
+    b.pointer_down(r.x + 1.0, y);
+    b.pointer_move(r.x + r.w - 2.0, y);
+    assert_eq!(b.primary_text(), None);
+    b.pointer_up(r.x + r.w - 2.0, y);
+    assert_eq!(b.primary_text().as_deref(), Some("Non olish"));
+    // O'rta tugma: maydon boshiga kursor qo'yiladi (keyin PRIMARY qo'yiladi).
+    h.advance(1000);
+    assert!(b.middle_click(r.x + 1.0, y));
+    assert_eq!(b.caret(), Some(0));
+    assert_eq!(b.selected_text(), None);
+    b.paste_text("Sut, ");
+    assert_eq!(b.value_of(input), "Sut, Non olish");
+    // Matn maydoni bo'lmagan joyda — hech narsa.
+    let menu = menu_button(&h);
+    let m = b.rect_of(menu).expect("menyu");
+    assert!(!b.middle_click(m.x + m.w / 2.0, m.y + m.h / 2.0));
+    assert_eq!(b.focused(), Some(input));
+}

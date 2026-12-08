@@ -32,6 +32,8 @@ pub struct Conn {
     paste_prop: u32,
     /// Bufer bizda bo'lsa — uning matni.
     owned: Option<String>,
+    /// PRIMARY (belgilangan matn) bizda bo'lsa — uning matni.
+    primary: Option<String>,
     /// `cursor` shrifti va yaratilgan kursorlar (shrift belgisi → id).
     cursor_font: u32,
     cursors: std::collections::HashMap<u16, u32>,
@@ -55,6 +57,7 @@ pub enum XEvent {
 }
 
 /// Ko'p ishlatiladigan oldindan belgilangan atomlar.
+const ATOM_PRIMARY: u32 = 1;
 const ATOM_ATOM: u32 = 4;
 const ATOM_STRING: u32 = 31;
 
@@ -165,6 +168,7 @@ impl Conn {
             cursors: std::collections::HashMap::new(),
             paste_prop: 0,
             owned: None,
+            primary: None,
         };
         c.window = c.new_id();
         // CreateWindow: fon oq, voqealar: tugma, ko'rsatkich, klaviatura, Expose, o'lcham.
@@ -497,13 +501,21 @@ impl Conn {
             22 => events.push(XEvent::Resize(u16_at(20), u16_at(22))),
             // SelectionClear: bufer boshqa dasturga o'tdi.
             29 if u32_at(12) == self.clipboard => self.owned = None,
+            29 if u32_at(12) == ATOM_PRIMARY => self.primary = None,
             // SelectionRequest: boshqa dastur bizdagi matnni so'rayapti.
             30 => {
                 let (time, requestor, selection, target, prop) =
                     (u32_at(4), u32_at(12), u32_at(16), u32_at(20), u32_at(24));
                 let prop = if prop == 0 { target } else { prop };
-                let answered = match &self.owned {
-                    Some(text) if selection == self.clipboard => {
+                let owned = if selection == self.clipboard {
+                    &self.owned
+                } else if selection == ATOM_PRIMARY {
+                    &self.primary
+                } else {
+                    &None
+                };
+                let answered = match owned {
+                    Some(text) => {
                         if target == self.targets {
                             let list: Vec<u8> = [self.targets, self.utf8, ATOM_STRING]
                                 .iter()
@@ -582,14 +594,26 @@ impl Conn {
 
     /// Matnni tizim buferiga qo'yadi (`CLIPBOARD` egasi bo'lamiz).
     pub fn set_clipboard(&mut self, text: String) -> io::Result<()> {
+        self.own(self.clipboard)?;
+        self.owned = Some(text);
+        Ok(())
+    }
+
+    /// Belgilangan matn: `PRIMARY` egasi bo'lamiz.
+    pub fn set_primary(&mut self, text: String) -> io::Result<()> {
+        self.own(ATOM_PRIMARY)?;
+        self.primary = Some(text);
+        Ok(())
+    }
+
+    /// SetSelectionOwner.
+    fn own(&mut self, selection: u32) -> io::Result<()> {
         let mut r = vec![22, 0];
         r.extend_from_slice(&4u16.to_le_bytes());
         r.extend_from_slice(&self.window.to_le_bytes());
-        r.extend_from_slice(&self.clipboard.to_le_bytes());
+        r.extend_from_slice(&selection.to_le_bytes());
         r.extend_from_slice(&0u32.to_le_bytes()); // CurrentTime
-        self.sock.write_all(&r)?;
-        self.owned = Some(text);
-        Ok(())
+        self.sock.write_all(&r)
     }
 
     /// Bufer bizda bo'lsa — matni darhol; aks holda so'rov yuboriladi va javob
@@ -598,10 +622,23 @@ impl Conn {
         if let Some(text) = &self.owned {
             return Ok(Some(text.clone()));
         }
+        self.convert(self.clipboard)
+    }
+
+    /// `request_paste` kabi, lekin `PRIMARY` uchun.
+    pub fn request_primary(&mut self) -> io::Result<Option<String>> {
+        if let Some(text) = &self.primary {
+            return Ok(Some(text.clone()));
+        }
+        self.convert(ATOM_PRIMARY)
+    }
+
+    /// ConvertSelection: matnni bizning xususiyatimizga so'raymiz.
+    fn convert(&mut self, selection: u32) -> io::Result<Option<String>> {
         let mut r = vec![24, 0];
         r.extend_from_slice(&6u16.to_le_bytes());
         r.extend_from_slice(&self.window.to_le_bytes());
-        r.extend_from_slice(&self.clipboard.to_le_bytes());
+        r.extend_from_slice(&selection.to_le_bytes());
         r.extend_from_slice(&self.utf8.to_le_bytes());
         r.extend_from_slice(&self.paste_prop.to_le_bytes());
         r.extend_from_slice(&0u32.to_le_bytes());

@@ -1337,6 +1337,46 @@ impl NativeBackend {
     }
 
     /// Belgilangan matn (sinovlar uchun).
+    /// PRIMARY uchun matn: belgilash tugagan (sudrash emas), bo'sh emas, parol emas.
+    pub fn primary_text(&self) -> Option<String> {
+        {
+            let st = self.st.borrow();
+            let focus = st.focus?;
+            if st.text_drag || st.dom.attr(focus, "type") == Some("password") {
+                return None;
+            }
+        }
+        self.selected_text().filter(|t| !t.is_empty())
+    }
+
+    /// O'rta tugma: matn maydoni ustida bo'lsa — fokus va kursor shu joyga, `true`
+    /// (keyin PRIMARY matni qo'yiladi). Boshqa joyda hech narsa qilmaydi.
+    pub fn middle_click(&self, x: f32, y: f32) -> bool {
+        let Some(target) = self.hit(x, y) else {
+            return false;
+        };
+        let field = {
+            let st = self.st.borrow();
+            st.dom.closest(target, |n| st.dom.is_focusable(n))
+        };
+        let Some(field) = field else { return false };
+        let editable = {
+            let st = self.st.borrow();
+            matches!(st.dom.tag(field), "input" | "textarea")
+                && !st.dom.flag(field, "disabled")
+                && !st.dom.flag(field, "readonly")
+        };
+        let Some(caret) = editable.then(|| self.stop_at(field, x)).flatten() else {
+            return false;
+        };
+        self.set_focus(Some(field), false);
+        let mut st = self.st.borrow_mut();
+        st.anchor = Some(caret);
+        st.caret = Some(caret);
+        st.dirty = true;
+        true
+    }
+
     pub fn selected_text(&self) -> Option<String> {
         let value = {
             let st = self.st.borrow();

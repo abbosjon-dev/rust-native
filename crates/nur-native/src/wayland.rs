@@ -11,7 +11,8 @@
 //! - `wl_seat`: sichqoncha (o'z kursorimiz bilan) va klaviatura — kompozitor
 //!   yuborgan XKB xaritasini o'zimiz o'qiymiz (tugma kodlari, belgilar, guruhlar,
 //!   Shift/CapsLock/Ctrl/AltGr), tugmani bosib turish takrorlanadi;
-//! - `wl_data_device_manager`: nusxalash/qo'yish (tizim buferi).
+//! - `wl_data_device_manager`: nusxalash/qo'yish (tizim buferi);
+//!   `zwp_primary_selection_device_manager_v1`: belgilangan matn (o'rta tugma).
 //!
 //! libc'dan faqat `sendmsg`/`recvmsg` (deskriptor uzatish) va `pipe2`.
 
@@ -292,6 +293,10 @@ enum Obj {
     DataDevice,
     Source,
     Offer,
+    PrimaryManager,
+    PrimaryDevice,
+    PrimarySource,
+    PrimaryOffer,
     DecorationManager,
     Decoration,
     Output,
@@ -402,6 +407,12 @@ pub struct Wl {
     source: u32,
     owned: Option<String>,
     paste_rx: Option<mpsc::Receiver<String>>,
+    // PRIMARY (belgilangan matn, o'rta tugma).
+    primary_manager: u32,
+    primary_device: u32,
+    primary_selection: Option<u32>,
+    primary_source: u32,
+    primary_owned: Option<String>,
 }
 
 impl Wl {
@@ -479,6 +490,11 @@ impl Wl {
             source: 0,
             owned: None,
             paste_rx: None,
+            primary_manager: 0,
+            primary_device: 0,
+            primary_selection: None,
+            primary_source: 0,
+            primary_owned: None,
         };
         let registry = wl.new_id(Obj::Registry);
         wl.send(Msg::new(1, 1).u(registry))?; // wl_display.get_registry
@@ -492,6 +508,7 @@ impl Wl {
                 "xdg_wm_base" => (Obj::WmBase, 2),
                 "wl_seat" if wl.seat == 0 => (Obj::Seat, 5),
                 "wl_data_device_manager" => (Obj::DeviceManager, 3),
+                "zwp_primary_selection_device_manager_v1" => (Obj::PrimaryManager, 1),
                 "zxdg_decoration_manager_v1" => (Obj::DecorationManager, 1),
                 "wl_output" => (Obj::Output, 2),
                 "wp_cursor_shape_manager_v1" => (Obj::CursorShapeManager, 1),
@@ -524,6 +541,7 @@ impl Wl {
                 Obj::WmBase => wl.wm_base = id,
                 Obj::Seat => wl.seat = id,
                 Obj::DeviceManager => wl.device_manager = id,
+                Obj::PrimaryManager => wl.primary_manager = id,
                 Obj::Viewporter => wl.viewporter = id,
                 Obj::CursorShapeManager => wl.shape_manager = id,
                 Obj::FractionalManager => wl.fractional_manager = id,
@@ -539,6 +557,11 @@ impl Wl {
             wl.data_device = wl.new_id(Obj::DataDevice);
             let (dm, dd, seat) = (wl.device_manager, wl.data_device, wl.seat);
             wl.send(Msg::new(dm, 1).u(dd).u(seat))?;
+        }
+        if wl.primary_manager != 0 && wl.seat != 0 {
+            wl.primary_device = wl.new_id(Obj::PrimaryDevice);
+            let (pm, pd, seat) = (wl.primary_manager, wl.primary_device, wl.seat);
+            wl.send(Msg::new(pm, 1).u(pd).u(seat))?; // get_device
         }
 
         wl.surface = wl.new_id(Obj::Surface);
@@ -980,6 +1003,11 @@ impl Wl {
                 if button == 0x110 {
                     // BTN_LEFT
                     self.pointer_button(state == 1)?;
+                } else if button == 0x112 && state == 1 && !self.in_bar {
+                    // BTN_MIDDLE: PRIMARY'ni qo'yish.
+                    let ((x, y), k) = (self.pointer_at, self.scale);
+                    let y = y - self.bar_h() as f32;
+                    self.events.push(WinEvent::Middle(x * k, y * k));
                 }
             }
             (Obj::Pointer, 4) => {
@@ -1049,16 +1077,35 @@ impl Wl {
                 }
                 self.selection = (id != 0).then_some(id);
             }
-            (Obj::Offer, 0) => {
+            (Obj::PrimaryDevice, 0) => {
+                let id = a.u();
+                self.objs.insert(id, Obj::PrimaryOffer);
+                self.offers.insert(id, Vec::new());
+            }
+            (Obj::PrimaryDevice, 1) => {
+                let id = a.u();
+                if let Some(old) = self.primary_selection.take()
+                    && old != id
+                {
+                    self.drop_offer(old)?;
+                }
+                self.primary_selection = (id != 0).then_some(id);
+            }
+            (Obj::Offer | Obj::PrimaryOffer, 0) => {
                 let mime = a.s();
                 if let Some(list) = self.offers.get_mut(&object) {
                     list.push(mime);
                 }
             }
-            (Obj::Source, 1) => {
+            (Obj::Source, 1) | (Obj::PrimarySource, 0) => {
                 let _mime = a.s();
                 if let Some(fd) = self.fds.pop_front() {
-                    let text = self.owned.clone().unwrap_or_default();
+                    let owned = if self.objs.get(&object) == Some(&Obj::Source) {
+                        &self.owned
+                    } else {
+                        &self.primary_owned
+                    };
+                    let text = owned.clone().unwrap_or_default();
                     // Qabul qiluvchi o'qimasa ham bloklanmaslik uchun alohida oqimda.
                     std::thread::spawn(move || {
                         let _ = File::from(fd).write_all(text.as_bytes());
@@ -1073,6 +1120,13 @@ impl Wl {
                 }
                 self.send(Msg::new(object, 1))?; // destroy
             }
+            (Obj::PrimarySource, 1) => {
+                if self.primary_source == object {
+                    self.primary_source = 0;
+                    self.primary_owned = None;
+                }
+                self.send(Msg::new(object, 1))?; // destroy
+            }
             _ => {}
         }
         Ok(())
@@ -1080,8 +1134,10 @@ impl Wl {
 
     fn drop_offer(&mut self, id: u32) -> io::Result<()> {
         self.offers.remove(&id);
-        if self.objs.contains_key(&id) {
-            self.send(Msg::new(id, 2))?; // wl_data_offer.destroy
+        match self.objs.get(&id) {
+            Some(Obj::PrimaryOffer) => self.send(Msg::new(id, 1))?,
+            Some(_) => self.send(Msg::new(id, 2))?, // wl_data_offer.destroy
+            None => {}
         }
         Ok(())
     }
@@ -1583,6 +1639,47 @@ impl Window for Wl {
         let Some(offer) = self.selection else {
             return Ok(None);
         };
+        self.receive(offer, 1)
+    }
+
+    fn set_primary(&mut self, text: String) -> io::Result<()> {
+        if self.primary_device == 0 {
+            return Ok(());
+        }
+        if self.primary_source != 0 {
+            let old = self.primary_source;
+            self.send(Msg::new(old, 1))?; // destroy
+        }
+        self.primary_source = self.new_id(Obj::PrimarySource);
+        let (pm, src, pd, serial) = (
+            self.primary_manager,
+            self.primary_source,
+            self.primary_device,
+            self.serial,
+        );
+        self.send(Msg::new(pm, 0).u(src))?; // create_source
+        for mime in TEXT_MIMES {
+            self.send(Msg::new(src, 0).s(mime))?;
+        }
+        self.send(Msg::new(pd, 0).u(src).u(serial))?; // set_selection
+        self.primary_owned = Some(text);
+        Ok(())
+    }
+
+    fn request_primary(&mut self) -> io::Result<Option<String>> {
+        if let Some(text) = &self.primary_owned {
+            return Ok(Some(text.clone()));
+        }
+        let Some(offer) = self.primary_selection else {
+            return Ok(None);
+        };
+        self.receive(offer, 0)
+    }
+}
+
+impl Wl {
+    /// Taklifdan matnni olish (`receive` so'rovi `op`), javob alohida oqimda o'qiladi.
+    fn receive(&mut self, offer: u32, op: u16) -> io::Result<Option<String>> {
         let Some(mime) = self.offers.get(&offer).and_then(|list| {
             TEXT_MIMES
                 .iter()
@@ -1592,7 +1689,7 @@ impl Window for Wl {
             return Ok(None);
         };
         let (mut rd, wr) = pipe()?;
-        self.send(Msg::new(offer, 1).s(mime).fd(wr.as_raw_fd()))?; // receive
+        self.send(Msg::new(offer, op).s(mime).fd(wr.as_raw_fd()))?; // receive
         drop(wr);
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {

@@ -457,7 +457,7 @@ crates/nur-native/src/
 ├── window.rs   umumiy ish sikli: voqealar → backend → kadr → oyna
 ├── deco.rs     oyna sarlavhasi (kompozitor ramka chizmasa)
 ├── wayland.rs  Wayland protokoli (libwayland'siz): wl_shm, xdg-shell, XKB
-│               klaviatura xaritasi, tugma takrori, wl_data_device bufer
+│               klaviatura xaritasi, tugma takrori, wl_data_device bufer va PRIMARY
 ├── x11.rs      X11 protokoli to'g'ridan-to'g'ri socket orqali (libX11 siz)
 └── lib.rs      NativeBackend: voqealar (bubbling, fokus, Tab, label, checkbox,
                 dblclick, sudrash, g'ildirak), taymerlar, ombor, tarix; Headless
@@ -513,6 +513,8 @@ Matn maydonlarida kursor: ←/→, Home/End, Ctrl+←/→ (so'z bo'yicha), Backs
 Belgilash: Shift+strelkalar/Home/End, Ctrl+A, sichqoncha bilan sudrash, ikki marta
 bosish — so'z, uch marta — hammasi (rangi `::selection` dan). Ctrl+C/X/V tizim buferi
 (X11 `CLIPBOARD`, Wayland `wl_data_device`) bilan ishlaydi: boshqa dasturlarga nusxalash va ulardan qo'yish.
+Belgilangan matn avtomatik `PRIMARY` bo'ladi (X11 va Wayland
+`zwp_primary_selection`), o'rta tugma uni bosilgan joyga qo'yadi — Linux odaticha.
 
 `::before`/`::after` (`content` bilan) va `transform: translate/scale/rotate/skew` ham ishlaydi
 (aylantirilgan qatlam matn va soyasi bilan birga aylanadi):
