@@ -923,6 +923,12 @@ pub struct Style {
     /// `resize: vertical | both` — balandligini sudrab o'zgartirish mumkin.
     pub resize_y: bool,
     pub overflow_clip: bool,
+    /// `float`: 0 — yo'q, 1 — chap, 2 — o'ng.
+    pub float: u8,
+    /// `clear`: bit 1 — chap, bit 2 — o'ng.
+    pub clear: u8,
+    /// `display: flow-root` — floatlarni o'z ichiga oladigan blok (yangi BFC).
+    pub flow_root: bool,
     pub scroll: bool,
     /// `overflow-x: auto | scroll` — gorizontal aylanadi.
     pub scroll_x: bool,
@@ -1161,6 +1167,9 @@ impl Style {
             nowrap: false,
             ws: 0,
             ellipsis: false,
+            float: 0,
+            clear: 0,
+            flow_root: false,
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1532,6 +1541,16 @@ pub fn compute(
     if s.out_of_flow() && s.display == Display::Inline {
         s.display = Display::Block;
     }
+    // Absolyut element floatlanmaydi; float — blok (eni kontentga qarab).
+    if s.out_of_flow() {
+        s.float = 0;
+    }
+    if s.float != 0 {
+        if s.display == Display::Inline {
+            s.display = Display::Block;
+        }
+        s.inline_block = false;
+    }
     // Bitta katakli grid: `place-items: center` ikkala o'qda ham markazlaydi.
     if s.grid
         && s.grid_cols.is_empty()
@@ -1545,7 +1564,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 159] = [
+const PROPERTIES: [&str; 161] = [
     "-webkit-appearance",
     "-webkit-backdrop-filter",
     "-webkit-clip-path",
@@ -1596,6 +1615,7 @@ const PROPERTIES: [&str; 159] = [
     "box-shadow",
     "box-sizing",
     "caret-color",
+    "clear",
     "clip-path",
     "color",
     "column-gap",
@@ -1610,6 +1630,7 @@ const PROPERTIES: [&str; 159] = [
     "flex-grow",
     "flex-shrink",
     "flex-wrap",
+    "float",
     "font",
     "font-family",
     "font-size",
@@ -1759,6 +1780,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 _ => Display::Block,
             };
             s.inline_block = v.starts_with("inline-");
+            s.flow_root = v == "flow-root";
             s.table = match v {
                 "table" | "inline-table" => 1,
                 "table-row-group" | "table-header-group" | "table-footer-group" => 2,
@@ -1771,6 +1793,25 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.row = false;
                 s.grid = true;
             }
+        }
+        "float" => {
+            s.float = match v {
+                "left" => 1,
+                "right" => 2,
+                "inline-start" => 1 + u8::from(s.rtl),
+                "inline-end" => 2 - u8::from(s.rtl),
+                _ => 0,
+            };
+        }
+        "clear" => {
+            s.clear = match v {
+                "left" => 1,
+                "right" => 2,
+                "both" => 3,
+                "inline-start" => 1 + u8::from(s.rtl),
+                "inline-end" => 2 - u8::from(s.rtl),
+                _ => 0,
+            };
         }
         "position" => {
             s.sticky = v == "sticky";

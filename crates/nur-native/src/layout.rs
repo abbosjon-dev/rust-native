@@ -206,6 +206,53 @@ impl LBox {
 
 pub struct Ctx<'a> {
     pub fonts: &'a Fonts,
+    /// Joriy blok formatlash kontekstidagi floatlar (joriy qutining border-box
+    /// koordinatalarida; bolaga o'tishda suriladi).
+    pub floats: std::cell::RefCell<Vec<Float>>,
+    /// Ota blok shu bolaga floatlarini uzatyapti (`layout` boshida o'qiladi).
+    pub share: std::cell::Cell<bool>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(fonts: &'a Fonts) -> Self {
+        Self {
+            fonts,
+            floats: Default::default(),
+            share: Default::default(),
+        }
+    }
+
+    fn shift_floats(&self, dx: f32, dy: f32) {
+        for f in self.floats.borrow_mut().iter_mut() {
+            f.x += dx;
+            f.y += dy;
+        }
+    }
+}
+
+/// Float qutisining tashqi (margin) to'rtburchagi.
+#[derive(Clone, Copy, Debug)]
+pub struct Float {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub left: bool,
+}
+
+/// `[y, y+h)` oralig'ida floatlardan qolgan joy: (chap chet, o'ng chet).
+fn float_edges(floats: &[Float], y: f32, h: f32, l0: f32, r0: f32) -> (f32, f32) {
+    let (mut l, mut r) = (l0, r0);
+    for f in floats {
+        if f.y < y + h - 0.01 && f.y + f.h > y + 0.01 {
+            if f.left {
+                l = l.max(f.x + f.w);
+            } else {
+                r = r.min(f.x);
+            }
+        }
+    }
+    (l, r)
 }
 
 // ───────────────────────────── Matn ─────────────────────────────
@@ -335,6 +382,7 @@ fn box_baseline(ctx: &Ctx, b: &LBox) -> Option<f32> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn layout_para(
     ctx: &Ctx,
     runs: &[Run],
@@ -343,8 +391,25 @@ fn layout_para(
     rtl: bool,
     indent: f32,
     justify: bool,
+    bands: &[Float],
 ) -> (Vec<Line>, f32) {
     let atoms = atoms(runs);
+    // Floatlar yonida qator qisqaradi: (siljish, eni) — qator yuqorisi `y` da.
+    let strut = runs.first().map_or(0.0, |r| line_metrics(ctx, &r.style).0);
+    let width_at = |y: f32| -> (f32, f32) {
+        if bands.is_empty() {
+            return (0.0, max_w);
+        }
+        let (l, r) = float_edges(bands, y, strut, 0.0, max_w);
+        (l, (r - l).max(0.0))
+    };
+    let line_top = |lines: &[Line]| -> f32 {
+        if bands.is_empty() {
+            0.0
+        } else {
+            lines.iter().map(|l| l.h).sum()
+        }
+    };
     let nowrap = runs.iter().all(|r| r.style.nowrap);
     let ellipsis = runs.iter().any(|r| r.style.ellipsis);
     let mut lines: Vec<Line> = Vec::new();
@@ -418,7 +483,8 @@ fn layout_para(
         if space {
             w += s.word_spacing;
         }
-        if !nowrap && !space && cur_w + w > max_w + 0.01 && !cur.is_empty() {
+        let line_w = width_at(line_top(&lines)).1;
+        if !nowrap && !space && cur_w + w > line_w + 0.01 && !cur.is_empty() {
             // Faqat bo'sh joyda uziladi: oxirgi bo'shliqdan keyingi "yopishgan"
             // bo'laklar (`foo<b>bar</b>`, inline padding) yangi qatorga ko'chadi.
             let carry = match cur.iter().rposition(|a| a.0 == " ") {
@@ -469,18 +535,22 @@ fn layout_para(
             truncate(ctx, runs, line, max_w, true);
         }
     }
+    let mut y = 0.0;
+    for line in &mut lines {
+        line.y = y;
+        y += line.h;
+    }
     // Ikki chetga tekislash: oxirgi qatordan tashqari, bo'shliqlar kengayadi.
     let hard = runs.iter().any(|r| r.style.ws >= 1);
     if justify && !hard && !nowrap {
         let n = lines.len();
         for line in lines.iter_mut().take(n.saturating_sub(1)) {
-            justify_line(ctx, runs, line, max_w);
+            let lw = width_at(line.y).1;
+            justify_line(ctx, runs, line, lw);
         }
     }
-    let mut y = 0.0;
     for line in &mut lines {
-        line.y = y;
-        y += line.h;
+        let (off, lw) = width_at(line.y);
         // O'ngdan chapga paragraf: qatordagi bo'laklar o'ngdan chapga tiziladi.
         if rtl {
             for f in &mut line.frags {
@@ -488,10 +558,12 @@ fn layout_para(
             }
         }
         let shift = match align {
-            Align::Center => (max_w - line.w) / 2.0,
-            Align::End => max_w - line.w,
+            Align::Center => (lw - line.w) / 2.0,
+            Align::End => lw - line.w,
             _ => 0.0,
-        };
+        }
+        .max(0.0)
+            + off;
         if shift > 0.0 {
             for f in &mut line.frags {
                 f.x += shift;
@@ -640,7 +712,7 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
             let (mut best, mut run) = (0.0_f32, 0.0);
             for c in flow(b) {
                 let w = intrinsic(ctx, c, min) + outer_x(c);
-                if c.style.inline_block {
+                if c.style.inline_block || c.style.float != 0 {
                     run += w;
                 } else {
                     run = 0.0;
@@ -731,6 +803,8 @@ pub fn layout(
     fixed_h: Option<f32>,
     cb_h: Option<f32>,
 ) {
+    // Ota blok floatlarini uzatdimi (faqat shu chaqiruv uchun).
+    let shared = ctx.share.replace(false);
     let s = b.style.clone();
     let (ih, iv) = b.insets(avail_w);
     let border_box = |v: f32, inset: f32| if s.box_sizing_border { v } else { v + inset };
@@ -759,7 +833,7 @@ pub fn layout(
             let w = s.width.resolve_opt(Some(avail_w)).map_or_else(
                 || {
                     natural_w.unwrap_or_else(|| {
-                        if s.inline_block || s.table == 1 {
+                        if s.inline_block || s.table == 1 || s.float != 0 {
                             // Shrink-to-fit: max-content, lekin joydan oshmaydi.
                             intrinsic(ctx, b, false).min(avail_w)
                         } else {
@@ -805,6 +879,19 @@ pub fn layout(
                     r.atom_base = box_baseline(ctx, c).map(|y| y + m[0]);
                 }
             }
+            let bands: Vec<Float> = if shared {
+                ctx.floats
+                    .borrow()
+                    .iter()
+                    .map(|f| Float {
+                        x: f.x - ox,
+                        y: f.y - oy,
+                        ..*f
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let (l, h) = layout_para(
                 ctx,
                 runs,
@@ -813,6 +900,7 @@ pub fn layout(
                 s.rtl,
                 s.indent.or0(content_w),
                 s.text_justify,
+                &bands,
             );
             *lines = l;
             for line in lines.iter_mut() {
@@ -838,7 +926,7 @@ pub fn layout(
         Kind::Control(Control::Text { rows, .. }) if *rows > 0 => *rows as f32 * s.line_height,
         Kind::Control(_) => s.line_height,
         Kind::Block if s.table == 1 => layout_table(ctx, b, content_w, ox, oy),
-        Kind::Block => layout_block(ctx, b, content_w, content_h_def, ox, oy),
+        Kind::Block => layout_block(ctx, b, content_w, content_h_def, (ox, oy), shared),
         Kind::Flex => {
             let main_min = min_h.map(|h| h - iv);
             let main_max = max_h.map(|h| h - iv);
@@ -859,6 +947,31 @@ pub fn layout(
 }
 
 fn layout_block(
+    ctx: &Ctx,
+    b: &mut LBox,
+    content_w: f32,
+    content_h: Option<f32>,
+    (ox, oy): (f32, f32),
+    shared: bool,
+) -> f32 {
+    // Yangi blok formatlash konteksti: floatlar ichkarida qoladi, balandlikka kiradi.
+    let own = !shared || b.style.overflow_clip || b.style.flow_root || b.style.float != 0;
+    let saved = own.then(|| ctx.floats.take());
+    let y = layout_block_flow(ctx, b, content_w, content_h, ox, oy);
+    if let Some(saved) = saved {
+        let bottom = ctx
+            .floats
+            .borrow()
+            .iter()
+            .map(|f| f.y + f.h - oy)
+            .fold(y, f32::max);
+        *ctx.floats.borrow_mut() = saved;
+        return bottom;
+    }
+    y
+}
+
+fn layout_block_flow(
     ctx: &Ctx,
     b: &mut LBox,
     content_w: f32,
@@ -913,7 +1026,74 @@ fn layout_block(
         let c = &mut b.children[i];
         let m = c.margins(content_w);
         let avail = (content_w - m[1] - m[3]).max(0.0);
+        // `clear`: chap/o'ng floatlar ostidan boshlanadi.
+        if c.style.clear != 0 {
+            let clear = c.style.clear;
+            let fb = ctx
+                .floats
+                .borrow()
+                .iter()
+                .filter(|f| clear & if f.left { 1 } else { 2 } != 0)
+                .map(|f| f.y + f.h)
+                .fold(f32::MIN, f32::max);
+            if fb > f32::MIN {
+                flush(&mut b.children, &mut line, &mut line_w, &mut line_h, &mut y);
+                y = y.max(fb - oy - m[0]);
+            }
+        }
+        let c = &mut b.children[i];
+        if c.style.float != 0 {
+            flush(&mut b.children, &mut line, &mut line_w, &mut line_h, &mut y);
+            let c = &mut b.children[i];
+            layout(ctx, c, avail, None, None, content_h);
+            let (ow, oh) = (c.w + m[1] + m[3], c.h + m[0] + m[2]);
+            let left = c.style.float == 1;
+            let mut fy = oy + y;
+            let floats = ctx.floats.borrow().clone();
+            // Avvalgi floatdan yuqoriga chiqmaydi.
+            if let Some(last) = floats.last() {
+                fy = fy.max(last.y);
+            }
+            let (l, r) = loop {
+                let (l, r) = float_edges(&floats, fy, oh.max(0.01), ox, ox + content_w);
+                if r - l >= ow - 0.01 || (l <= ox && r >= ox + content_w) {
+                    break (l, r);
+                }
+                // Joy yo'q — eng yaqin float tugaydigan joyga tushamiz.
+                let next = floats
+                    .iter()
+                    .map(|f| f.y + f.h)
+                    .filter(|b| *b > fy + 0.01)
+                    .fold(f32::MAX, f32::min);
+                if next == f32::MAX {
+                    break (ox, ox + content_w);
+                }
+                fy = next;
+            };
+            let fx = if left { l } else { r - ow };
+            c.x = fx + m[3];
+            c.y = fy + m[0];
+            ctx.floats.borrow_mut().push(Float {
+                x: fx,
+                y: fy,
+                w: ow,
+                h: oh,
+                left,
+            });
+            continue;
+        }
+        // Oddiy blok bola: floatlar uning koordinatalariga o'tadi (qatorlari qisqaradi).
+        let (cx, cy) = (ox + m[3], oy + y + m[0]);
+        let share = !ctx.floats.borrow().is_empty() && !c.style.inline_block;
+        if share {
+            ctx.shift_floats(-cx, -cy);
+            ctx.share.set(true);
+        }
         layout(ctx, c, avail, None, None, content_h);
+        if share {
+            ctx.share.set(false);
+            ctx.shift_floats(cx, cy);
+        }
         if c.style.inline_block {
             let outer = c.w + m[1] + m[3];
             let tall = c.h + m[0] + m[2];

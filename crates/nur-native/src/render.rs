@@ -3459,7 +3459,7 @@ fn shadow_mask(
 
 /// Joylash: oqim + absolute/fixed.
 pub fn layout_root(root: &mut LBox, fonts: &Fonts, viewport: Rect) {
-    let ctx = Ctx { fonts };
+    let ctx = Ctx::new(fonts);
     crate::layout::layout(
         &ctx,
         root,
