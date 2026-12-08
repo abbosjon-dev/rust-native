@@ -3792,8 +3792,12 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
     // Oldingi safar yopilgandagi o'lcham (bo'lmasa — `Options` dagisi).
     let (ow, oh) = Backend::storage_get(&*backend, window::WINDOW_KEY)
         .and_then(|s| {
-            let (w, h) = s.split_once(' ')?;
-            Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+            // "en bo'y" yoki "en bo'y max" (kattalashtirilgan holda yopilgan).
+            let mut it = s.split_whitespace();
+            Some((
+                it.next()?.parse::<f32>().ok()?,
+                it.next()?.parse::<f32>().ok()?,
+            ))
         })
         .filter(|(w, h)| (240.0..8192.0).contains(w) && (240.0..8192.0).contains(h))
         .unwrap_or((opts.width as f32, opts.height as f32));

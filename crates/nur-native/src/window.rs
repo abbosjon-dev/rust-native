@@ -82,6 +82,18 @@ pub trait Window {
     fn toggle_fullscreen(&mut self) -> io::Result<()> {
         Ok(())
     }
+    /// Oynani kattalashtirish so'rovi (oldingi safar kattalashtirilgan holda yopilgan bo'lsa).
+    fn set_maximized(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    /// Oyna hozir kattalashtirilgan (yoki to'liq ekran)mi.
+    fn maximized(&mut self) -> bool {
+        false
+    }
+    /// Kattalashtirishdan oldingi kontent o'lchami (fizik px), ma'lum bo'lsa.
+    fn floating_size(&self) -> Option<(u32, u32)> {
+        None
+    }
 
     /// Oxirgi sichqoncha bosilishida Shift bosilganmi (belgilashni kengaytirish).
     fn shift_held(&self) -> bool {
@@ -234,6 +246,10 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
     let mut cursor = Cursor::Auto;
     let mut primary: Option<String> = None;
     backend.set_system_clipboard(true);
+    let mut before_max: Option<(u32, u32)> = None;
+    if Backend::storage_get(backend, WINDOW_KEY).is_some_and(|s| s.ends_with(" max")) {
+        win.set_maximized()?;
+    }
     loop {
         let wait = backend
             .next_timer()
@@ -262,14 +278,27 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
             match e {
                 WinEvent::Close => {
                     // Oyna o'lchami (masshtabsiz CSS px) keyingi ishga tushirish uchun.
+                    // Kattalashtirilgan bo'lsa — oddiy holatdagi o'lcham va belgi.
                     let (vw, vh) = backend.viewport();
-                    let saved = format!("{} {}", (vw * zoom).round(), (vh * zoom).round());
+                    let max = win.maximized();
+                    let (vw, vh) = match (max, win.floating_size().or(before_max)) {
+                        (true, Some((w, h))) => (w as f32 / k, h as f32 / k),
+                        _ => (vw, vh),
+                    };
+                    let saved = format!(
+                        "{} {}{}",
+                        (vw * zoom).round(),
+                        (vh * zoom).round(),
+                        if max { " max" } else { "" }
+                    );
                     Backend::storage_set(backend, WINDOW_KEY, &saved);
                     return Ok(());
                 }
                 WinEvent::Expose => expose = true,
                 // X11 oyna surilganda ham ConfigureNotify yuboradi.
                 WinEvent::Resize(w, h) if size != Some((w, h)) => {
+                    // Oldingi o'lcham: X11'da kattalashtirishdan oldingisini bilish uchun.
+                    before_max = size;
                     size = Some((w, h));
                     backend.set_viewport(w as f32 / k, h as f32 / k);
                 }
@@ -447,6 +476,14 @@ impl Window for crate::x11::Conn {
 
     fn toggle_fullscreen(&mut self) -> io::Result<()> {
         crate::x11::Conn::toggle_fullscreen(self)
+    }
+
+    fn set_maximized(&mut self) -> io::Result<()> {
+        crate::x11::Conn::set_maximized(self)
+    }
+
+    fn maximized(&mut self) -> bool {
+        crate::x11::Conn::maximized(self).unwrap_or(false)
     }
 
     fn shift_held(&self) -> bool {

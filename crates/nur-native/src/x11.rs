@@ -102,8 +102,45 @@ impl Conn {
     /// `_NET_WM_STATE_FULLSCREEN`ni almashtirish so'rovi oyna boshqaruvchisiga
     /// (EWMH ClientMessage, ildiz oynaga SendEvent).
     pub fn toggle_fullscreen(&mut self) -> io::Result<()> {
-        let state = self.intern("_NET_WM_STATE")?;
         let full = self.intern("_NET_WM_STATE_FULLSCREEN")?;
+        self.wm_state(2, full, 0)
+    }
+
+    /// Oyna boshqaruvchisidan kattalashtirishni so'raydi (EWMH, ikkala o'q).
+    pub fn set_maximized(&mut self) -> io::Result<()> {
+        let v = self.intern("_NET_WM_STATE_MAXIMIZED_VERT")?;
+        let h = self.intern("_NET_WM_STATE_MAXIMIZED_HORZ")?;
+        self.wm_state(1, v, h)
+    }
+
+    /// `_NET_WM_STATE`da kattalashtirish yoki to'liq ekran bormi.
+    pub fn maximized(&mut self) -> io::Result<bool> {
+        let state = self.intern("_NET_WM_STATE")?;
+        let v = self.intern("_NET_WM_STATE_MAXIMIZED_VERT")?;
+        let full = self.intern("_NET_WM_STATE_FULLSCREEN")?;
+        // GetProperty(delete=0, ATOM).
+        let mut r = vec![20, 0];
+        r.extend_from_slice(&6u16.to_le_bytes());
+        r.extend_from_slice(&self.window.to_le_bytes());
+        r.extend_from_slice(&state.to_le_bytes());
+        r.extend_from_slice(&ATOM_ATOM.to_le_bytes());
+        r.extend_from_slice(&0u32.to_le_bytes());
+        r.extend_from_slice(&64u32.to_le_bytes());
+        self.sock.write_all(&r)?;
+        let reply = self.reply()?;
+        let n = u32::from_le_bytes([reply[16], reply[17], reply[18], reply[19]]) as usize;
+        Ok(reply
+            .get(32..32 + 4 * n)
+            .unwrap_or(&[])
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .any(|a| a == v || a == full))
+    }
+
+    /// `_NET_WM_STATE` ClientMessage (EWMH): `action` 0 — olib tashlash, 1 — qo'shish,
+    /// 2 — almashtirish; ildiz oynaga SendEvent orqali.
+    fn wm_state(&mut self, action: u32, a: u32, b: u32) -> io::Result<()> {
+        let state = self.intern("_NET_WM_STATE")?;
         let mut r = vec![25, 0];
         r.extend_from_slice(&11u16.to_le_bytes());
         r.extend_from_slice(&self.root.to_le_bytes());
@@ -112,8 +149,8 @@ impl Conn {
         let mut ev = vec![33, 32, 0, 0];
         ev.extend_from_slice(&self.window.to_le_bytes());
         ev.extend_from_slice(&state.to_le_bytes());
-        // 2 — almashtirish; 1 — so'rov oddiy dasturdan.
-        for v in [2u32, full, 0, 1, 0] {
+        // 1 — so'rov oddiy dasturdan.
+        for v in [action, a, b, 1, 0] {
             ev.extend_from_slice(&v.to_le_bytes());
         }
         r.extend_from_slice(&ev);

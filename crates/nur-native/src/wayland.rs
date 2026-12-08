@@ -1487,6 +1487,20 @@ impl Window for Wl {
         self.mods & 4 != 0
     }
 
+    fn set_maximized(&mut self) -> io::Result<()> {
+        self.send(Msg::new(self.toplevel, 9))
+    }
+
+    fn maximized(&mut self) -> bool {
+        self.bar.maximized || self.fullscreen
+    }
+
+    fn floating_size(&self) -> Option<(u32, u32)> {
+        let (w, h) = self.floating;
+        let h = h.saturating_sub(if self.csd { deco::HEIGHT as u32 } else { 0 });
+        Some((self.phys(w) as u32, self.phys(h) as u32))
+    }
+
     fn toggle_fullscreen(&mut self) -> io::Result<()> {
         // xdg_toplevel: 11 — set_fullscreen(output: null), 12 — unset_fullscreen.
         if self.fullscreen {
