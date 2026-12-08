@@ -119,6 +119,27 @@ impl Conn {
         Ok(parse_xft_dpi(&text))
     }
 
+    /// `_NET_WM_ICON`: bir nechta o'lchamdagi ARGB ikonkalar (vazifalar paneli,
+    /// Alt+Tab). So'rov chegarasiga sig'maganlari tashlanadi.
+    pub fn set_icon(&mut self, sizes: &[(usize, Vec<u32>)]) -> io::Result<()> {
+        let mut data: Vec<u32> = Vec::new();
+        for (n, px) in sizes {
+            if (data.len() + 2 + px.len()) * 4 + 64 > self.max_request {
+                break;
+            }
+            data.push(*n as u32);
+            data.push(*n as u32);
+            data.extend_from_slice(px);
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
+        let atom = self.intern("_NET_WM_ICON")?;
+        let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+        // CARDINAL = 6.
+        self.set_property(atom, 6, 32, &bytes)
+    }
+
     /// Eng kichik oyna o'lchami: WM_NORMAL_HINTS (WM_SIZE_HINTS, 18 × CARD32),
     /// flags = PMinSize (16), min_w, min_h.
     pub fn set_min_size(&mut self, min: u16) -> io::Result<()> {

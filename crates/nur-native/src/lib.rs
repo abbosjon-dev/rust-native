@@ -27,6 +27,7 @@ pub mod dom;
 pub mod font;
 pub mod gpos;
 pub mod gsub;
+pub mod icon;
 pub mod img;
 pub mod jpeg;
 pub mod layout;
@@ -109,6 +110,8 @@ pub struct Options {
     pub dark: bool,
     /// Ma'lumotlar papkasi nomi (`~/.local/share/nur/<app_id>`); `None` — faqat xotirada.
     pub app_id: Option<String>,
+    /// Oyna ikonkasi — kichik SVG matni (`<rect>`, `<circle>`, `<path>`).
+    pub icon: Option<String>,
     /// Mavzu aniq tanlanganmi (`dark()` yoki `NUR_DARK`); aks holda [`run`] tizimnikini oladi.
     dark_set: bool,
 }
@@ -123,6 +126,7 @@ impl Options {
             scale: env_scale.unwrap_or(1.0),
             dark: std::env::var("NUR_DARK").is_ok_and(|v| v == "1"),
             dark_set: std::env::var_os("NUR_DARK").is_some(),
+            icon: None,
             app_id: Some(title.to_lowercase().replace(' ', "-")),
         }
     }
@@ -135,6 +139,12 @@ impl Options {
 
     pub fn scale(mut self, k: f32) -> Self {
         self.scale = k;
+        self
+    }
+
+    /// Oyna ikonkasi (SVG matni; web'dagi favicon bilan bir xil bo'lishi mumkin).
+    pub fn icon(mut self, svg: &str) -> Self {
+        self.icon = Some(svg.to_owned());
         self
     }
 
@@ -3948,6 +3958,13 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
     // Eng kichik oyna: 240 CSS px (Wayland'dagi set_min_size bilan bir xil).
     let min = (240.0 * k).round() as u16;
     let mut conn = x11::Conn::connect(&opts.title, w, h, min)?;
+    if let Some(svg) = &opts.icon {
+        let sizes: Vec<(usize, Vec<u32>)> = [16, 32, 48, 64, 128]
+            .into_iter()
+            .filter_map(|n| icon::rasterize(svg, n).map(|px| (n, px)))
+            .collect();
+        conn.set_icon(&sizes)?;
+    }
     // HiDPI: masshtab berilmagan bo'lsa — ish stolining `Xft.dpi` (yoki `GDK_SCALE`).
     if std::env::var_os("NUR_SCALE").is_none() && (opts.scale - 1.0).abs() < 1e-3 {
         let gdk = std::env::var("GDK_SCALE")

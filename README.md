@@ -549,6 +549,9 @@ masshtab `GDK_SCALE` yoki ish stolining `Xft.dpi` (RESOURCE_MANAGER, 192 → 2×
 qiymatidan olinadi (Wayland'da kompozitor o'zi xabar qiladi). Qorong'i mavzu ham
 tizimdan olinadi (`NUR_DARK` yoki `Options::dark` berilmasa): `GTK_THEME=…:dark`,
 KDE `kdeglobals` (`ColorScheme=…Dark`) yoki GNOME `gsettings … color-scheme`.
+`Options::icon(svg)` — oyna ikonkasi: kichik SVG (`rect rx`, `circle`, `path`;
+`fill`/`stroke`) o'zimizning rasterlagich bilan 16–128 px'ga chiziladi va X11'da
+`_NET_WM_ICON` sifatida beriladi (Vazifa web favicon'ining o'zini ishlatadi).
 
 `backdrop-filter: blur() saturate()` (dialog orqa foni, appbar "muzli oyna"si)
 native'da ham chiziladi: katta xiralik 2× yoki 4× kichraytirilgan holda
