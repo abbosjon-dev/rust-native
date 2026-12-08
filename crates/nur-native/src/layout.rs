@@ -274,7 +274,18 @@ fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> 
         && let Some(line) = lines.first_mut()
         && line.w > max_w + 0.5
     {
-        truncate(ctx, runs, line, max_w);
+        truncate(ctx, runs, line, max_w, false);
+    }
+    let clamp = runs
+        .iter()
+        .map(|r| usize::from(r.style.line_clamp))
+        .max()
+        .unwrap_or(0);
+    if clamp > 0 && lines.len() > clamp {
+        lines.truncate(clamp);
+        if let Some(line) = lines.last_mut() {
+            truncate(ctx, runs, line, max_w, true);
+        }
     }
     let mut y = 0.0;
     for line in &mut lines {
@@ -300,13 +311,15 @@ fn layout_para(ctx: &Ctx, runs: &[Run], max_w: f32, align: Align, rtl: bool) -> 
     (lines, y)
 }
 
-fn truncate(ctx: &Ctx, runs: &[Run], line: &mut Line, max_w: f32) {
+/// Qatorni `…` bilan kesadi; `force` — sig'sa ham (davomi bor) `…` qo'yiladi.
+fn truncate(ctx: &Ctx, runs: &[Run], line: &mut Line, max_w: f32, force: bool) {
+    let n = line.frags.len();
     let mut x = 0.0;
     let mut kept: Vec<Frag> = Vec::new();
-    for f in line.frags.drain(..) {
+    for (i, f) in line.frags.drain(..).enumerate() {
         let s = &runs[f.run].style;
         let dots = measure(ctx, "…", s);
-        if x + f.w + dots <= max_w {
+        if x + f.w + dots <= max_w && !(force && i + 1 == n) {
             x += f.w;
             kept.push(f);
             continue;
@@ -512,7 +525,18 @@ pub fn layout(
     b.w = w;
     let content_w = (w - ih).max(0.0);
 
-    let explicit_h = fixed_h.or_else(|| s.height.resolve_opt(cb_h).map(|v| border_box(v, iv)));
+    let explicit_h = fixed_h
+        .or_else(|| s.height.resolve_opt(cb_h).map(|v| border_box(v, iv)))
+        .or_else(|| {
+            // `aspect-ratio`: balandlik kenglikdan (box-sizing qutisi bo'yicha).
+            s.aspect.map(|r| {
+                if s.box_sizing_border {
+                    w / r
+                } else {
+                    (w - ih) / r + iv
+                }
+            })
+        });
     let min_h = s.min_h.resolve_opt(cb_h).map(|v| border_box(v, iv));
     let max_h = s.max_h.resolve_opt(cb_h).map(|v| border_box(v, iv));
     let content_h_def = explicit_h.map(|h| clamp(h, min_h, max_h) - iv);

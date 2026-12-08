@@ -562,6 +562,8 @@ bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi
 `display: grid` — `grid-template-columns` (px/%/`fr`/`auto`, `minmax()`, `repeat(N | auto-fill | auto-fit, …)`),
 `gap`, avtomatik joylash, `grid-column` (`span N`, `1 / -1`), `place-items`/`justify-self`/`align-self`
 (standart — katakka cho'ziladi); qatorlar balandligi kontentdan.
+`-webkit-line-clamp: N` — N qatordan keyin `…` bilan kesiladi; `aspect-ratio` (`16 / 9`) —
+balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
 `display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),
 blok ichidagi qo'shni inline-block'lar bir qatorga teriladi, sig'masa keyingisiga
 o'tadi (`text-align` va RTL hisobga olinadi).

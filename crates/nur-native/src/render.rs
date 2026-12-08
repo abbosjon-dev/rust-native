@@ -56,6 +56,7 @@ fn anonymous(parent: &Style) -> Style {
         rtl: parent.rtl,
         nowrap: parent.nowrap,
         ellipsis: parent.ellipsis,
+        line_clamp: parent.line_clamp,
         deco: parent.deco,
         deco_thick: parent.deco_thick,
         deco_color: parent.deco_color,
@@ -165,6 +166,10 @@ impl Builder<'_> {
         let is_flex = style.display == Display::Flex;
         let mut b = LBox::new(Some(id), style.clone(), kind_for(&style));
         b.children = self.children(id, &style, is_flex);
+        // `order`: flex/grid bolalari shu tartibda joylanadi va chiziladi.
+        if is_flex && b.children.iter().any(|c| c.style.order != 0) {
+            b.children.sort_by_key(|c| c.style.order);
+        }
         b
     }
 

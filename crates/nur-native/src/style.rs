@@ -325,6 +325,8 @@ pub struct Style {
     pub rtl: bool,
     pub nowrap: bool,
     pub ellipsis: bool,
+    /// `-webkit-line-clamp`: shuncha qatordan keyin `…` bilan kesiladi (0 — yo'q).
+    pub line_clamp: u16,
     /// `text-decoration-line` bitlari: [`UNDERLINE`], [`OVERLINE`], [`LINE_THROUGH`].
     pub deco: u8,
     /// `text-decoration-thickness` (0 — shrift o'lchamidan).
@@ -345,6 +347,10 @@ pub struct Style {
     /// `grid-column`: boshlanish, tugash chizig'i (manfiy — oxiridan), span.
     pub grid_col: (i16, i16, u16),
     pub justify_self: Align,
+    /// Flex/grid elementi tartibi.
+    pub order: i32,
+    /// `aspect-ratio`: eni / bo'yi.
+    pub aspect: Option<f32>,
     /// `inline-block` / `inline-flex` / `inline-grid`: kenglik kontentdan,
     /// blok ichida qo'shnilari bilan bir qatorga teriladi.
     pub inline_block: bool,
@@ -446,6 +452,7 @@ impl Style {
             rtl: false,
             nowrap: false,
             ellipsis: false,
+            line_clamp: 0,
             deco: 0,
             deco_thick: 0.0,
             deco_color: None,
@@ -458,6 +465,8 @@ impl Style {
             grid_fill: 0,
             grid_col: (0, 0, 1),
             justify_self: Align::Auto,
+            order: 0,
+            aspect: None,
             inline_block: false,
             place_items: None,
             gradient: None,
@@ -730,6 +739,18 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.grid_col.2 = span;
             }
         }
+        "order" => s.order = v.parse().unwrap_or(0),
+        "aspect-ratio" => {
+            // `auto 16 / 9`, `16/9`, `1.5`.
+            let v = v.trim_start_matches("auto").trim();
+            let mut it = v.split('/').map(|x| x.trim().parse::<f32>().ok());
+            s.aspect = match (it.next().flatten(), it.next()) {
+                (Some(a), None) => Some(a),
+                (Some(a), Some(Some(b))) if b > 0.0 => Some(a / b),
+                _ => None,
+            }
+            .filter(|r| *r > 0.0);
+        }
         "justify-self" => s.justify_self = align(v),
         "justify-items" => s.place_items = Some(align(v)),
         "place-self" => {
@@ -934,6 +955,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "direction" => s.rtl = v == "rtl",
         "white-space" => s.nowrap = v == "nowrap" || v == "pre",
+        "-webkit-line-clamp" | "line-clamp" => s.line_clamp = v.parse().unwrap_or(0),
         "text-overflow" => s.ellipsis = v == "ellipsis",
         "text-decoration-line" => s.deco = deco_lines(v),
         "text-decoration" => {

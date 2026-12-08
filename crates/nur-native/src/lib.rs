@@ -3142,6 +3142,21 @@ impl NativeBackend {
         self.st.borrow().now
     }
 
+    /// Ekranga chizilgan matn (qatorlar `\n` bilan; kesilganlari `…` bilan).
+    pub fn painted_text(&self) -> String {
+        let st = self.st.borrow();
+        let mut out = String::new();
+        let mut last = None;
+        for f in &st.frags {
+            if last.is_some_and(|l| l != (f.para, f.line)) {
+                out.push('\n');
+            }
+            out.push_str(&f.text);
+            last = Some((f.para, f.line));
+        }
+        out
+    }
+
     /// Element matni bo'yicha qidirish (sinovlar uchun).
     pub fn find_text(&self, text: &str) -> Option<NodeId> {
         let st = self.st.borrow();
