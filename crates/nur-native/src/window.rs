@@ -374,6 +374,10 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
             primary = Some(text.clone());
             win.set_primary(text)?;
         }
+        // `<a href="https://…">` — tizim brauzerida.
+        for url in backend.take_open_urls() {
+            open_external(&url);
+        }
         // Nusxalash/qo'yish: tizim buferi.
         if let Some(text) = backend.take_copied() {
             win.set_clipboard(text)?;
@@ -512,6 +516,28 @@ impl Window for crate::x11::Conn {
 
     fn ctrl_held(&self) -> bool {
         self.button_state & 4 != 0
+    }
+}
+
+/// Tashqi havolani tizimdagi dastur bilan ochadi (`xdg-open`; macOS'da `open`).
+fn open_external(url: &str) {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let spawned = std::process::Command::new(opener)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    match spawned {
+        // Tugashini kutamiz (zombi jarayon qolmasin), lekin asosiy oqimni to'xtatmay.
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => eprintln!("nur: {url} ochilmadi ({opener}: {e})"),
     }
 }
 

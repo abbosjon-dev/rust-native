@@ -93,6 +93,26 @@ impl Builder<'_> {
         {
             s.rtl = dir == "rtl";
         }
+        // UA: `a:any-link { color: -webkit-link; text-decoration: underline; cursor: pointer }`.
+        if dom.tag(id) == "a" && dom.attr(id, "href").is_some() {
+            let set = |name: &str| {
+                decls
+                    .iter()
+                    .any(|d| d.name == name || d.name.starts_with(&format!("{name}-")))
+                    || inline
+                        .iter()
+                        .any(|(k, _)| k == name || k.starts_with(&format!("{name}-")))
+            };
+            if !set("color") {
+                s.color = crate::raster::Color::rgb(0, 0, 238);
+            }
+            if !set("text-decoration") {
+                s.deco |= crate::style::UNDERLINE;
+            }
+            if s.cursor == crate::style::Cursor::Auto {
+                s.cursor = crate::style::Cursor::Pointer;
+            }
+        }
         // `<td colspan>`: span grid_col.2 da saqlanadi.
         if s.table == 4
             && let Some(n) = dom.attr(id, "colspan").and_then(|v| v.parse::<u16>().ok())
@@ -515,6 +535,11 @@ fn collect_runs(b: LBox, runs: &mut Vec<Run>, boxes: &mut Vec<LBox>) {
             if painted {
                 for r in &mut runs[start..] {
                     r.boxed.get_or_insert_with(|| style.clone());
+                }
+            }
+            if let Some(n) = b.node.filter(|_| style.visible && style.pointer_events) {
+                for r in &mut runs[start..] {
+                    r.node.get_or_insert(n);
                 }
             }
             if mar[1] > 0.0 {
@@ -957,6 +982,11 @@ impl Painter<'_> {
                 scroll: s.scroll && b.content_bottom > b.h + 0.5,
             });
         }
+        if let Kind::Para { runs, lines } = &b.kind
+            && s.visible
+        {
+            self.inline_hits(runs, lines, px, py, clip);
+        }
         if s.visible && painted {
             self.paint_box(b, px, py, clip, opacity);
             if let Some(m) = &b.marker {
@@ -1248,6 +1278,51 @@ impl Painter<'_> {
             }
             Kind::Control(c) => self.paint_control(b, c, x, y, clip, opacity),
             _ => {}
+        }
+    }
+
+    /// Inline elementlarning bosish maydonlari: har qatordagi ketma-ket bo'laklari
+    /// (qator balandligida) — ichki element tashqisidan keyin, demak ustun.
+    fn inline_hits(
+        &mut self,
+        runs: &[Run],
+        lines: &[crate::layout::Line],
+        x: f32,
+        y: f32,
+        clip: Clip,
+    ) {
+        for line in lines {
+            let mut i = 0;
+            while i < line.frags.len() {
+                let r = &runs[line.frags[i].run];
+                let Some(node) = r.node else {
+                    i += 1;
+                    continue;
+                };
+                let mut j = i;
+                while j + 1 < line.frags.len() && runs[line.frags[j + 1].run].node == Some(node) {
+                    j += 1;
+                }
+                let (a, z) = (&line.frags[i], &line.frags[j]);
+                let cursor = match r.style.cursor {
+                    Cursor::Auto => Cursor::Default,
+                    c => c,
+                };
+                let (lx, ly) = (x + a.x, y + line.y);
+                self.hits.push(Hit {
+                    node,
+                    cursor,
+                    rect: Rect {
+                        x: self.dx(lx) / self.k,
+                        y: self.dy(ly) / self.k,
+                        w: (z.x + z.w - a.x) * self.xf.sx,
+                        h: line.h * self.xf.sy,
+                    },
+                    clip,
+                    scroll: false,
+                });
+                i = j + 1;
+            }
         }
     }
 

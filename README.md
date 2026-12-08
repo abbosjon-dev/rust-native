@@ -575,6 +575,9 @@ Oila shriftida harf bo'lmasa — asosiy shrift, so'ng zaxiralar. `NUR_FONT_MONO`
 `white-space`: `pre` (bo'shliq va qatorlar saqlanadi, o'ralmaydi; `<pre>` — standart), `pre-wrap`,
 `pre-line`; `<br>` — qattiq uzilish, bo'sh qatorlar ham balandlik oladi, tab — 8 bo'shliq.
 UA uslublari: `h3`–`h6`, `blockquote`, `hr`.
+Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
+— tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
+Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.
 `font-style: italic` (`<em>`, `<i>`) — kursiv shrift yuklanmaydi, harf konturi ~11° egiladi
 (sintetik oblique, keshda alohida). `text-shadow` — siljish, rang va xiralik (harflar bitta
 niqobga yig'ilib xiralashtiriladi).

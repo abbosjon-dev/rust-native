@@ -215,6 +215,8 @@ struct St {
     no_bars: std::collections::HashSet<NodeId>,
     /// Maslahat yorlig'i (`title`): element, ustiga kelingan vaqt, ko'rinadimi.
     tooltip: Option<(NodeId, u64, bool)>,
+    /// Ochilishi kerak bo'lgan tashqi havolalar (`<a href="https://…">`).
+    open_urls: Vec<String>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
     tip_suppressed: Option<NodeId>,
     /// Belgilab sudrashda chetdan chiqilsa: aylanayotgan element, tezlik (px/ms),
@@ -387,6 +389,7 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 no_bars: Default::default(),
                 tooltip: None,
+                open_urls: Vec::new(),
                 tip_suppressed: None,
                 autoscroll: None,
                 shift: false,
@@ -1405,6 +1408,7 @@ impl NativeBackend {
         if dbl {
             self.fire(target, "dblclick", Event::default());
         }
+        self.follow_link(target);
         let Some(control) = control else { return };
         let (ty, tag, disabled) = {
             let st = self.st.borrow();
@@ -2090,6 +2094,57 @@ impl NativeBackend {
                 .collect()
         };
         self.replace_selection(target, &value, &text);
+    }
+
+    /// `<a href>` standart amali: tashqi havola — tizimda ochiladi (backend orqali),
+    /// `#id` — o'sha element ko'rinadigan joyga aylantiriladi.
+    fn follow_link(&self, target: NodeId) {
+        let href = {
+            let st = self.st.borrow();
+            let dom = &st.dom;
+            dom.closest(target, |n| {
+                dom.tag(n) == "a" && dom.attr(n, "href").is_some()
+            })
+            .and_then(|a| dom.attr(a, "href"))
+            .map(str::to_owned)
+        };
+        let Some(href) = href else { return };
+        if let Some(id) = href.strip_prefix('#') {
+            if let Some(node) = self.find_by_attr("id", id) {
+                self.reveal_top(node);
+            }
+        } else if ["http://", "https://", "mailto:", "tel:"]
+            .iter()
+            .any(|p| href.to_ascii_lowercase().starts_with(p))
+        {
+            self.st.borrow_mut().open_urls.push(href);
+        }
+    }
+
+    /// `#id` havolasi: element yuqorisi eng yaqin aylanuvchi ota (yoki oyna) tepasiga keladi.
+    fn reveal_top(&self, node: NodeId) {
+        let target = {
+            let st = self.st.borrow();
+            let rect_of = |n: NodeId| st.hits.iter().rev().find(|h| h.node == n).map(|h| h.rect);
+            let Some(r) = rect_of(node) else { return };
+            ancestors(&st.dom, node).into_iter().skip(1).find_map(|a| {
+                if !st.extents.get(&a).is_some_and(|(c, v)| *c > *v + 0.5) {
+                    return None;
+                }
+                let top = if a == st.html { 0.0 } else { rect_of(a)?.y };
+                Some((a, r.y - top))
+            })
+        };
+        if let Some((a, dy)) = target
+            && dy.abs() > 0.5
+        {
+            self.scroll_node(a, dy, None);
+        }
+    }
+
+    /// Tashqi havolalar (backend ularni tizim brauzerida ochadi).
+    pub fn take_open_urls(&self) -> Vec<String> {
+        std::mem::take(&mut self.st.borrow_mut().open_urls)
     }
 
     /// Nusxalangan (Ctrl+C/X) matn: backend uni tizim buferiga qo'yadi.

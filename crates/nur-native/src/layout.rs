@@ -33,6 +33,9 @@ pub struct Run {
     /// Atom ichidagi birinchi matn qatorining tayanch chizig'i (tashqi yuqoridan);
     /// yo'q bo'lsa (rasm) — pastki chet.
     pub atom_base: Option<f32>,
+    /// Matnni o'rab turgan eng ichki inline element (`<a>`, `<span onclick>`):
+    /// uning bo'laklari bosish maydoni bo'ladi.
+    pub node: Option<NodeId>,
 }
 
 impl Run {
@@ -46,6 +49,7 @@ impl Run {
             atom_h: 0.0,
             valign: 0,
             atom_base: None,
+            node: None,
         }
     }
 
@@ -68,6 +72,7 @@ impl Run {
             atom_h: 0.0,
             valign: 0,
             atom_base: None,
+            node: None,
         }
     }
 }

@@ -1,0 +1,79 @@
+//! `<a href>`: brauzer ko'rinishi, tashqi havola tizimda ochiladi, `#id` — aylantirish.
+
+use nur::el;
+use nur_native::{Headless, Options};
+
+#[test]
+fn external_links_and_anchors() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 200), || {
+        el("div")
+            .child(
+                el("a")
+                    .attr("href", "https://example.org/")
+                    .attr("id", "ext")
+                    .child("Sayt"),
+            )
+            .child(
+                el("a")
+                    .attr("href", "#pastda")
+                    .attr("id", "jump")
+                    .child("Pastga"),
+            )
+            .child(
+                el("a")
+                    .attr("href", "/ichki")
+                    .attr("id", "rel")
+                    .child("Ichki"),
+            )
+            .child(el("div").style("height", "800px"))
+            .child(el("h2").attr("id", "pastda").child("Pastki bo'lim"))
+            .child(el("div").style("height", "800px"))
+    }) else {
+        return;
+    };
+    h.settle();
+    let b = &h.backend;
+    let ext = b.find_by_attr("id", "ext").unwrap();
+    assert!(h.click(ext));
+    assert_eq!(b.take_open_urls(), vec!["https://example.org/".to_owned()]);
+    assert!(h.click(b.find_by_attr("id", "rel").unwrap()));
+    assert!(
+        b.take_open_urls().is_empty(),
+        "nisbiy havola tashqarida ochilmaydi"
+    );
+
+    let target = b.find_by_attr("id", "pastda").unwrap();
+    let before = b.rect_of(target).unwrap().y;
+    assert!(before > 500.0);
+    assert!(h.click(b.find_by_attr("id", "jump").unwrap()));
+    h.settle();
+    let after = b.rect_of(target).unwrap().y;
+    assert!(
+        after.abs() < 2.0,
+        "#pastda — oyna tepasida: {before} → {after}"
+    );
+}
+
+#[test]
+fn link_default_look() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(200, 60), || {
+        el("div")
+            .style("background", "white")
+            .style("font-size", "20px")
+            .child(el("a").attr("href", "https://x.uz").child("havola"))
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    let blue =
+        c.px.iter()
+            .filter(|&&p| (p >> 16) & 255 < 60 && (p >> 8) & 255 < 60 && p & 255 > 200)
+            .count();
+    assert!(blue > 60, "ko'k rang va tag chiziq: {blue}");
+    h.backend.pointer_move(20.0, 12.0);
+    assert!(matches!(
+        h.backend.cursor(),
+        nur_native::style::Cursor::Pointer
+    ));
+}
