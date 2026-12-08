@@ -1670,9 +1670,18 @@ fn layout_grid(
     let ws = grid_widths(ctx, b, &tracks, content_w, s.col_gap, &cells);
     let mut xs = Vec::with_capacity(n + 1);
     let mut x = 0.0;
+    // `justify-content`: treklar ortiqcha joyda tekislanadi.
+    let used_w = ws.iter().sum::<f32>() + s.col_gap * ws.len().saturating_sub(1) as f32;
+    let (x0, x_between) = match s.justify {
+        Align::Center | Align::End | Align::Between | Align::Around | Align::Evenly => {
+            justify(s.justify, content_w - used_w, ws.len())
+        }
+        _ => (0.0, 0.0),
+    };
+    x += x0;
     for w in &ws {
         xs.push(x);
-        x += w + s.col_gap;
+        x += w + s.col_gap + x_between;
     }
     let rows = cells
         .iter()
@@ -1757,13 +1766,26 @@ fn layout_grid(
             false,
         );
     }
+    // `align-content`: aniq balandlikda qatorlar treklari tekislanadi.
+    let used_h = hs.iter().sum::<f32>() + s.row_gap * rows.saturating_sub(1) as f32;
+    let (y0, y_between) = match (content_h, s.align_content) {
+        (
+            Some(ch),
+            a @ (Align::Center | Align::End | Align::Between | Align::Around | Align::Evenly),
+        ) => justify(a, ch - used_h, rows),
+        _ => (0.0, 0.0),
+    };
     let mut ys = Vec::with_capacity(rows);
-    let mut y = 0.0;
+    let mut y = y0;
     for h in &hs {
         ys.push(y);
-        y += h + s.row_gap;
+        y += h + s.row_gap + y_between;
     }
-    let total = if rows > 0 { y - s.row_gap } else { 0.0 };
+    let total = if rows > 0 {
+        y - s.row_gap - y_between
+    } else {
+        0.0
+    };
     // 2-o'tish: cho'zish va tekislash.
     for c in &cells {
         let cw = cell_w(c);

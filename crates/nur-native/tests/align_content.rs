@@ -55,3 +55,30 @@ fn align_content_modes() {
     let end = tops("end").unwrap();
     assert_eq!((end[0].0, end[2].0), (200.0, 250.0));
 }
+
+#[test]
+fn grid_content_alignment() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 400), || {
+        el("div").child(
+            el("div")
+                .style("display", "grid")
+                .style("grid-template-columns", "50px 50px")
+                .style("grid-auto-rows", "40px")
+                .style("width", "300px")
+                .style("height", "200px")
+                .style("place-content", "center space-between")
+                .child(el("div").attr("id", "a"))
+                .child(el("div").attr("id", "b"))
+                .child(el("div").attr("id", "c")),
+        )
+    }) else {
+        return;
+    };
+    h.settle();
+    let bk = &h.backend;
+    let r = |id: &str| bk.rect_of(bk.find_by_attr("id", id).unwrap()).unwrap();
+    let (a, b, c) = (r("a"), r("b"), r("c"));
+    assert_eq!((a.x, b.x), (0.0, 250.0), "space-between ustunlar");
+    // Ikki qator (80px) 200px ichida markazda: 60px dan.
+    assert_eq!((a.y, c.y), (60.0, 100.0), "center qatorlar");
+}
