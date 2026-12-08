@@ -107,3 +107,85 @@ fn auto_fill_minmax_and_place_items() {
         "4-element — 2-qatorda"
     );
 }
+
+#[test]
+fn rows_templates_spans_and_explicit_placement() {
+    // Muqaddas joy: chapda sidebar (2 qator), tepada header, pastda kontent.
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 300), || {
+        el("div").style("padding", "0").child(
+            el("div")
+                .attr("id", "g")
+                .style("width", "300px")
+                .style("height", "200px")
+                .style("display", "grid")
+                .style("grid-template-columns", "80px 1fr")
+                .style("grid-template-rows", "50px 1fr")
+                .style("gap", "10px")
+                .child(el("div").attr("id", "side").style("grid-row", "1 / span 2"))
+                .child(el("div").attr("id", "head"))
+                .child(el("div").attr("id", "main"))
+                .child(
+                    el("div")
+                        .attr("id", "corner")
+                        .style("grid-area", "3 / 1 / 4 / 3")
+                        .style("height", "15px"),
+                ),
+        )
+    }) else {
+        return;
+    };
+    h.settle();
+    let g = rects(&h, &["g"])[0];
+    let r = rects(&h, &["side", "head", "main", "corner"]);
+    let rel: Vec<_> = r
+        .iter()
+        .map(|&(x, y, w, hh)| (x - g.0, y - g.1, w, hh))
+        .collect();
+    // 1fr qator: 200 - 50 - 15 - 2*10 = 115.
+    assert_eq!(rel[0], (0.0, 0.0, 80.0, 175.0), "sidebar ikki qatorda");
+    assert_eq!(rel[1], (90.0, 0.0, 210.0, 50.0), "header");
+    assert_eq!(rel[2], (90.0, 60.0, 210.0, 115.0), "kontent — 1fr qator");
+    assert_eq!(
+        rel[3],
+        (0.0, 185.0, 300.0, 15.0),
+        "grid-area: yashirin 3-qator"
+    );
+}
+
+#[test]
+fn auto_rows_and_dense_cursor() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 300), || {
+        el("div").style("padding", "0").child(
+            el("div")
+                .attr("id", "g")
+                .style("width", "300px")
+                .style("display", "grid")
+                .style("grid-template-columns", "repeat(3, 1fr)")
+                .style("grid-auto-rows", "40px")
+                .child(el("div").attr("id", "a").style("grid-column", "2 / span 2"))
+                .child(el("div").attr("id", "b"))
+                .child(el("div").attr("id", "c").style("grid-row", "span 2")),
+        )
+    }) else {
+        return;
+    };
+    h.settle();
+    let g = rects(&h, &["g"])[0];
+    let r = rects(&h, &["a", "b", "c"]);
+    let rel: Vec<_> = r
+        .iter()
+        .map(|&(x, y, w, hh)| (x - g.0, y - g.1, w, hh))
+        .collect();
+    assert_eq!((rel[0].0, rel[0].1), (100.0, 0.0), "a — 2-ustundan");
+    assert_eq!(
+        (rel[1].0, rel[1].1),
+        (0.0, 40.0),
+        "b — kursor a'dan keyin: keyingi qator"
+    );
+    assert_eq!(
+        (rel[2].0, rel[2].1, rel[2].3),
+        (100.0, 40.0, 80.0),
+        "c — ikki qator"
+    );
+    assert_eq!(g.3, 120.0, "3 qator × 40px");
+}

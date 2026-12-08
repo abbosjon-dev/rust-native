@@ -498,6 +498,11 @@ pub struct Style {
     pub grid_fill: u8,
     /// `grid-column`: boshlanish, tugash chizig'i (manfiy — oxiridan), span.
     pub grid_col: (i16, i16, u16),
+    /// `grid-template-rows` va `grid-auto-rows` (yashirin qatorlar uchun; bo'sh — `auto`).
+    pub grid_rows: Rc<Vec<Track>>,
+    pub grid_auto_rows: Option<Track>,
+    /// `grid-row`: boshlanish, tugash chizig'i, span.
+    pub grid_row: (i16, i16, u16),
     pub justify_self: Align,
     /// Flex/grid elementi tartibi.
     pub order: i32,
@@ -627,6 +632,9 @@ impl Style {
             grid_cols: Rc::new(Vec::new()),
             grid_fill: 0,
             grid_col: (0, 0, 1),
+            grid_rows: Rc::new(Vec::new()),
+            grid_auto_rows: None,
+            grid_row: (0, 0, 1),
             justify_self: Align::Auto,
             order: 0,
             aspect: None,
@@ -926,6 +934,25 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.grid_fill = fill;
         }
         "grid-column" => s.grid_col = grid_line(v),
+        "grid-template-rows" => s.grid_rows = Rc::new(grid_template(v, fs, env).0),
+        "grid-auto-rows" => s.grid_auto_rows = track(v, fs, env),
+        "grid-row" => s.grid_row = grid_line(v),
+        "grid-row-start" => s.grid_row.0 = grid_line(v).0,
+        "grid-row-end" => {
+            let (b, _, span) = grid_line(v);
+            s.grid_row.1 = b;
+            if b == 0 {
+                s.grid_row.2 = span;
+            }
+        }
+        "grid-area" => {
+            // `grid-area: r0 / c0 / r1 / c1` (nomli hududlar — yo'q).
+            let p: Vec<&str> = v.split('/').map(str::trim).collect();
+            if p.len() >= 2 {
+                s.grid_row = grid_line(&format!("{} / {}", p[0], p.get(2).unwrap_or(&"auto")));
+                s.grid_col = grid_line(&format!("{} / {}", p[1], p.get(3).unwrap_or(&"auto")));
+            }
+        }
         "grid-column-start" => s.grid_col.0 = grid_line(v).0,
         "grid-column-end" => {
             let (b, _, span) = grid_line(v);

@@ -720,7 +720,7 @@ fn layout_flex(
 ) -> f32 {
     let s = b.style.clone();
     if s.grid && !s.grid_cols.is_empty() {
-        return layout_grid(ctx, b, &s, content_w, ox, oy);
+        return layout_grid(ctx, b, &s, content_w, content_h, ox, oy);
     }
     if s.row {
         flex_row(
@@ -765,48 +765,105 @@ fn grid_tracks(s: &Style, w: f32, items: usize) -> Vec<Track> {
     pat.iter().copied().cycle().take(reps * pat.len()).collect()
 }
 
-/// Elementlarni kataklarga joylaydi: (bola indeksi, qator, ustun, span).
-fn grid_place(b: &LBox, n: usize) -> Vec<(usize, usize, usize, usize)> {
+/// Grid katagi: bola indeksi, qator/ustun va ularning span'i.
+#[derive(Clone, Copy)]
+struct Cell {
+    i: usize,
+    row: usize,
+    col: usize,
+    rspan: usize,
+    cspan: usize,
+}
+
+/// Chiziq raqami (1 dan, manfiy — oxiridan) → trek indeksi; `n` — treklar soni.
+fn grid_index(l: i16, n: usize, implicit: bool) -> usize {
+    if l > 0 {
+        let i = l as usize - 1;
+        // Qatorlar yashirincha qo'shilishi mumkin — ustunlar esa yo'q.
+        if implicit { i } else { i.min(n) }
+    } else {
+        (n as i32 + 1 + i32::from(l)).clamp(0, n as i32) as usize
+    }
+}
+
+/// (boshlanish, span) — `(start, end, span)` dan; boshlanish berilmasa `None`.
+fn grid_span(line: (i16, i16, u16), n: usize, implicit: bool) -> (Option<usize>, usize) {
+    let (start, end, span) = line;
+    let s0 = (start != 0).then(|| grid_index(start, n, implicit));
+    let span = match (s0, end) {
+        (Some(a), e) if e != 0 => grid_index(e, n, implicit).saturating_sub(a).max(1),
+        (None, e) if e < 0 => n.max(1),
+        _ => span as usize,
+    };
+    (s0, span.max(1))
+}
+
+/// Avtomatik joylash (qator bo'yicha, "sparse"): band kataklar matritsasi bilan.
+fn grid_place(b: &LBox, n: usize, explicit_rows: usize) -> Vec<Cell> {
     let mut out = Vec::new();
-    let (mut row, mut col) = (0, 0);
+    let mut taken: Vec<Vec<bool>> = Vec::new();
+    let free = |taken: &mut Vec<Vec<bool>>, r: usize, c: usize, rs: usize, cs: usize| {
+        (r..r + rs).all(|r| taken.get(r).is_none_or(|row| (c..c + cs).all(|c| !row[c])))
+    };
+    let mark = |taken: &mut Vec<Vec<bool>>, r: usize, c: usize, rs: usize, cs: usize| {
+        while taken.len() < r + rs {
+            taken.push(vec![false; n]);
+        }
+        for row in &mut taken[r..r + rs] {
+            for v in &mut row[c..c + cs] {
+                *v = true;
+            }
+        }
+    };
+    let (mut cr, mut cc) = (0, 0);
     for (i, c) in b.children.iter().enumerate() {
         if c.style.out_of_flow() {
             continue;
         }
-        let (start, end, span) = c.style.grid_col;
-        let line = |l: i16| -> usize {
-            if l > 0 {
-                (l as usize - 1).min(n)
-            } else {
-                (n as i32 + 1 + i32::from(l)).clamp(0, n as i32) as usize
+        let (col0, cspan) = grid_span(c.style.grid_col, n, false);
+        let cspan = cspan.min(n);
+        let (row0, rspan) = grid_span(c.style.grid_row, explicit_rows.max(1), true);
+        let (row, col) = match (row0, col0) {
+            (Some(r), Some(cl)) => (r, cl.min(n - cspan)),
+            (Some(r), None) => {
+                let cl = (0..=n - cspan)
+                    .find(|&cl| free(&mut taken, r, cl, rspan, cspan))
+                    .unwrap_or(0);
+                (r, cl)
+            }
+            (None, fixed) => {
+                // Kursordan boshlab birinchi bo'sh joy.
+                let (mut r, mut cl) = (cr, cc);
+                loop {
+                    let cl_try = fixed.map_or(cl, |f| f.min(n - cspan));
+                    if fixed.is_some_and(|f| f < cl) {
+                        r += 1;
+                        cl = 0;
+                        continue;
+                    }
+                    if cl_try + cspan <= n && free(&mut taken, r, cl_try, rspan, cspan) {
+                        cl = cl_try;
+                        break;
+                    }
+                    cl += 1;
+                    if cl + cspan > n || fixed.is_some() {
+                        r += 1;
+                        cl = 0;
+                    }
+                }
+                cr = r;
+                cc = cl + cspan;
+                (r, cl)
             }
         };
-        let s0 = (start != 0).then(|| line(start));
-        let span = match (s0, end) {
-            (Some(a), e) if e != 0 => line(e).saturating_sub(a).max(1),
-            (None, e) if e < 0 && start == 0 => n.saturating_sub(col).max(1),
-            _ => span as usize,
-        }
-        .min(n);
-        match s0 {
-            Some(a) => {
-                if a < col {
-                    row += 1;
-                }
-                col = a.min(n - span);
-            }
-            None if col + span > n => {
-                row += 1;
-                col = 0;
-            }
-            None => {}
-        }
-        out.push((i, row, col, span));
-        col += span;
-        if col >= n {
-            row += 1;
-            col = 0;
-        }
+        mark(&mut taken, row, col, rspan, cspan);
+        out.push(Cell {
+            i,
+            row,
+            col,
+            rspan,
+            cspan,
+        });
     }
     out
 }
@@ -818,14 +875,14 @@ fn grid_widths(
     tracks: &[Track],
     w: f32,
     gap: f32,
-    cells: &[(usize, usize, usize, usize)],
+    cells: &[Cell],
 ) -> Vec<f32> {
     let n = tracks.len();
     let content = |col: usize| {
         cells
             .iter()
-            .filter(|c| c.2 == col && c.3 == 1)
-            .map(|c| intrinsic(ctx, &b.children[c.0], false) + outer_x(&b.children[c.0]))
+            .filter(|c| c.col == col && c.cspan == 1)
+            .map(|c| intrinsic(ctx, &b.children[c.i], false) + outer_x(&b.children[c.i]))
             .fold(0.0, f32::max)
     };
     let mut ws: Vec<f32> = tracks
@@ -837,46 +894,57 @@ fn grid_widths(
             (min, TrackMax::Fr(_)) => min.map_or(0.0, |m| m.or0(w)),
         })
         .collect();
-    let used: f32 = ws.iter().sum::<f32>() + gap * n.saturating_sub(1) as f32;
+    distribute(tracks, &mut ws, w - gap * n.saturating_sub(1) as f32, true);
+    ws
+}
+
+/// `fr` treklar bo'sh joyni bo'lishadi; `fr` bo'lmasa (va `grow_auto`) — `auto` treklar.
+fn distribute(tracks: &[Track], sizes: &mut [f32], avail: f32, grow_auto: bool) {
+    let used: f32 = sizes.iter().sum();
     let frs: f32 = tracks
         .iter()
         .map(|t| if let TrackMax::Fr(f) = t.max { f } else { 0.0 })
         .sum();
     if frs > 0.0 {
-        // `fr` bazasi: eng kichigidan katta bo'lsa — o'sha, qolgani bo'linadi.
         let flex_base: f32 = tracks
             .iter()
-            .zip(&ws)
+            .zip(sizes.iter())
             .filter(|(t, _)| matches!(t.max, TrackMax::Fr(_)))
             .map(|(_, w)| w)
             .sum();
-        let free = (w - used + flex_base).max(0.0);
+        let free = (avail - used + flex_base).max(0.0);
         let unit = free / frs.max(1.0);
-        for (t, x) in tracks.iter().zip(ws.iter_mut()) {
+        for (t, x) in tracks.iter().zip(sizes.iter_mut()) {
             if let TrackMax::Fr(f) = t.max {
                 *x = x.max(unit * f);
             }
         }
-    } else if used < w {
-        // Fr yo'q — `auto` treklar qolgan joyni teng oladi (brauzerdagi kabi).
+    } else if grow_auto && used < avail {
         let autos = tracks.iter().filter(|t| t.max == TrackMax::Auto).count();
         if autos > 0 {
-            let add = (w - used) / autos as f32;
-            for (t, x) in tracks.iter().zip(ws.iter_mut()) {
+            let add = (avail - used) / autos as f32;
+            for (t, x) in tracks.iter().zip(sizes.iter_mut()) {
                 if t.max == TrackMax::Auto {
                     *x += add;
                 }
             }
         }
     }
-    ws
 }
 
-fn layout_grid(ctx: &Ctx, b: &mut LBox, s: &Style, content_w: f32, ox: f32, oy: f32) -> f32 {
+fn layout_grid(
+    ctx: &Ctx,
+    b: &mut LBox,
+    s: &Style,
+    content_w: f32,
+    content_h: Option<f32>,
+    ox: f32,
+    oy: f32,
+) -> f32 {
     let items = flow(b).count();
     let tracks = grid_tracks(s, content_w, items);
     let n = tracks.len().max(1);
-    let cells = grid_place(b, n);
+    let cells = grid_place(b, n, s.grid_rows.len());
     let ws = grid_widths(ctx, b, &tracks, content_w, s.col_gap, &cells);
     let mut xs = Vec::with_capacity(n + 1);
     let mut x = 0.0;
@@ -884,78 +952,130 @@ fn layout_grid(ctx: &Ctx, b: &mut LBox, s: &Style, content_w: f32, ox: f32, oy: 
         xs.push(x);
         x += w + s.col_gap;
     }
-    let rows = cells.iter().map(|c| c.1 + 1).max().unwrap_or(0);
-    let mut heights = vec![0.0_f32; rows];
+    let rows = cells
+        .iter()
+        .map(|c| c.row + c.rspan)
+        .max()
+        .unwrap_or(0)
+        .max(s.grid_rows.len());
+    let auto = s.grid_auto_rows.unwrap_or(Track {
+        min: None,
+        max: TrackMax::Auto,
+    });
+    let row_tracks: Vec<Track> = (0..rows)
+        .map(|r| s.grid_rows.get(r).copied().unwrap_or(auto))
+        .collect();
+    let cell_w = |c: &Cell| {
+        ws[c.col..c.col + c.cspan].iter().sum::<f32>() + s.col_gap * (c.cspan - 1) as f32
+    };
+    let jx_of = |st: &Style| match st.justify_self {
+        Align::Auto => s.place_items.unwrap_or(Align::Stretch),
+        a => a,
+    };
     // 1-o'tish: tabiiy balandliklar.
-    for &(i, row, col, span) in &cells {
-        let cell_w = ws[col..col + span].iter().sum::<f32>() + s.col_gap * (span - 1) as f32;
-        let c = &mut b.children[i];
-        let m = c.margins(content_w);
-        let avail = (cell_w - m[1] - m[3]).max(0.0);
-        let stretch_x = matches!(
-            match c.style.justify_self {
-                Align::Auto => s.place_items.unwrap_or(Align::Stretch),
-                a => a,
-            },
-            Align::Stretch | Align::Auto
-        ) && c.style.width.is_auto();
+    let mut natural = vec![0.0_f32; cells.len()];
+    for (k, c) in cells.iter().enumerate() {
+        let cw = cell_w(c);
+        let it = &mut b.children[c.i];
+        let m = it.margins(content_w);
+        let avail = (cw - m[1] - m[3]).max(0.0);
+        let stretch_x =
+            matches!(jx_of(&it.style), Align::Stretch | Align::Auto) && it.style.width.is_auto();
         if stretch_x {
-            layout(ctx, c, avail, Some(avail), None, None);
+            layout(ctx, it, avail, Some(avail), None, None);
         } else {
-            let w = c
+            let fixed = it
                 .style
                 .width
-                .resolve_opt(Some(avail))
-                .map_or_else(|| intrinsic(ctx, c, false).min(avail), |_| avail);
-            let fixed = c.style.width.is_auto().then_some(w);
-            layout(ctx, c, avail, fixed, None, None);
+                .is_auto()
+                .then(|| intrinsic(ctx, it, false).min(avail));
+            layout(ctx, it, avail, fixed, None, None);
         }
-        heights[row] = heights[row].max(c.h + m[0] + m[2]);
+        natural[k] = it.h + m[0] + m[2];
+    }
+    // Qator balandliklari: qat'iy, kontentdan, `fr` (balandlik ma'lum bo'lsa).
+    let mut hs: Vec<f32> = row_tracks
+        .iter()
+        .enumerate()
+        .map(|(r, t)| {
+            let content = || {
+                cells
+                    .iter()
+                    .zip(&natural)
+                    .filter(|(c, _)| c.row == r && c.rspan == 1)
+                    .map(|(_, h)| *h)
+                    .fold(0.0, f32::max)
+            };
+            match (t.min, t.max) {
+                (_, TrackMax::Len(l)) => l.or0(content_h.unwrap_or(0.0)),
+                (Some(m), _) => m.or0(content_h.unwrap_or(0.0)).max(content()),
+                (None, _) => content(),
+            }
+        })
+        .collect();
+    // Bir necha qatorni egallagan element sig'masa — oxirgi `auto` qatori o'sadi.
+    for (c, h) in cells.iter().zip(&natural) {
+        if c.rspan > 1 {
+            let have =
+                hs[c.row..c.row + c.rspan].iter().sum::<f32>() + s.row_gap * (c.rspan - 1) as f32;
+            if *h > have {
+                let last = (c.row..c.row + c.rspan)
+                    .rev()
+                    .find(|r| !matches!(row_tracks[*r].max, TrackMax::Len(_)))
+                    .unwrap_or(c.row + c.rspan - 1);
+                hs[last] += h - have;
+            }
+        }
+    }
+    if let Some(ch) = content_h {
+        distribute(
+            &row_tracks,
+            &mut hs,
+            ch - s.row_gap * rows.saturating_sub(1) as f32,
+            false,
+        );
     }
     let mut ys = Vec::with_capacity(rows);
     let mut y = 0.0;
-    for h in &heights {
+    for h in &hs {
         ys.push(y);
         y += h + s.row_gap;
     }
     let total = if rows > 0 { y - s.row_gap } else { 0.0 };
     // 2-o'tish: cho'zish va tekislash.
-    for &(i, row, col, span) in &cells {
-        let cell_w = ws[col..col + span].iter().sum::<f32>() + s.col_gap * (span - 1) as f32;
-        let row_h = heights[row];
-        let c = &mut b.children[i];
-        let m = c.margins(content_w);
-        let ay = self_align(s, &c.style);
-        if matches!(ay, Align::Stretch | Align::Auto) && c.style.height.is_auto() {
+    for c in &cells {
+        let cw = cell_w(c);
+        let row_h =
+            hs[c.row..c.row + c.rspan].iter().sum::<f32>() + s.row_gap * (c.rspan - 1) as f32;
+        let it = &mut b.children[c.i];
+        let m = it.margins(content_w);
+        let ay = self_align(s, &it.style);
+        if matches!(ay, Align::Stretch | Align::Auto) && it.style.height.is_auto() {
             let target = (row_h - m[0] - m[2]).max(0.0);
-            if (target - c.h).abs() > 0.01 {
-                let w = c.w;
-                layout(ctx, c, w, Some(w), Some(target), Some(target));
+            if (target - it.h).abs() > 0.01 {
+                let w = it.w;
+                layout(ctx, it, w, Some(w), Some(target), Some(target));
             }
         }
-        let jx = match c.style.justify_self {
-            Align::Auto => s.place_items.unwrap_or(Align::Stretch),
-            a => a,
-        };
-        let free_x = (cell_w - c.w - m[1] - m[3]).max(0.0);
-        let dx = match jx {
+        let free_x = (cw - it.w - m[1] - m[3]).max(0.0);
+        let dx = match jx_of(&it.style) {
             Align::Center => free_x / 2.0,
             Align::End => free_x,
             _ => 0.0,
         };
-        let free_y = (row_h - c.h - m[0] - m[2]).max(0.0);
+        let free_y = (row_h - it.h - m[0] - m[2]).max(0.0);
         let dy = match ay {
             Align::Center => free_y / 2.0,
             Align::End => free_y,
             _ => 0.0,
         };
         let cx = if s.rtl {
-            content_w - xs[col] - cell_w
+            content_w - xs[c.col] - cw
         } else {
-            xs[col]
+            xs[c.col]
         };
-        c.x = ox + cx + m[3] + dx;
-        c.y = oy + ys[row] + m[0] + dy;
+        it.x = ox + cx + m[3] + dx;
+        it.y = oy + ys[c.row] + m[0] + dy;
     }
     total
 }

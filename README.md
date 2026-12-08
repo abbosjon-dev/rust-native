@@ -561,7 +561,9 @@ kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi. `p
 bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi.
 `display: grid` — `grid-template-columns` (px/%/`fr`/`auto`, `minmax()`, `repeat(N | auto-fill | auto-fit, …)`),
 `gap`, avtomatik joylash, `grid-column` (`span N`, `1 / -1`), `place-items`/`justify-self`/`align-self`
-(standart — katakka cho'ziladi); qatorlar balandligi kontentdan.
+(standart — katakka cho'ziladi). Qatorlar: `grid-template-rows` (px/`fr`/`auto`; `fr` — balandlik
+ma'lum bo'lsa), `grid-auto-rows`, `grid-row` (`1 / span 2`), `grid-area: r0 / c0 / r1 / c1`;
+bir necha qatorni egallagan element sig'masa, oxirgi `auto` qatori o'sadi.
 `font-style: italic` (`<em>`, `<i>`) — kursiv shrift yuklanmaydi, harf konturi ~11° egiladi
 (sintetik oblique, keshda alohida). `text-shadow` — siljish, rang va xiralik (harflar bitta
 niqobga yig'ilib xiralashtiriladi).
