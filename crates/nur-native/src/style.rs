@@ -912,7 +912,8 @@ pub struct Style {
     pub deco_thick: f32,
     /// `text-decoration-color` (`None` — `currentColor`).
     pub deco_color: Option<Color>,
-    pub upper: bool,
+    /// `text-transform`: 0 — yo'q, 1 — uppercase, 2 — lowercase, 3 — capitalize.
+    pub upper: u8,
     /// `font-style: italic/oblique` (sintetik qiyalik).
     pub italic: bool,
     /// `font-family`: [`crate::font::SANS`], `MONO` yoki `SERIF` (meros qilinadi).
@@ -1082,7 +1083,7 @@ impl Style {
             deco: 0,
             deco_thick: 0.0,
             deco_color: None,
-            upper: false,
+            upper: 0,
             italic: false,
             family: 0,
             text_shadow: None,
@@ -1847,7 +1848,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "text-decoration-color" => {
             s.deco_color = parse_color(v, s.color).filter(|_| v != "currentcolor");
         }
-        "text-transform" => s.upper = v == "uppercase",
+        "text-transform" => {
+            s.upper = match v {
+                "uppercase" => 1,
+                "lowercase" => 2,
+                "capitalize" => 3,
+                _ => 0,
+            }
+        }
         "user-select" | "-webkit-user-select" => s.no_select = v == "none",
         "transform" => (s.translate, s.scale, s.rotate, s.skew) = transform(v, fs, env),
         "animation" => s.animation = crate::anim::parse_animation(v),

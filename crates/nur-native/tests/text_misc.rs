@@ -216,3 +216,32 @@ fn text_align_justify() {
         assert!(gap < 6.0, "oxirgi qator oddiy bo'shliq: {gap}");
     }
 }
+
+#[test]
+fn text_transform_cases() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 120), || {
+        el("div")
+            .child(
+                el("p")
+                    .style("text-transform", "uppercase")
+                    .child("katta harf"),
+            )
+            .child(
+                el("p")
+                    .style("text-transform", "lowercase")
+                    .child("KICHIK Harf"),
+            )
+            .child(
+                el("p")
+                    .style("text-transform", "capitalize")
+                    .child("har bir so'z boshi"),
+            )
+    }) else {
+        return;
+    };
+    h.settle();
+    let t = h.backend.painted_text();
+    assert!(t.contains("KATTA HARF"), "{t}");
+    assert!(t.contains("kichik harf"), "{t}");
+    assert!(t.contains("Har Bir So'z Boshi"), "{t}");
+}

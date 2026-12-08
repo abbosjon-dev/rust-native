@@ -445,10 +445,11 @@ impl Builder<'_> {
                 continue;
             }
             if let Some(t) = self.dom.text(c) {
-                let text = if style.upper {
-                    t.to_uppercase()
-                } else {
-                    t.to_owned()
+                let text = match style.upper {
+                    1 => t.to_uppercase(),
+                    2 => t.to_lowercase(),
+                    3 => capitalize(t),
+                    _ => t.to_owned(),
                 };
                 out.push(Item::Text(Run::new(text, style.clone())));
             } else {
@@ -594,6 +595,26 @@ fn meter_control(dom: &Dom, id: NodeId) -> Control {
         }),
         color: Some(color),
     }
+}
+
+/// `text-transform: capitalize`: har so'zning birinchi harfi katta.
+fn capitalize(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut start = true;
+    for c in t.chars() {
+        if start && c.is_alphabetic() {
+            out.extend(c.to_uppercase());
+            start = false;
+        } else {
+            out.push(c);
+            if c.is_whitespace() || c == '-' {
+                start = true;
+            } else if c.is_alphanumeric() {
+                start = false;
+            }
+        }
+    }
+    out
 }
 
 /// Inline qutini matn bo'laklariga yoyadi; inline bo'lmagan ichki qutilar alohida qoladi.
