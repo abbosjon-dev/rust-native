@@ -455,3 +455,53 @@ fn notes_textarea_multiline_editing() {
         b.value_of(area)
     );
 }
+
+#[test]
+fn undo_redo_in_text_fields() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    let input = b.focused().expect("autofocus");
+    let k = |key: &str, shift: bool, ctrl: bool| b.key(key, None, shift, ctrl);
+    b.type_text("Non olish");
+    // So'zlar bo'yicha qadamlar: " olish", keyin "Non".
+    k("z", false, true);
+    assert_eq!(b.value_of(input), "Non");
+    assert_eq!(b.caret(), Some(3));
+    k("z", false, true);
+    assert_eq!(b.value_of(input), "");
+    k("z", false, true);
+    assert_eq!(b.value_of(input), "", "tarix boshi");
+    // Qaytarish: Ctrl+Y va Ctrl+Shift+Z.
+    k("y", false, true);
+    assert_eq!(b.value_of(input), "Non");
+    k("z", true, true);
+    assert_eq!(b.value_of(input), "Non olish");
+    // O'chirish va kesish ham alohida qadam; yangi o'zgarish qaytarishni tozalaydi.
+    k("Backspace", false, false);
+    k("ArrowLeft", true, true);
+    k("x", false, true);
+    assert_eq!(b.value_of(input), "Non ");
+    k("z", false, true);
+    assert_eq!(b.value_of(input), "Non olis");
+    assert_eq!(
+        b.selected_text().as_deref(),
+        Some("olis"),
+        "belgilash ham tiklanadi"
+    );
+    k("z", false, true);
+    assert_eq!(b.value_of(input), "Non olish");
+    b.type_text("!");
+    k("y", false, true);
+    assert_eq!(b.value_of(input), "Non olish!", "qaytarish tozalangan");
+    // Vaqt o'tsa — yangi qadam.
+    h.advance(1500);
+    b.type_text("?");
+    k("z", false, true);
+    assert_eq!(b.value_of(input), "Non olish!");
+    // Ilova qiymatni o'zi tozalasa (Enter — vazifa qo'shildi), eski tarix ishlamaydi.
+    k("Enter", false, false);
+    h.advance(0);
+    assert_eq!(b.value_of(input), "");
+    k("z", false, true);
+    assert_eq!(b.value_of(input), "");
+}

@@ -524,7 +524,10 @@ xiralashgan soyalar keshlanadi.
 Matn maydonlarida kursor: ←/→, Home/End, Ctrl+←/→ (so'z bo'yicha), Backspace/Delete
 (Ctrl bilan — butun so'z), sichqoncha bilan bosilgan joyga kursor qo'yish.
 Belgilash: Shift+strelkalar/Home/End, Ctrl+A, sichqoncha bilan sudrash, ikki marta
-bosish — so'z, uch marta — hammasi (rangi `::selection` dan). Ctrl+C/X/V tizim buferi
+bosish — so'z, uch marta — hammasi (rangi `::selection` dan). Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) —
+bekor qilish va qaytarish: ketma-ket yozilgan harflar bitta qadam (bo'shliq yoki 1 s
+to'xtalish yangi qadam boshlaydi), kursor va belgilash ham tiklanadi; ilova qiymatni
+o'zi o'zgartirsa, eski tarix tashlanadi. Ctrl+C/X/V tizim buferi
 (X11 `CLIPBOARD`, Wayland `wl_data_device`) bilan ishlaydi: boshqa dasturlarga nusxalash va ulardan qo'yish.
 Belgilangan matn avtomatik `PRIMARY` bo'ladi (X11 va Wayland
 `zwp_primary_selection`), o'rta tugma uni bosilgan joyga qo'yadi — Linux odaticha.

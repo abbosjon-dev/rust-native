@@ -162,6 +162,8 @@ struct St {
     text_drag: bool,
     /// Matn maydonida oxirgi bosish: element, vaqt, ketma-ket bosishlar soni.
     text_click: Option<(NodeId, u64, u8)>,
+    /// Matn maydonlari tarixi (Ctrl+Z / Ctrl+Y).
+    edits: HashMap<NodeId, EditHistory>,
     /// Ichki bufer (tizim buferi bo'lmasa yoki headless rejimda).
     clipboard: String,
     /// Tizim buferiga yuborilishi kerak bo'lgan matn (backend oladi).
@@ -281,6 +283,7 @@ impl NativeBackend {
                 anchor: None,
                 text_drag: false,
                 text_click: None,
+                edits: HashMap::new(),
                 clipboard: String::new(),
                 copied: None,
                 paste_request: false,
@@ -1082,6 +1085,11 @@ impl NativeBackend {
             kind.as_str(),
             "text" | "search" | "email" | "password" | "number" | "url" | "tel" | "date"
         );
+        if editable && ctrl && matches!(key, "z" | "Z" | "y" | "Y") {
+            let redo = matches!(key, "y" | "Y") || shift;
+            self.undo(target, &value, redo);
+            return;
+        }
         if editable && ctrl && self.clipboard_key(target, &value, &kind, key) {
             return;
         }
@@ -1275,12 +1283,76 @@ impl NativeBackend {
         let at = self.caret_in(len);
         let (from, to) = self.selection_in(len).unwrap_or((at, at));
         chars.splice(from..to, insert.chars());
+        let new: String = chars.into_iter().collect();
         {
             let mut st = self.st.borrow_mut();
+            let snap = Snap {
+                value: value.to_owned(),
+                caret: at,
+                anchor: st.anchor,
+            };
+            let now = st.now;
+            // Ketma-ket yozilgan harflar bitta qadam: bo'shliqdan keyin yoki
+            // to'xtalishdan (1 s) keyin yangi qadam boshlanadi.
+            let typing = insert.chars().count() == 1 && from == to;
+            let h = st.edits.entry(target).or_default();
+            if h.current.as_deref() != Some(value) {
+                // Qiymat dasturdan o'zgargan — eski tarix yaroqsiz.
+                h.undo.clear();
+                h.redo.clear();
+                h.typing = None;
+            }
+            let joins = typing
+                && h.typing
+                    .is_some_and(|(end, t)| end == from && now.saturating_sub(t) < 1000)
+                && !insert.starts_with(char::is_whitespace);
+            if !joins {
+                h.undo.push(snap);
+                if h.undo.len() > 100 {
+                    h.undo.remove(0);
+                }
+            }
+            h.redo.clear();
+            h.typing = typing.then_some((from + 1, now));
+            h.current = Some(new.clone());
             st.caret = Some(from + insert.chars().count());
             st.anchor = None;
         }
-        self.input_value(target, chars.into_iter().collect());
+        self.input_value(target, new);
+    }
+
+    /// Ctrl+Z (`redo` — Ctrl+Y / Ctrl+Shift+Z): matn maydonining oldingi holati.
+    fn undo(&self, target: NodeId, value: &str, redo: bool) {
+        let snap = {
+            let mut st = self.st.borrow_mut();
+            let caret = st.caret.unwrap_or(value.chars().count());
+            let anchor = st.anchor;
+            let Some(h) = st.edits.get_mut(&target) else {
+                return;
+            };
+            if h.current.as_deref() != Some(value) {
+                h.undo.clear();
+                h.redo.clear();
+                return;
+            }
+            let (from, to) = if redo {
+                (&mut h.redo, &mut h.undo)
+            } else {
+                (&mut h.undo, &mut h.redo)
+            };
+            let Some(snap) = from.pop() else { return };
+            to.push(Snap {
+                value: value.to_owned(),
+                caret,
+                anchor,
+            });
+            h.typing = None;
+            h.current = Some(snap.value.clone());
+            st.caret = Some(snap.caret);
+            st.anchor = snap.anchor;
+            snap
+        };
+        self.input_value(target, snap.value);
     }
 
     /// Ctrl+A/C/X/V. `true` — tugma ishlatildi.
@@ -1490,12 +1562,25 @@ impl NativeBackend {
             _ => return false,
         };
         if from < to {
-            {
+            let before = {
                 let mut st = self.st.borrow_mut();
+                let before = (st.caret, st.anchor);
                 st.anchor = Some(from);
                 st.caret = Some(to);
-            }
+                before
+            };
             self.replace_selection(target, value, "");
+            // Bekor qilinganda o'chirishdan oldingi kursor tiklansin.
+            if let Some(snap) = self
+                .st
+                .borrow_mut()
+                .edits
+                .get_mut(&target)
+                .and_then(|h| h.undo.last_mut())
+            {
+                snap.caret = before.0.unwrap_or(at);
+                snap.anchor = before.1;
+            }
         }
         true
     }
@@ -1839,6 +1924,23 @@ fn ancestors(dom: &Dom, id: NodeId) -> Vec<NodeId> {
 
 fn is_inert(dom: &Dom, id: NodeId) -> bool {
     ancestors(dom, id).into_iter().any(|n| dom.flag(n, "inert"))
+}
+
+/// Matn maydonining bir holati (bekor qilish uchun).
+struct Snap {
+    value: String,
+    caret: usize,
+    anchor: Option<usize>,
+}
+
+#[derive(Default)]
+struct EditHistory {
+    undo: Vec<Snap>,
+    redo: Vec<Snap>,
+    /// Oxirgi o'zgarishimizdan keyingi qiymat: boshqacha bo'lsa — dastur o'zgartirgan.
+    current: Option<String>,
+    /// Davom etayotgan yozish: kursor o'rni va vaqti.
+    typing: Option<(usize, u64)>,
 }
 
 /// Aylantirish chizig'i (CSS px): ingichka, yumaloq tutqich element o'ng chetida.
