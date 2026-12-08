@@ -2765,9 +2765,19 @@ pub fn parse_len(v: &str, fs: f32, env: Env) -> Len {
     }
     for (f, pick_max) in [("min(", false), ("max(", true), ("clamp(", false)] {
         if let Some(inner) = v.strip_prefix(f).and_then(|x| x.strip_suffix(')')) {
+            // Argument ichida `calc` siz ifoda ham bo'lishi mumkin: `2vw + 1rem`.
             let parts: Vec<Len> = split_top(inner, b',')
                 .into_iter()
-                .map(|p| parse_len(p, fs, env))
+                .map(|p| {
+                    let p = p.trim();
+                    let expr = [" + ", " - ", "*", " / "].iter().any(|op| p.contains(op))
+                        && !p.contains('(');
+                    if expr {
+                        calc(p, fs, env)
+                    } else {
+                        parse_len(p, fs, env)
+                    }
+                })
                 .collect();
             let pair = |l: Len| match l {
                 Len::Val { px, pct } => Some((px, pct)),

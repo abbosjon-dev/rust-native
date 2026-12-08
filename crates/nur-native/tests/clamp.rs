@@ -41,3 +41,46 @@ fn clamp_min_max() {
         "px clamp"
     );
 }
+
+#[test]
+fn fluid_font_size() {
+    // 1000px oyna: 2vw = 20px; 20 + 16 = 36 → clamp(16, 36, 32) = 32.
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(1000, 200), || {
+        el("div")
+            .child(
+                el("p")
+                    .attr("id", "a")
+                    .style("font-size", "clamp(16px, 2vw + 16px, 32px)")
+                    .style("line-height", "1")
+                    .child("A"),
+            )
+            .child(
+                el("p")
+                    .attr("id", "b")
+                    .style("font-size", "max(16px, 1vw + 4px)")
+                    .style("line-height", "1")
+                    .child("B"),
+            )
+            .child(
+                el("p")
+                    .attr("id", "c")
+                    .style("font-size", "32px")
+                    .style("line-height", "1")
+                    .child("C"),
+            )
+            .child(
+                el("p")
+                    .attr("id", "d")
+                    .style("font-size", "16px")
+                    .style("line-height", "1")
+                    .child("D"),
+            )
+    }) else {
+        return;
+    };
+    h.settle();
+    let b = &h.backend;
+    let hgt = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap().h;
+    assert_eq!(hgt("a"), hgt("c"), "36px → 32px gacha");
+    assert_eq!(hgt("b"), hgt("d"), "14px → 16px dan kam emas");
+}

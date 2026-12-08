@@ -614,7 +614,8 @@ ostida) havola va snap to'xtash joyini suradi.
 CSS hisoblagichlari: `counter-reset`/`counter-set`/`counter-increment`, `counter(nom, uslub)` va ichma-ich `counters(nom, ".")` — sarlavha raqamlash, ko'p darajali ro'yxatlar.
 `li::marker` (rang, shrift, `content: "→ "`) va `::first-letter` (birinchi harf tinish belgilari bilan, alohida uslubda).
 Uzunliklarda `calc()` (`+ - * /`, px/%/em/rem/vw/vh aralash), `min()`, `max()`, `clamp()` — foizli bo'lsa ota o'lchami
-ma'lum bo'lgach hisoblanadi (`width: clamp(100px, 50%, 300px)`, `min(100%, 600px)`).
+ma'lum bo'lgach hisoblanadi (`width: clamp(100px, 50%, 300px)`, `min(100%, 600px)`); argumentda `calc` siz ifoda
+(`font-size: clamp(1rem, 2vw + 1rem, 2rem)` — suyuq tipografiya).
 Brauzer standart uslublari: `<dialog open>` (o'rtada, `open` siz — yashirin), `<q>` qo'shtirnoqlari, `abbr[title]` nuqtali
 tagchiziq, `dl/dd`, `fieldset/legend`, `address`, `center`; `width: fit-content | max-content | min-content`.
 Ro'yxat markerlari: `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower/upper-alpha`, `lower/upper-roman`,
