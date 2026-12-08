@@ -12,6 +12,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
+use crate::gsub::{Gsub, Slot};
 use crate::raster::{Bitmap, Canvas, Clip, Color, Mask, Path, pt, rasterize};
 
 pub struct Font {
@@ -25,6 +26,8 @@ pub struct Font {
     hmtx: usize,
     cmap: Cmap,
     color: Option<ColorTables>,
+    /// Ketma-ketliklarni birlashtirish (faqat rangli shriftda: emoji).
+    gsub: Option<Gsub>,
 }
 
 /// Rangli harflar: `CBLC` (indeks) va `CBDT` (PNG ma'lumotlar), tanlangan o'lcham.
@@ -50,7 +53,7 @@ enum Cmap {
     Format12(usize),
 }
 
-fn u16_at(d: &[u8], o: usize) -> u16 {
+pub(crate) fn u16_at(d: &[u8], o: usize) -> u16 {
     d.get(o..o + 2)
         .map_or(0, |b| u16::from_be_bytes([b[0], b[1]]))
 }
@@ -59,7 +62,7 @@ fn i16_at(d: &[u8], o: usize) -> i16 {
     u16_at(d, o) as i16
 }
 
-fn u32_at(d: &[u8], o: usize) -> u32 {
+pub(crate) fn u32_at(d: &[u8], o: usize) -> u32 {
     d.get(o..o + 4)
         .map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
@@ -119,6 +122,10 @@ impl Font {
         if outlines.is_none() && color.is_none() {
             return None;
         }
+        let gsub = match (&color, t(b"GSUB")) {
+            (Some(_), Some(g)) => Gsub::parse(&data, g),
+            _ => None,
+        };
         Some(Font {
             units_per_em,
             ascender: f32::from(i16_at(&data, hhea + 4)) / units_per_em,
@@ -128,6 +135,7 @@ impl Font {
             hmtx: t(b"hmtx")?,
             cmap: cmap?,
             color,
+            gsub,
             data,
         })
     }
@@ -614,25 +622,91 @@ impl Fonts {
         find(false).unwrap_or((primary, 0))
     }
 
-    /// Matnni harflarga ajratadi: (shrift, harf) — ko'rinmas belgilarsiz.
-    fn each(&self, text: &str, bold: bool, mut f: impl FnMut(u8, u16)) {
-        let mut chars = text.chars().peekable();
-        while let Some(c) = chars.next() {
+    /// Matnni harflarga ajratadi: (shrift, harf, belgining matndagi o'rni).
+    ///
+    /// Rangli emoji ketma-ketligi (ZWJ, teri rangi, tugma halqasi, teglar)
+    /// bitta shriftda qoladi va GSUB orqali bitta rasmga birlashtiriladi.
+    fn shape(&self, text: &str, bold: bool) -> Vec<(u8, u16, usize)> {
+        let mut out: Vec<(u8, u16, usize)> = Vec::with_capacity(text.len());
+        let mut chars = text.chars().enumerate().peekable();
+        while let Some((ci, c)) = chars.next() {
+            if matches!(c, '\u{FE0E}' | '\u{FE0F}') {
+                continue;
+            }
+            // Oldingi harf rangli emoji bo'lsa, bog'lovchilar va ulardan keyingi
+            // belgi ham o'sha shriftdan (bo'lsa).
+            if let Some(&(idx, prev, _)) = out.last()
+                && idx >= 2
+                && self.font(idx).is_color()
+            {
+                let face = self.font(idx);
+                let after_zwj = face.glyph_id('\u{200D}') == prev;
+                let joiner = matches!(c as u32,
+                    0x200D | 0x20E3 | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F);
+                let g = face.glyph_id(c);
+                if (joiner || after_zwj) && g != 0 {
+                    out.push((idx, g, ci));
+                    continue;
+                }
+            }
             if invisible(c) {
                 continue;
             }
-            let (idx, gid) = self.resolve(bold, c, chars.peek().copied());
-            f(idx, gid);
+            let (idx, gid) = self.resolve(bold, c, chars.peek().map(|p| p.1));
+            out.push((idx, gid, ci));
         }
+        if out.iter().any(|g| g.0 >= 2) {
+            self.ligatures(&mut out);
+        }
+        out
+    }
+
+    /// Bir xil rangli shriftdagi ketma-ket harflarga GSUB qo'llaydi.
+    fn ligatures(&self, out: &mut Vec<(u8, u16, usize)>) {
+        let mut i = 0;
+        while i < out.len() {
+            let idx = out[i].0;
+            let mut j = i + 1;
+            while j < out.len() && out[j].0 == idx {
+                j += 1;
+            }
+            let face = self.font(idx);
+            if let (true, Some(gsub)) = (j - i >= 2 && idx >= 2, &face.gsub) {
+                let mut buf: Vec<Slot> = out[i..j].iter().map(|g| (g.1, g.2)).collect();
+                gsub.apply(&face.data, &mut buf);
+                let n = buf.len();
+                out.splice(i..j, buf.into_iter().map(|(g, c)| (idx, g, c)));
+                j = i + n;
+            }
+            i = j;
+        }
+    }
+
+    /// Kursor to'xtash joylari: har bir belgi oldidagi x (px), oxirida — to'liq kenglik.
+    /// Birlashgan emoji ichidagi belgilar uning oxiriga to'g'ri keladi.
+    pub fn stops(&self, text: &str, size: f32, bold: bool, spacing: f32) -> Vec<f32> {
+        let n = text.chars().count();
+        let mut start = vec![None; n];
+        let mut pen = 0.0;
+        for (idx, gid, ci) in self.shape(text, bold) {
+            if let Some(s) = start.get_mut(ci) {
+                s.get_or_insert(pen);
+            }
+            pen += self.font(idx).advance(gid) * size + spacing;
+        }
+        let mut stops = vec![pen; n + 1];
+        for i in (0..n).rev() {
+            stops[i] = start[i].unwrap_or(stops[i + 1]);
+        }
+        stops
     }
 
     /// Matn kengligi (px). `spacing` — harflar orasidagi qo'shimcha masofa.
     pub fn measure(&self, text: &str, size: f32, bold: bool, spacing: f32) -> f32 {
-        let mut w = 0.0;
-        self.each(text, bold, |idx, gid| {
-            w += self.font(idx).advance(gid) * size + spacing;
-        });
-        w
+        self.shape(text, bold)
+            .iter()
+            .map(|&(idx, gid, _)| self.font(idx).advance(gid) * size + spacing)
+            .sum()
     }
 
     /// Matnni chizadi: `x` — boshi, `baseline` — tayanch chiziq (piksellarda).
@@ -650,7 +724,7 @@ impl Fonts {
         clip: Clip,
     ) {
         let mut pen = x;
-        self.each(text, bold, |idx, gid| {
+        for (idx, gid, _) in self.shape(text, bold) {
             let gx = pen.round() as i32;
             self.with_glyph(idx, gid, size, |g| match g {
                 Glyph::Mask(Some(m)) => canvas.fill_mask_at(m, gx, baseline, color, clip),
@@ -659,7 +733,7 @@ impl Fonts {
                 _ => {}
             });
             pen += self.font(idx).advance(gid) * size + spacing;
-        });
+        }
     }
 
     /// Harf niqobi (keshdan, asosiy shriftdan). Niqob koordinatalari tayanch nuqtaga nisbatan.
@@ -783,5 +857,49 @@ mod tests {
         let (idx, _) = fonts.resolve(false, '❤', Some('\u{FE0F}'));
         assert_eq!(usize::from(idx), emoji + 2);
         let _ = gid;
+    }
+}
+
+#[cfg(test)]
+mod shaping_tests {
+    use super::*;
+
+    #[test]
+    fn emoji_sequences_join() {
+        let Some(fonts) = Fonts::system() else {
+            return;
+        };
+        if !(0..fonts.fallback_list().len()).any(|i| {
+            fonts
+                .fallback_font(i)
+                .is_some_and(|f| f.is_color() && f.gsub.is_some())
+        }) {
+            eprintln!("GSUB'li emoji shrifti yo'q — test o'tkazib yuborildi");
+            return;
+        }
+        for s in [
+            "🇺🇿",
+            "👨\u{200D}👩\u{200D}👧",
+            "👍🏽",
+            "1\u{FE0F}\u{20E3}",
+            "🏳\u{FE0F}\u{200D}🌈",
+            "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+        ] {
+            let g = fonts.shape(s, false);
+            eprintln!("{s:?} → {g:?}");
+            assert_eq!(g.len(), 1, "{s:?} → {g:?}");
+            assert!(fonts.font(g[0].0).color_glyph(g[0].1).is_some(), "{s:?}");
+        }
+        let one = fonts.measure("😀", 20.0, false, 0.0);
+        let fam = fonts.measure("a👨\u{200D}👩\u{200D}👧b", 20.0, false, 0.0);
+        let ab = fonts.measure("ab", 20.0, false, 0.0);
+        assert!((fam - ab - one).abs() < 0.5, "{fam} {ab} {one}");
+        // Kursor: oila ichidagi belgilar uning oxiriga to'g'ri keladi.
+        let st = fonts.stops("a👨\u{200D}👩\u{200D}👧b", 20.0, false, 0.0);
+        assert_eq!(st.len(), 8);
+        assert!(st[2..7].iter().all(|&x| x == st[2]));
+        assert!((st[2] - st[1] - one).abs() < 0.5);
+        // Oddiy matnga ta'sir qilmaydi.
+        assert_eq!(fonts.shape("office", false).len(), 6);
     }
 }

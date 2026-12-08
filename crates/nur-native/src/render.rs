@@ -1078,17 +1078,9 @@ impl Painter<'_> {
         let bw = s.border;
         let cx = x + p[3] + bw[3];
         let cw = b.w - p[1] - p[3] - bw[1] - bw[3];
-        let mut stops = vec![0.0f32];
-        let mut buf = [0u8; 4];
-        for ch in value.chars() {
-            let w = self.fonts.measure(
-                ch.encode_utf8(&mut buf),
-                s.font_size,
-                s.bold(),
-                s.letter_spacing,
-            );
-            stops.push(stops.last().copied().unwrap_or(0.0) + w);
-        }
+        let stops = self
+            .fonts
+            .stops(value, s.font_size, s.bold(), s.letter_spacing);
         let caret_px = caret.map(|i| stops[i.min(stops.len() - 1)]);
         // Kursor ko'rinib tursin: kerak bo'lsa matn chapga suriladi.
         let shift = match caret_px {

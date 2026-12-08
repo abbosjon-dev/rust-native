@@ -306,6 +306,8 @@ fn emoji_symbols_and_cjk() {
         "Kitob o'qish 📚 ★★★",
         "学习中文 — 30 daqiqa",
         "Yugurish 🏃 ❤️ ✅",
+        "Oila bilan sayohat 👨\u{200D}👩\u{200D}👧 🇺🇿",
+        "Sport 👍🏽 1\u{FE0F}\u{20E3} 🏳\u{FE0F}\u{200D}🌈",
     ] {
         add(&h, title);
     }

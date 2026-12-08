@@ -444,6 +444,7 @@ crates/nur-native/src/
 │               (oddiy), absolute/fixed, matnni qatorlarga bo'lish, ellipsis
 ├── font.rs     TrueType o'quvchi (cmap 4/12, glyf, composite, .ttc), rangli emoji
 │               (CBLC/CBDT), zaxira shriftlar, glif keshi
+├── gsub.rs     OpenType GSUB (1/2/4/5/6/7-turlar): emoji ketma-ketliklarini birlashtirish
 ├── anim.rs     @keyframes va transition: vaqt funksiyalari, oraliq qiymatlar
 ├── raster.rs   anti-aliasing'li rasterizator: path, egri chiziqlar, stroke,
 │               yumaloq to'rtburchak, blur soyalar, gradient, kesish maskasi
@@ -508,11 +509,14 @@ Emoji, WenQuanYi — qaysi biri tizimda bo'lsa; har biri birinchi kerak bo'lgand
 Rangli emoji — shrift ichidagi PNG rasmlar: o'zimizning inflate va PNG o'quvchimiz bilan
 ochiladi va o'lchamga moslab kichraytiriladi. Odatda rangli belgilar (`😀`, `✅`, `⭐`) va
 `U+FE0F` dan oldingilari (`❤️`) rangli, qolganlari (`★`, `✓`) — matn rangida.
+Emoji ketma-ketliklari shriftning GSUB (`ccmp`) jadvali bo'yicha bitta rasmga
+birlashadi: oilalar (👨‍👩‍👧), bayroqlar (🇺🇿, 🏳️‍🌈, teg-bayroqlar), teri rangi (👍🏽),
+tugmalar (1️⃣). Kursor bunday emojini bitta belgidek aylanib o'tadi.
 
 ![](docs/native-emoji.png)
 
 **Hozircha yo'q** (prototip): `skew`;
-murakkab matn (RTL, ligaturalar; ZWJ emoji ketma-ketliklari — 👨‍👩‍👧 — alohida emojilar bo'lib chiqadi); Wayland'da kasr masshtab (1.25, 1.5 — butun songa yaxlitlanadi);
+murakkab matn (RTL, lotin ligaturalari, arab/hind yozuvlari shakllanishi); Wayland'da kasr masshtab (1.25, 1.5 — butun songa yaxlitlanadi);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat
