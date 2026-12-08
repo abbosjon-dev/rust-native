@@ -334,6 +334,10 @@ pub struct Style {
     /// `text-decoration-color` (`None` — `currentColor`).
     pub deco_color: Option<Color>,
     pub upper: bool,
+    /// `font-style: italic/oblique` (sintetik qiyalik).
+    pub italic: bool,
+    /// `text-shadow` (birinchisi; meros qilinadi).
+    pub text_shadow: Option<Shadow>,
     /// `user-select: none` — sahifa matnini belgilab bo'lmaydi (meros qilinadi).
     pub no_select: bool,
     pub visible: bool,
@@ -457,6 +461,8 @@ impl Style {
             deco_thick: 0.0,
             deco_color: None,
             upper: false,
+            italic: false,
+            text_shadow: None,
             no_select: false,
             visible: true,
             vars: Rc::new(HashMap::new()),
@@ -525,8 +531,10 @@ fn deco_lines(v: &str) -> u8 {
 /// Tegdan kelib chiqadigan standart `display` (brauzerdagi UA uslublari o'rnida).
 fn default_display(tag: &str) -> Display {
     match tag {
-        "span" | "a" | "strong" | "em" | "b" | "i" | "label" | "small" | "code" | "button"
-        | "input" | "select" | "textarea" | "img" | "svg" => Display::Inline,
+        "span" | "a" | "strong" | "em" | "b" | "i" | "u" | "s" | "ins" | "del" | "strike"
+        | "cite" | "var" | "dfn" | "mark" | "abbr" | "kbd" | "samp" | "q" | "time" | "data"
+        | "sub" | "sup" | "label" | "small" | "code" | "button" | "input" | "select"
+        | "textarea" | "img" | "svg" => Display::Inline,
         "nur-r" => Display::Contents,
         "head" | "style" | "script" | "title" | "meta" | "option" | "template" => Display::None,
         _ => Display::Block,
@@ -556,6 +564,8 @@ pub fn compute(
         deco_thick: parent.deco_thick,
         deco_color: parent.deco_color,
         upper: parent.upper,
+        italic: parent.italic,
+        text_shadow: parent.text_shadow,
         no_select: parent.no_select,
         visible: parent.visible,
         vars: parent.vars.clone(),
@@ -567,6 +577,11 @@ pub fn compute(
     match tag {
         "strong" | "b" | "th" => s.weight = 700,
         "u" | "ins" => s.deco |= UNDERLINE,
+        "em" | "i" | "cite" | "var" | "dfn" => s.italic = true,
+        "mark" => {
+            s.bg = Color::rgb(255, 255, 0);
+            s.color = Color::BLACK;
+        }
         "s" | "del" | "strike" => s.deco |= LINE_THROUGH,
         "h1" => {
             s.font_size = parent.font_size * 2.0;
@@ -668,6 +683,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         match k {
             "color" => s.color = parent.color,
             "font-weight" => s.weight = parent.weight,
+            "font-style" => s.italic = parent.italic,
             "line-height" => {
                 s.line_height = parent.line_height;
                 s.lh_factor = parent.lh_factor;
@@ -875,6 +891,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "box-shadow" => s.shadows = shadows(v, s.color, fs, env),
+        "text-shadow" => s.text_shadow = shadows(v, s.color, fs, env).into_iter().next(),
         "outline" => {
             if v == "0" || v == "none" {
                 s.outline = None;
@@ -931,6 +948,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.color = c;
             }
         }
+        "font-style" => s.italic = v != "normal",
         "font-weight" => {
             s.weight = match v {
                 "bold" | "bolder" => 700,
@@ -1313,10 +1331,14 @@ fn font_shorthand(v: &str, s: &mut Style, parent: &Style, env: Env) {
         s.weight = parent.weight;
         s.line_height = parent.line_height;
         s.lh_factor = parent.lh_factor;
+        s.italic = parent.italic;
         return;
     }
+    s.italic = false;
     for t in tokens(v) {
-        if let Ok(w) = t.parse::<u16>() {
+        if t == "italic" || t == "oblique" {
+            s.italic = true;
+        } else if let Ok(w) = t.parse::<u16>() {
             s.weight = w;
         } else if t == "bold" {
             s.weight = 700;

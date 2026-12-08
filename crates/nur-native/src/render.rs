@@ -61,6 +61,8 @@ fn anonymous(parent: &Style) -> Style {
         deco_thick: parent.deco_thick,
         deco_color: parent.deco_color,
         upper: parent.upper,
+        italic: parent.italic,
+        text_shadow: parent.text_shadow,
         no_select: parent.no_select,
         visible: parent.visible,
         pointer_events: parent.pointer_events,
@@ -1709,13 +1711,37 @@ impl Painter<'_> {
             return;
         }
         let by = self.dy(baseline).round() as i32;
+        if let Some(sh) = s.text_shadow.filter(|sh| sh.color.a > 0.0) {
+            let shade = sh.color.with_alpha(opacity);
+            let (sx, sy) = (self.dx(x) + sh.x * k, by + (sh.y * k).round() as i32);
+            if sh.blur * k < 0.75 {
+                self.fonts.draw(
+                    self.canvas,
+                    text,
+                    sx,
+                    sy,
+                    size,
+                    (bold, s.italic),
+                    s.letter_spacing * k,
+                    shade,
+                    clip,
+                );
+            } else if let Some(m) =
+                self.fonts
+                    .text_mask(text, sx, sy, size, (bold, s.italic), s.letter_spacing * k)
+            {
+                // CSS: blur radiusi = 2σ.
+                let m = crate::raster::blur(&m, sh.blur / 2.0 * k);
+                self.canvas.fill_mask_at(&m, 0, 0, shade, clip);
+            }
+        }
         self.fonts.draw(
             self.canvas,
             text,
             self.dx(x),
             by,
             size,
-            bold,
+            (bold, s.italic),
             s.letter_spacing * k,
             color,
             clip,

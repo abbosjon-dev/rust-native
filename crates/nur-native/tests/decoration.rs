@@ -87,3 +87,74 @@ fn lines_thickness_and_color() {
         "o'rtasidan: {mid} {sr:?}"
     );
 }
+
+#[test]
+fn italic_is_slanted() {
+    // Bir xil matn: oddiy va <em>. Qiya harflarning yuqori qismi o'ngga surilgan.
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(200, 100), || {
+        el("div")
+            .style("background", "white")
+            .style("color", "black")
+            .style("font-size", "40px")
+            .style("line-height", "50px")
+            .child(el("div").child("l"))
+            .child(el("div").child(el("em").child("l")))
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    // Har qatorda: eng chapdagi qora piksel x (yuqori va pastki qismda).
+    let left = |y: usize| (0..c.w).find(|&x| c.px[y * c.w + x] & 0xff < 100);
+    let (top_n, bot_n) = (left(15).unwrap(), left(38).unwrap());
+    let (top_i, bot_i) = (left(65).unwrap(), left(88).unwrap());
+    assert!(top_n.abs_diff(bot_n) <= 1, "oddiy — tik: {top_n} {bot_n}");
+    assert!(
+        top_i >= bot_i + 3,
+        "qiya — yuqorisi o'ngda: {top_i} {bot_i}"
+    );
+}
+
+#[test]
+fn text_shadow_offset_and_blur() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(200, 100), || {
+        el("div")
+            .style("background", "white")
+            .style("color", "black")
+            .style("font-size", "30px")
+            .style("line-height", "50px")
+            .child(
+                el("div")
+                    .style("text-shadow", "4px 4px 0 #ff0000")
+                    .child("I"),
+            )
+            .child(
+                el("div")
+                    .style("text-shadow", "0 0 8px rgba(0, 0, 255, 1)")
+                    .child("I"),
+            )
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    let px = |x: usize, y: usize| {
+        let p = c.px[y * c.w + x];
+        ((p >> 16) & 255, (p >> 8) & 255, p & 255)
+    };
+    let red = (0..50)
+        .flat_map(|y| (0..60).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (r, g, b) = px(x, y);
+            r > 200 && g < 80 && b < 80
+        });
+    assert!(red.count() > 10, "qizil soya o'ngda/pastda ko'rinadi");
+    // Xira ko'k soya: harfdan uzoqroqda ham ko'kish piksellar.
+    let blue = (50..100)
+        .flat_map(|y| (0..60).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (r, _, b) = px(x, y);
+            b > r + 20
+        });
+    assert!(blue.count() > 30, "xira ko'k hale");
+}

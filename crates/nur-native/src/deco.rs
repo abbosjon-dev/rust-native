@@ -186,7 +186,7 @@ impl TitleBar {
                 (w as f32 - tw) / 2.0,
                 baseline,
                 size,
-                true,
+                (true, false),
                 0.0,
                 ink,
                 clip,

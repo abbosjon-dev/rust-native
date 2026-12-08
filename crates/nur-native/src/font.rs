@@ -871,7 +871,7 @@ impl Fonts {
         x: f32,
         baseline: i32,
         size: f32,
-        bold: bool,
+        (bold, italic): (bool, bool),
         spacing: f32,
         color: Color,
         clip: Clip,
@@ -880,7 +880,7 @@ impl Fonts {
         for p in self.shape(text, bold) {
             let gx = (pen + p.dx * size).round() as i32;
             let gy = baseline - (p.dy * size).round() as i32;
-            self.with_glyph(p.idx, p.gid, size, |g| match g {
+            self.with_glyph(p.idx, p.gid, size, italic, |g| match g {
                 Glyph::Mask(Some(m)) => canvas.fill_mask_at(m, gx, gy, color, clip),
                 // Rangli harf o'z ranglarida, faqat shaffoflik matnnikidek.
                 Glyph::Color(Some(b)) => canvas.draw_bitmap(b, gx, gy, color.a, clip),
@@ -888,6 +888,62 @@ impl Fonts {
             });
             pen += p.adv * size + spacing;
         }
+    }
+
+    /// Butun matnning bitta niqobi (soyani xiralashtirish uchun), kanvas koordinatalarida.
+    pub fn text_mask(
+        &self,
+        text: &str,
+        x: f32,
+        baseline: i32,
+        size: f32,
+        (bold, italic): (bool, bool),
+        spacing: f32,
+    ) -> Option<Mask> {
+        let mut parts: Vec<(i32, i32, Mask)> = Vec::new();
+        let mut pen = x;
+        for p in self.shape(text, bold) {
+            let gx = (pen + p.dx * size).round() as i32;
+            let gy = baseline - (p.dy * size).round() as i32;
+            self.with_glyph(p.idx, p.gid, size, italic, |g| {
+                if let Glyph::Mask(Some(m)) = g {
+                    parts.push((
+                        gx + m.x,
+                        gy + m.y,
+                        Mask {
+                            x: 0,
+                            y: 0,
+                            w: m.w,
+                            h: m.h,
+                            data: m.data.clone(),
+                        },
+                    ));
+                }
+            });
+            pen += p.adv * size + spacing;
+        }
+        let x0 = parts.iter().map(|p| p.0).min()?;
+        let y0 = parts.iter().map(|p| p.1).min()?;
+        let x1 = parts.iter().map(|p| p.0 + p.2.w as i32).max()?;
+        let y1 = parts.iter().map(|p| p.1 + p.2.h as i32).max()?;
+        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        let mut data = vec![0.0f32; w * h];
+        for (px, py, m) in &parts {
+            let (ox, oy) = ((px - x0) as usize, (py - y0) as usize);
+            for row in 0..m.h {
+                let dst = &mut data[(oy + row) * w + ox..][..m.w];
+                for (d, v) in dst.iter_mut().zip(&m.data[row * m.w..][..m.w]) {
+                    *d = (*d + v).min(1.0);
+                }
+            }
+        }
+        Some(Mask {
+            x: x0,
+            y: y0,
+            w,
+            h,
+            data,
+        })
     }
 
     /// Harf niqobi (keshdan, asosiy shriftdan). Niqob koordinatalari tayanch nuqtaga nisbatan.
@@ -899,14 +955,26 @@ impl Fonts {
         f: impl FnOnce(Option<&Mask>) -> R,
     ) -> R {
         let idx = u8::from(bold && self.bold.is_some());
-        self.with_glyph(idx, gid, size, |g| match g {
+        self.with_glyph(idx, gid, size, false, |g| match g {
             Glyph::Mask(m) => f(m.as_ref()),
             Glyph::Color(_) => f(None),
         })
     }
 
-    fn with_glyph<R>(&self, idx: u8, gid: u16, size: f32, f: impl FnOnce(&Glyph) -> R) -> R {
-        let key = (idx, gid, (size * 8.0).round() as u32);
+    /// `italic` — qiya shrift yo'q, shuning uchun kontur egiladi (sintetik oblique).
+    fn with_glyph<R>(
+        &self,
+        idx: u8,
+        gid: u16,
+        size: f32,
+        italic: bool,
+        f: impl FnOnce(&Glyph) -> R,
+    ) -> R {
+        let key = (
+            idx,
+            gid,
+            (size * 8.0).round() as u32 | u32::from(italic) << 31,
+        );
         let mut cache = self.cache.borrow_mut();
         let glyph = cache.entry(key).or_insert_with(|| {
             let face = self.font(idx);
@@ -920,7 +988,13 @@ impl Fonts {
                     b
                 }));
             }
-            let path = face.outline(gid, size / face.units_per_em);
+            let mut path = face.outline(gid, size / face.units_per_em);
+            if italic {
+                // ~11° qiyalik: tayanch chiziqdan yuqoridagi nuqtalar o'ngga suriladi.
+                for pt in path.contours.iter_mut().flatten() {
+                    pt.x -= pt.y * 0.2;
+                }
+            }
             Glyph::Mask(rasterize(
                 &path,
                 Clip {
@@ -994,7 +1068,7 @@ mod tests {
             4.0,
             30,
             24.0,
-            false,
+            (false, false),
             0.0,
             Color::BLACK,
             clip,

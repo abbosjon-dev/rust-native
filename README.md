@@ -562,6 +562,9 @@ bilan `top/left/bottom/right` elementni (bolalari bilan) oqimdagi joyidan suradi
 `display: grid` — `grid-template-columns` (px/%/`fr`/`auto`, `minmax()`, `repeat(N | auto-fill | auto-fit, …)`),
 `gap`, avtomatik joylash, `grid-column` (`span N`, `1 / -1`), `place-items`/`justify-self`/`align-self`
 (standart — katakka cho'ziladi); qatorlar balandligi kontentdan.
+`font-style: italic` (`<em>`, `<i>`) — kursiv shrift yuklanmaydi, harf konturi ~11° egiladi
+(sintetik oblique, keshda alohida). `text-shadow` — siljish, rang va xiralik (harflar bitta
+niqobga yig'ilib xiralashtiriladi).
 `-webkit-line-clamp: N` — N qatordan keyin `…` bilan kesiladi; `aspect-ratio` (`16 / 9`) —
 balandlik kenglikdan; `order` — flex/grid bolalari tartibi.
 `display: inline-block / inline-flex / inline-grid` — kenglik kontentdan (shrink-to-fit),
