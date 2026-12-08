@@ -1450,6 +1450,10 @@ fn cursor_image(shape: Cursor) -> (usize, usize, usize, usize, Vec<u8>) {
 }
 
 impl Window for Wl {
+    fn shift_held(&self) -> bool {
+        self.mods & 1 != 0
+    }
+
     fn set_title(&mut self, title: &str) -> io::Result<()> {
         if self.bar.title != title {
             self.send(Msg::new(self.toplevel, 2).s(title))?; // set_title

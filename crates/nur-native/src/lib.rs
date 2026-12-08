@@ -158,6 +158,8 @@ struct St {
     tooltip: Option<(NodeId, u64, bool)>,
     /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
     tip_suppressed: Option<NodeId>,
+    /// Joriy bosishda Shift bosilganmi (belgilashni kengaytirish).
+    shift: bool,
     /// Ochiq sana tanlagich.
     calendar: Option<calendar::Calendar>,
     /// Sahifa matni: chizilgan bo'laklar, belgilash (boshlanish, oxir) va sudrash.
@@ -314,6 +316,7 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 tooltip: None,
                 tip_suppressed: None,
+                shift: false,
                 calendar: None,
                 frags: Vec::new(),
                 doc_sel: None,
@@ -349,6 +352,11 @@ impl NativeBackend {
     pub fn is_animating(&self) -> bool {
         let st = self.st.borrow();
         st.animating || !st.scroll_goal.is_empty()
+    }
+
+    /// Keyingi `pointer_down` Shift bilanmi (oyna sikli o'rnatadi).
+    pub fn set_shift(&self, on: bool) {
+        self.st.borrow_mut().shift = on;
     }
 
     /// G'ildirak va klaviatura aylantirishi silliq (animatsiyali) bo'lsinmi.
@@ -913,6 +921,8 @@ impl NativeBackend {
                     (a, z)
                 }
                 3 => (0, chars.len()),
+                // Shift+bosish: belgilash eski joydan bosilgan joygacha kengayadi.
+                _ if st.shift => (st.anchor.or(st.caret).unwrap_or(chars.len()), caret),
                 _ => (caret, caret),
             };
             st.anchor = Some(anchor);
@@ -956,12 +966,8 @@ impl NativeBackend {
         {
             let mut st = self.st.borrow_mut();
             st.text_drag = false;
-            if std::mem::take(&mut st.doc_drag)
-                && let Some((a, b)) = st.doc_sel
-                && a == b
-            {
-                st.doc_sel = None;
-            }
+            // Bo'sh (bir nuqtali) belgilash qoladi — Shift+bosish undan kengaytiradi.
+            st.doc_drag = false;
         }
         let dragged = self.st.borrow_mut().range_drag.take();
         if let Some(r) = dragged {
@@ -1951,6 +1957,14 @@ impl NativeBackend {
     fn begin_doc_select(&self, x: f32, y: f32) {
         let at = self.frag_at(x, y, true);
         let mut st = self.st.borrow_mut();
+        if st.shift
+            && let (Some((anchor, _)), Some(at)) = (st.doc_sel, at)
+        {
+            st.doc_sel = Some((anchor, at));
+            st.doc_drag = true;
+            st.dirty = true;
+            return;
+        }
         if st.doc_sel.take().is_some() {
             st.dirty = true;
         }
@@ -2040,6 +2054,7 @@ impl NativeBackend {
     /// Sahifa matni ustida o'ng tugma: Nusxalash va Hammasini belgilash.
     fn doc_menu(&self, x: f32, y: f32) -> bool {
         let over = self.frag_at(x, y, true);
+        let has_text = self.doc_selection().is_some();
         let mut st = self.st.borrow_mut();
         // Belgilashdan tashqaridagi matnda — belgilash tashlanadi.
         let inside = match (st.doc_sel, over) {
@@ -2064,7 +2079,8 @@ impl NativeBackend {
         st.popup = Some(PopupState {
             select: st.body,
             menu: true,
-            disabled: vec![st.doc_sel.is_none(), false],
+            // Belgilashdan tashqaridagi matnda bosilgan bo'lsa, u yuqorida tashlandi.
+            disabled: vec![!(has_text && (inside || over.is_none())), false],
             hints: ["Ctrl+C", "Ctrl+A"].map(String::from).to_vec(),
             keys: vec!["c", "a"],
             items: ["Nusxalash", "Hammasini belgilash"]

@@ -865,3 +865,34 @@ fn mouse_back_and_forward_buttons() {
     h.settle();
     assert!(b.find_by_tag("textarea").is_some());
 }
+
+#[test]
+fn shift_click_extends_selection() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    h.settle();
+    // Matn maydoni: kursor boshida, Shift+bosish oxirigacha belgilaydi.
+    let input = b.focused().expect("autofocus");
+    b.type_text("Non olish");
+    h.render();
+    let r = b.rect_of(input).expect("maydon");
+    let y = r.y + r.h / 2.0;
+    b.key("Home", None, false, false);
+    h.advance(1000);
+    b.set_shift(true);
+    h.click_at(r.x + r.w - 5.0, y);
+    b.set_shift(false);
+    assert_eq!(b.selected_text().as_deref(), Some("Non olish"));
+    // Sahifa matni: bosish, keyin Shift+bosish — oraliq belgilanadi.
+    let t = b.find_text("Hozircha vazifa yo'q").expect("sarlavha");
+    let tr = b.rect_of(t).expect("ko'rinadi");
+    let ty = tr.y + tr.h / 2.0;
+    h.advance(1000);
+    h.click_at(tr.x + 1.0, ty);
+    assert_eq!(b.doc_selection(), None, "bir nuqta — matn yo'q");
+    h.advance(1000);
+    b.set_shift(true);
+    h.click_at(tr.x + tr.w - 1.0, ty);
+    b.set_shift(false);
+    assert_eq!(b.doc_selection().as_deref(), Some("Hozircha vazifa yo'q"));
+}

@@ -29,6 +29,8 @@ pub struct Conn {
     clipboard: u32,
     utf8: u32,
     net_name: u32,
+    /// Oxirgi tugma bosilgandagi modifikatorlar (Shift=1, Control=4).
+    pub button_state: u16,
     targets: u32,
     paste_prop: u32,
     /// Bufer bizda bo'lsa — uning matni.
@@ -176,6 +178,7 @@ impl Conn {
             clipboard: 0,
             utf8: 0,
             net_name: 0,
+            button_state: 0,
             targets: 0,
             cursor_font: 0,
             cursors: std::collections::HashMap::new(),
@@ -507,7 +510,10 @@ impl Conn {
                     state,
                 });
             }
-            4 => events.push(XEvent::Press(e[1], i16_at(24), i16_at(26))),
+            4 => {
+                self.button_state = u16_at(28);
+                events.push(XEvent::Press(e[1], i16_at(24), i16_at(26)));
+            }
             5 => events.push(XEvent::Release(e[1], i16_at(24), i16_at(26))),
             6 => events.push(XEvent::Motion(i16_at(24), i16_at(26))),
             8 => events.push(XEvent::Leave),

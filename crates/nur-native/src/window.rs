@@ -75,6 +75,11 @@ pub trait Window {
         Ok(())
     }
 
+    /// Oxirgi sichqoncha bosilishida Shift bosilganmi (belgilashni kengaytirish).
+    fn shift_held(&self) -> bool {
+        false
+    }
+
     fn set_cursor(&mut self, _cursor: Cursor) -> io::Result<()> {
         Ok(())
     }
@@ -155,7 +160,11 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                 }
                 WinEvent::Resize(..) => {}
                 WinEvent::Motion(x, y) => backend.pointer_move(x / k, y / k),
-                WinEvent::Down(x, y) => backend.pointer_down(x / k, y / k),
+                WinEvent::Down(x, y) => {
+                    backend.set_shift(win.shift_held());
+                    backend.pointer_down(x / k, y / k);
+                    backend.set_shift(false);
+                }
                 WinEvent::Up(x, y) => backend.pointer_up(x / k, y / k),
                 WinEvent::Middle(x, y) => {
                     if backend.middle_click(x / k, y / k)
@@ -302,5 +311,9 @@ impl Window for crate::x11::Conn {
 
     fn set_title(&mut self, title: &str) -> io::Result<()> {
         crate::x11::Conn::set_title(self, title)
+    }
+
+    fn shift_held(&self) -> bool {
+        self.button_state & 1 != 0
     }
 }
