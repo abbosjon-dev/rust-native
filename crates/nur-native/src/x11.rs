@@ -32,6 +32,9 @@ pub struct Conn {
     paste_prop: u32,
     /// Bufer bizda bo'lsa — uning matni.
     owned: Option<String>,
+    /// `cursor` shrifti va yaratilgan kursorlar (shrift belgisi → id).
+    cursor_font: u32,
+    cursors: std::collections::HashMap<u16, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +161,8 @@ impl Conn {
             clipboard: 0,
             utf8: 0,
             targets: 0,
+            cursor_font: 0,
+            cursors: std::collections::HashMap::new(),
             paste_prop: 0,
             owned: None,
         };
@@ -264,6 +269,60 @@ impl Conn {
         r.extend_from_slice(&((data.len() / (format as usize / 8)) as u32).to_le_bytes());
         r.extend_from_slice(data);
         r.extend(std::iter::repeat_n(0, pad4(data.len())));
+        self.sock.write_all(&r)
+    }
+
+    /// Kursor shakli: X serverning standart `cursor` shriftidan (libXcursor'siz).
+    pub fn set_cursor(&mut self, shape: crate::style::Cursor) -> io::Result<()> {
+        use crate::style::Cursor as C;
+        // X11/cursorfont.h belgilari.
+        let glyph: u16 = match shape {
+            C::Auto | C::Default => 68,  // left_ptr
+            C::Pointer => 60,            // hand2
+            C::Text => 152,              // xterm
+            C::Grab => 58,               // hand1
+            C::Grabbing | C::Move => 52, // fleur
+            C::NotAllowed => 24,         // circle
+            C::EwResize => 108,          // sb_h_double_arrow
+            C::NsResize => 116,          // sb_v_double_arrow
+            C::NwseResize => 14,         // bottom_right_corner
+            C::NeswResize => 12,         // bottom_left_corner
+        };
+        if self.cursor_font == 0 {
+            self.cursor_font = self.new_id();
+            let name = b"cursor";
+            let mut r = vec![45, 0];
+            r.extend_from_slice(&((3 + (name.len() + pad4(name.len())) / 4) as u16).to_le_bytes());
+            r.extend_from_slice(&self.cursor_font.to_le_bytes());
+            r.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            r.extend_from_slice(&[0, 0]);
+            r.extend_from_slice(name);
+            r.extend(std::iter::repeat_n(0, pad4(name.len())));
+            self.sock.write_all(&r)?;
+        }
+        let cursor = match self.cursors.get(&glyph) {
+            Some(&c) => c,
+            None => {
+                let c = self.new_id();
+                let f = self.cursor_font;
+                let mut r = vec![94, 0, 8, 0];
+                for v in [c, f, f] {
+                    r.extend_from_slice(&v.to_le_bytes());
+                }
+                // Belgi va uning niqobi (keyingi belgi); qora ustida oq hoshiya.
+                for v in [glyph, glyph + 1, 0, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF] {
+                    r.extend_from_slice(&v.to_le_bytes());
+                }
+                self.sock.write_all(&r)?;
+                self.cursors.insert(glyph, c);
+                c
+            }
+        };
+        // ChangeWindowAttributes: CWCursor.
+        let mut r = vec![2, 0, 4, 0];
+        for v in [self.window, 0x4000, cursor] {
+            r.extend_from_slice(&v.to_le_bytes());
+        }
         self.sock.write_all(&r)
     }
 

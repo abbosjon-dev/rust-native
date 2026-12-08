@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::NativeBackend;
 use crate::font::Fonts;
 use crate::raster::Canvas;
+use crate::style::Cursor;
 
 /// Oyna tizimidan kelgan voqea (koordinatalar — fizik piksellarda).
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +56,10 @@ pub trait Window {
     /// Bufer bizda bo'lsa — matni darhol; aks holda javob keyinroq
     /// [`WinEvent::Paste`] bo'lib keladi.
     fn request_paste(&mut self) -> io::Result<Option<String>>;
+    /// Sichqoncha kursori shaklini o'zgartiradi.
+    fn set_cursor(&mut self, _cursor: Cursor) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Ikki sohani o'z ichiga olgan eng kichik to'rtburchak (bo'sh soha hisobga olinmaydi).
@@ -93,6 +98,8 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
     let mut unsent: Option<Region> = None;
     let debug = std::env::var("NUR_DEBUG").is_ok();
     let mut size = None;
+    // `Auto` — birinchi aylanishda strelka albatta o'rnatiladi.
+    let mut cursor = Cursor::Auto;
     backend.set_system_clipboard(true);
     loop {
         let wait = backend
@@ -146,6 +153,10 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
                     unsent.get_or_insert((0, 0, 0, 0));
                 }
             }
+        }
+        if backend.cursor() != cursor {
+            cursor = backend.cursor();
+            win.set_cursor(cursor)?;
         }
         // Nusxalash/qo'yish: tizim buferi.
         if let Some(text) = backend.take_copied() {
@@ -229,5 +240,9 @@ impl Window for crate::x11::Conn {
 
     fn request_paste(&mut self) -> io::Result<Option<String>> {
         crate::x11::Conn::request_paste(self)
+    }
+
+    fn set_cursor(&mut self, cursor: Cursor) -> io::Result<()> {
+        crate::x11::Conn::set_cursor(self, cursor)
     }
 }

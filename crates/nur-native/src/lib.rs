@@ -143,6 +143,8 @@ struct St {
     /// Fokusdagi matn maydonida kursor (belgi indeksi); `None` — oxirida.
     caret: Option<usize>,
     text_stops: Vec<render::TextStops>,
+    /// Sichqoncha ostidagi element kursori.
+    cursor: style::Cursor,
     ranges: Vec<(NodeId, f32, f32)>,
     /// Sudralayotgan slayder.
     range_drag: Option<NodeId>,
@@ -262,6 +264,7 @@ impl NativeBackend {
                 animating: false,
                 caret: None,
                 text_stops: Vec::new(),
+                cursor: style::Cursor::Default,
                 ranges: Vec::new(),
                 range_drag: None,
                 anchor: None,
@@ -466,6 +469,10 @@ impl NativeBackend {
 
     /// Nuqta ostidagi eng ustki element (inert qismlar hisobga olinmaydi).
     pub fn hit(&self, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_with_cursor(x, y).map(|h| h.0)
+    }
+
+    fn hit_with_cursor(&self, x: f32, y: f32) -> Option<(NodeId, style::Cursor)> {
         let st = self.st.borrow();
         let (px, py) = ((x * st.k) as i32, (y * st.k) as i32);
         st.hits.iter().rev().find_map(|h| {
@@ -474,8 +481,13 @@ impl NativeBackend {
                 && x < h.rect.x + h.rect.w
                 && y < h.rect.y + h.rect.h;
             let clipped = px >= h.clip.x0 && py >= h.clip.y0 && px < h.clip.x1 && py < h.clip.y1;
-            (inside && clipped && !is_inert(&st.dom, h.node)).then_some(h.node)
+            (inside && clipped && !is_inert(&st.dom, h.node)).then_some((h.node, h.cursor))
         })
+    }
+
+    /// Sichqoncha kursori shakli (oxirgi `pointer_move` joyida).
+    pub fn cursor(&self) -> style::Cursor {
+        self.st.borrow().cursor
     }
 
     pub fn pointer_move(&self, x: f32, y: f32) {
@@ -487,6 +499,11 @@ impl NativeBackend {
                     pop.hover = h;
                     st.dirty = true;
                 }
+                st.cursor = if h.is_some() {
+                    style::Cursor::Pointer
+                } else {
+                    style::Cursor::Default
+                };
                 return;
             }
         }
@@ -509,9 +526,11 @@ impl NativeBackend {
             }
             return;
         }
-        let target = self.hit(x, y);
+        let found = self.hit_with_cursor(x, y);
+        let target = found.map(|h| h.0);
         let capture = {
             let mut st = self.st.borrow_mut();
+            st.cursor = found.map_or(style::Cursor::Default, |h| h.1);
             let chain = target.map(|t| ancestors(&st.dom, t)).unwrap_or_default();
             if chain != st.hover {
                 st.hover = chain;

@@ -17,7 +17,7 @@ use crate::dom::Dom;
 use crate::font::Fonts;
 use crate::layout::{Control, Ctx, Kind, LBox, Rect, Run, kind_for};
 use crate::raster::{Canvas, Clip, Color, Path, Point, pt, stroke};
-use crate::style::{Display, Env, Image, Position, Style, compute};
+use crate::style::{Cursor, Display, Env, Image, Position, Style, compute};
 use crate::svg;
 
 // ───────────────────────────── Qurish ─────────────────────────────
@@ -381,6 +381,8 @@ fn collect_runs(b: LBox, runs: &mut Vec<Run>, boxes: &mut Vec<LBox>) {
 #[derive(Clone, Copy, Debug)]
 pub struct Hit {
     pub node: NodeId,
+    /// Sichqoncha kursori (`Auto` hal qilingan).
+    pub cursor: crate::style::Cursor,
     pub rect: Rect,
     pub clip: Clip,
     pub scroll: bool,
@@ -664,8 +666,14 @@ impl Painter<'_> {
             && s.pointer_events
             && let Some(node) = b.node
         {
+            let cursor = match (s.cursor, &b.kind) {
+                (Cursor::Auto, Kind::Control(Control::Text { .. })) => Cursor::Text,
+                (Cursor::Auto, _) => Cursor::Default,
+                (c, _) => c,
+            };
             self.hits.push(Hit {
                 node,
+                cursor,
                 rect: Rect {
                     x: self.dx(px) / self.k,
                     y: self.dy(py) / self.k,

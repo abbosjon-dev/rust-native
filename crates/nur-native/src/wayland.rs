@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use crate::deco::{self, Part, TitleBar};
 use crate::raster::Canvas;
+use crate::style::Cursor;
 use crate::window::{Region, WinEvent, Window};
 
 // --- libc ---------------------------------------------------------------
@@ -298,6 +299,8 @@ enum Obj {
     Viewport,
     FractionalManager,
     Fractional,
+    CursorShapeManager,
+    CursorShapeDevice,
 }
 
 struct Buf {
@@ -349,6 +352,14 @@ pub struct Wl {
     /// Oyna o'lchami (mantiqiy px, sarlavha bilan).
     size: (u32, u32),
     cursor_surface: u32,
+    /// `wp_cursor_shape_v1`: kompozitor kursorlari (bo'lsa).
+    shape_manager: u32,
+    shape_device: u32,
+    /// Sichqoncha oynaga kirgandagi tartib raqami (`set_cursor` uchun).
+    enter_serial: u32,
+    app_cursor: Cursor,
+    shown_cursor: Option<Cursor>,
+    cursor_cache: HashMap<(Cursor, usize), (u32, i32, i32)>,
     compositor_version: u32,
     /// Bufer masshtabi (HiDPI): kompozitor tavsiyasi yoki ekran masshtabi.
     /// Kasrli (1.25, 1.5) — faqat `wp_fractional_scale_v1` + `wp_viewporter` bilan.
@@ -429,6 +440,12 @@ impl Wl {
             pending_size: None,
             size: (w, h),
             cursor_surface: 0,
+            shape_manager: 0,
+            shape_device: 0,
+            enter_serial: 0,
+            app_cursor: Cursor::Default,
+            shown_cursor: None,
+            cursor_cache: HashMap::new(),
             compositor_version: 1,
             scale: 1.0,
             applied_scale: 1.0,
@@ -477,6 +494,7 @@ impl Wl {
                 "wl_data_device_manager" => (Obj::DeviceManager, 3),
                 "zxdg_decoration_manager_v1" => (Obj::DecorationManager, 1),
                 "wl_output" => (Obj::Output, 2),
+                "wp_cursor_shape_manager_v1" => (Obj::CursorShapeManager, 1),
                 "wp_viewporter" if std::env::var("NUR_NO_FRACTIONAL").is_err() => {
                     (Obj::Viewporter, 1)
                 }
@@ -507,6 +525,7 @@ impl Wl {
                 Obj::Seat => wl.seat = id,
                 Obj::DeviceManager => wl.device_manager = id,
                 Obj::Viewporter => wl.viewporter = id,
+                Obj::CursorShapeManager => wl.shape_manager = id,
                 Obj::FractionalManager => wl.fractional_manager = id,
                 _ => wl.decoration_manager = id,
             }
@@ -561,7 +580,6 @@ impl Wl {
         wl.cursor_surface = wl.new_id(Obj::Surface);
         let cs = wl.cursor_surface;
         wl.send(Msg::new(comp, 0).u(cs))?;
-        wl.draw_cursor()?;
         wl.emit_size();
         Ok(wl)
     }
@@ -615,7 +633,8 @@ impl Wl {
             self.events.push(WinEvent::Scale(scale));
             self.emit_size();
             self.invalidate_bar();
-            self.draw_cursor()?;
+            self.shown_cursor = None;
+            self.apply_cursor()?;
         }
         Ok(())
     }
@@ -917,6 +936,11 @@ impl Wl {
                     self.pointer = self.new_id(Obj::Pointer);
                     let p = self.pointer;
                     self.send(Msg::new(seat, 0).u(p))?;
+                    if self.shape_manager != 0 {
+                        self.shape_device = self.new_id(Obj::CursorShapeDevice);
+                        let (m, d) = (self.shape_manager, self.shape_device);
+                        self.send(Msg::new(m, 1).u(d).u(p))?; // get_pointer
+                    }
                 }
                 if caps & 2 != 0 && self.keyboard == 0 {
                     self.keyboard = self.new_id(Obj::Keyboard);
@@ -929,12 +953,11 @@ impl Wl {
                 let serial = a.u();
                 let _surface = a.u();
                 let (x, y) = (a.f(), a.f());
-                let (p, cs) = (self.pointer, self.cursor_surface);
-                if cs != 0 {
-                    self.send(Msg::new(p, 0).u(serial).u(cs).i(1).i(1))?;
-                }
+                self.enter_serial = serial;
+                self.shown_cursor = None;
                 self.in_bar = false;
                 self.pointer_moved(x, y);
+                self.apply_cursor()?;
             }
             (Obj::Pointer, 1) => {
                 self.events.push(WinEvent::Leave);
@@ -946,6 +969,8 @@ impl Wl {
                 let _time = a.u();
                 let (x, y) = (a.f(), a.f());
                 self.pointer_moved(x, y);
+                // Sarlavha chetlari kursori (ilova kursori sikldan keladi).
+                self.apply_cursor()?;
             }
             (Obj::Pointer, 3) => {
                 let serial = a.u();
@@ -1143,43 +1168,26 @@ impl Wl {
         Ok(())
     }
 
-    /// Strelka shaklidagi kursor (tizim kursor mavzusini o'qimaymiz).
-    fn draw_cursor(&mut self) -> io::Result<()> {
-        const ARROW: [&str; 19] = [
-            "X           ",
-            "XX          ",
-            "X.X         ",
-            "X..X        ",
-            "X...X       ",
-            "X....X      ",
-            "X.....X     ",
-            "X......X    ",
-            "X.......X   ",
-            "X........X  ",
-            "X.........X ",
-            "X......XXXXX",
-            "X...X..X    ",
-            "X..XX..X    ",
-            "X.X  X..X   ",
-            "XX   X..X   ",
-            "X     X..X  ",
-            "      X..X  ",
-            "       XX   ",
-        ];
-        // HiDPI: har bir nuqta `k × k` piksel (kasrli masshtabda — yuqoriga yaxlitlab).
-        let k = self.scale.ceil().max(1.0) as usize;
-        let (w, h) = (16 * k, 24 * k);
+    /// Kursor rasmi (o'zimiz chizamiz — kompozitor `wp_cursor_shape_v1` bermasa):
+    /// har bir shakl va masshtab uchun bir marta bufer yaratiladi.
+    /// Natija: bufer va sezgir nuqta (mantiqiy px).
+    fn cursor_buffer(&mut self, shape: Cursor, k: usize) -> io::Result<(u32, i32, i32)> {
+        if let Some(&(b, hx, hy)) = self.cursor_cache.get(&(shape, k)) {
+            return Ok((b, hx, hy));
+        }
+        let (cw, ch, hx, hy, cells) = cursor_image(shape);
+        let (w, h) = (cw * k, ch * k);
         let mut px = vec![0u8; w * h * 4];
-        for (y, row) in ARROW.iter().enumerate() {
-            for (x, c) in row.chars().enumerate() {
-                let argb: u32 = match c {
-                    'X' => 0xff00_0000,
-                    '.' => 0xffff_ffff,
+        for y in 0..ch {
+            for x in 0..cw {
+                let argb: u32 = match cells[y * cw + x] {
+                    1 => 0xff00_0000,
+                    2 => 0xffff_ffff,
                     _ => continue,
                 };
                 for dy in 0..k {
                     for dx in 0..k {
-                        let at = (((y + 1) * k + dy) * w + (x + 1) * k + dx) * 4;
+                        let at = ((y * k + dy) * w + x * k + dx) * 4;
                         px[at..at + 4].copy_from_slice(&argb.to_le_bytes());
                     }
                 }
@@ -1206,14 +1214,173 @@ impl Wl {
                 .i((w * 4) as i32)
                 .u(0),
         )?;
-        let cs = self.cursor_surface;
+        self.send(Msg::new(pool, 1))?; // wl_shm_pool.destroy (bufer qoladi)
+        let r = (buffer, hx as i32, hy as i32);
+        self.cursor_cache.insert((shape, k), r);
+        Ok(r)
+    }
+
+    /// Ko'rsatiladigan kursor: sarlavha chetida — o'lcham o'zgartirish, sarlavhada —
+    /// strelka, aks holda — ilova so'ragani.
+    fn wanted_cursor(&self) -> Cursor {
+        let (x, y) = self.pointer_at;
+        match self.edge_at(x, y) {
+            0 if self.in_bar => Cursor::Default,
+            0 => self.app_cursor,
+            1 | 2 => Cursor::NsResize,
+            4 | 8 => Cursor::EwResize,
+            5 | 10 => Cursor::NwseResize,
+            _ => Cursor::NeswResize,
+        }
+    }
+
+    /// Kursorni yangilaydi (o'zgargan bo'lsa).
+    fn apply_cursor(&mut self) -> io::Result<()> {
+        let shape = self.wanted_cursor();
+        if self.pointer == 0 || self.shown_cursor == Some(shape) {
+            return Ok(());
+        }
+        self.shown_cursor = Some(shape);
+        let serial = self.enter_serial;
+        if self.shape_device != 0 {
+            let code = match shape {
+                Cursor::Auto | Cursor::Default => 1,
+                Cursor::Pointer => 4,
+                Cursor::Text => 9,
+                Cursor::Move => 13,
+                Cursor::NotAllowed => 15,
+                Cursor::Grab => 16,
+                Cursor::Grabbing => 17,
+                Cursor::EwResize => 26,
+                Cursor::NsResize => 27,
+                Cursor::NeswResize => 28,
+                Cursor::NwseResize => 29,
+            };
+            let d = self.shape_device;
+            return self.send(Msg::new(d, 1).u(serial).u(code)); // set_shape
+        }
+        // HiDPI: har bir nuqta `k × k` piksel (kasrli masshtabda — yuqoriga yaxlitlab).
+        let k = self.scale.ceil().max(1.0) as usize;
+        let (buffer, hx, hy) = self.cursor_buffer(shape, k)?;
+        let (cs, p) = (self.cursor_surface, self.pointer);
         if self.compositor_version >= 3 {
             self.send(Msg::new(cs, 8).i(k as i32))?; // set_buffer_scale
         }
         self.send(Msg::new(cs, 1).u(buffer).i(0).i(0))?; // attach
-        self.send(Msg::new(cs, 2).i(0).i(0).i(w as i32).i(h as i32))?;
+        self.send(Msg::new(cs, 2).i(0).i(0).i(64).i(64))?; // damage
         self.send(Msg::new(cs, 6))?; // commit
-        Ok(())
+        self.send(Msg::new(p, 0).u(serial).u(cs).i(hx).i(hy)) // set_cursor
+    }
+}
+
+/// Kursor rasmi: kenglik, balandlik, sezgir nuqta, kataklar (0 — bo'sh, 1 — qora,
+/// 2 — oq). Strelka va qo'l — chizilgan; qolganlari qora shakl + oq hoshiya.
+fn cursor_image(shape: Cursor) -> (usize, usize, usize, usize, Vec<u8>) {
+    const ARROW: [&str; 19] = [
+        "X           ",
+        "XX          ",
+        "X.X         ",
+        "X..X        ",
+        "X...X       ",
+        "X....X      ",
+        "X.....X     ",
+        "X......X    ",
+        "X.......X   ",
+        "X........X  ",
+        "X.........X ",
+        "X......XXXXX",
+        "X...X..X    ",
+        "X..XX..X    ",
+        "X.X  X..X   ",
+        "XX   X..X   ",
+        "X     X..X  ",
+        "      X..X  ",
+        "       XX   ",
+    ];
+    const HAND: [&str; 19] = [
+        "     XX          ",
+        "    X..X         ",
+        "    X..X         ",
+        "    X..X         ",
+        "    X..XXX       ",
+        "    X..X..XXX    ",
+        "    X..X..X..XX  ",
+        "XX  X..X..X..X.X ",
+        "X..XX........X..X",
+        "X...X...........X",
+        " X..............X",
+        "  X.............X",
+        "  X............X ",
+        "   X...........X ",
+        "   X..........X  ",
+        "    X.........X  ",
+        "    X........X   ",
+        "     X.......X   ",
+        "     XXXXXXXXX   ",
+    ];
+    let art = |rows: &[&str], hx: usize, hy: usize| {
+        let w = rows[0].len() + 2;
+        let h = rows.len() + 2;
+        let mut cells = vec![0u8; w * h];
+        for (y, row) in rows.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                cells[(y + 1) * w + x + 1] = match c {
+                    'X' => 1,
+                    '.' => 2,
+                    _ => 0,
+                };
+            }
+        }
+        (w, h, hx + 1, hy + 1, cells)
+    };
+    // Qora shakl (`core`) va uning atrofida 1 px oq hoshiya.
+    let outlined = |w: usize, h: usize, hx: usize, hy: usize, core: &dyn Fn(i32, i32) -> bool| {
+        let (ow, oh) = (w + 2, h + 2);
+        let mut cells = vec![0u8; ow * oh];
+        let inside =
+            |x: i32, y: i32| x >= 0 && y >= 0 && x < w as i32 && y < h as i32 && core(x, y);
+        for y in 0..oh as i32 {
+            for x in 0..ow as i32 {
+                let (cx, cy) = (x - 1, y - 1);
+                cells[y as usize * ow + x as usize] = if inside(cx, cy) {
+                    1
+                } else if (-1..=1).any(|dy| (-1..=1).any(|dx| inside(cx + dx, cy + dy))) {
+                    2
+                } else {
+                    0
+                };
+            }
+        }
+        (ow, oh, hx + 1, hy + 1, cells)
+    };
+    // Gorizontal ikki tomonlama strelka (17×9).
+    let ew = |x: i32, y: i32| {
+        let d = (y - 4).abs();
+        (y == 4 && (1..=15).contains(&x)) || (x <= 4 && d <= x) || (x >= 12 && d <= 16 - x)
+    };
+    match shape {
+        Cursor::Auto | Cursor::Default => art(&ARROW, 0, 0),
+        Cursor::Pointer | Cursor::Grab | Cursor::Grabbing => art(&HAND, 5, 0),
+        Cursor::Text => outlined(7, 17, 3, 8, &|x, y| {
+            x == 3 && (1..16).contains(&y) || ((y == 0 || y == 16) && x != 3 && x != 0 && x != 6)
+        }),
+        Cursor::EwResize => outlined(17, 9, 8, 4, &ew),
+        Cursor::NsResize => outlined(9, 17, 4, 8, &|x, y| ew(y, x)),
+        Cursor::Move => outlined(17, 17, 8, 8, &|x, y| ew(x, y - 4) || ew(y, x - 4)),
+        Cursor::NwseResize | Cursor::NeswResize => {
+            let flip = shape == Cursor::NeswResize;
+            outlined(15, 15, 7, 7, &move |x, y| {
+                let x = if flip { 14 - x } else { x };
+                ((2..=12).contains(&x) && x == y)
+                    || (x >= 1 && y >= 1 && x + y <= 7)
+                    || (x <= 13 && y <= 13 && (14 - x) + (14 - y) <= 7)
+            })
+        }
+        Cursor::NotAllowed => outlined(15, 15, 7, 7, &|x, y| {
+            let (dx, dy) = (x - 7, y - 7);
+            let r2 = dx * dx + dy * dy;
+            (36..=56).contains(&r2) || (r2 < 36 && (dx - dy).abs() <= 1)
+        }),
     }
 }
 
@@ -1378,6 +1545,11 @@ impl Window for Wl {
         self.frame_pending = true;
         self.send(Msg::new(surface, 6))?; // commit
         Ok(true)
+    }
+
+    fn set_cursor(&mut self, cursor: Cursor) -> io::Result<()> {
+        self.app_cursor = cursor;
+        self.apply_cursor()
     }
 
     fn set_clipboard(&mut self, text: String) -> io::Result<()> {

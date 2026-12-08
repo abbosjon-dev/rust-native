@@ -483,6 +483,11 @@ Ma'lumotlar `~/.local/share/nur/<ilova>/` da, yuklab olingan fayllar `~/Download
 `Headless` — oynasiz rejim: sinovlarda haqiqiy layout va chizish bilan bosish,
 yozish va skrinshot (`NUR_SHOTS=papka cargo test -p vazifa-native`).
 
+Sichqoncha kursori CSS `cursor` dan: tugmalarda qo'l, matn maydonlarida I-kursor,
+`grab`/`grabbing`, `not-allowed`, `*-resize`. X11'da — serverning `cursor` shrifti,
+Wayland'da — kompozitor kursorlari (`wp_cursor_shape_v1`), u bo'lmasa o'zimiz chizgan
+rasmlar; o'z sarlavhamiz chetlarida o'lcham o'zgartirish kursorlari.
+
 `<select>` bosilganda o'zimiz chizgan ochiladigan ro'yxat chiqadi (sichqoncha, ↑/↓,
 Enter, Escape; tashqarida bosish yopadi).
 

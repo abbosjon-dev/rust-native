@@ -11,6 +11,45 @@ use std::rc::Rc;
 use crate::css::{Decl, split_top};
 use crate::raster::Color;
 
+/// Sichqoncha kursori shakli (`cursor`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Cursor {
+    /// Element turiga qarab: matn maydonida — `Text`, aks holda — `Default`.
+    #[default]
+    Auto,
+    Default,
+    Pointer,
+    Text,
+    Grab,
+    Grabbing,
+    NotAllowed,
+    Move,
+    EwResize,
+    NsResize,
+    NwseResize,
+    NeswResize,
+}
+
+impl Cursor {
+    fn parse(v: &str) -> Cursor {
+        // `url(...) pointer` — oxirgi so'z zaxira shakl.
+        match v.rsplit([',', ' ']).next().unwrap_or("").trim() {
+            "default" | "none" => Cursor::Default,
+            "pointer" => Cursor::Pointer,
+            "text" | "vertical-text" => Cursor::Text,
+            "grab" => Cursor::Grab,
+            "grabbing" => Cursor::Grabbing,
+            "not-allowed" | "no-drop" => Cursor::NotAllowed,
+            "move" | "all-scroll" => Cursor::Move,
+            "ew-resize" | "col-resize" | "e-resize" | "w-resize" => Cursor::EwResize,
+            "ns-resize" | "row-resize" | "n-resize" | "s-resize" => Cursor::NsResize,
+            "nwse-resize" | "nw-resize" | "se-resize" => Cursor::NwseResize,
+            "nesw-resize" | "ne-resize" | "sw-resize" => Cursor::NeswResize,
+            _ => Cursor::Auto,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Display {
     None,
@@ -144,6 +183,8 @@ pub struct Style {
     pub scroll: bool,
     pub hidden: bool,
     pub pointer_events: bool,
+    /// Meros qilinadi.
+    pub cursor: Cursor,
     pub box_sizing_border: bool,
     // ── Meros qilinadiganlar ──
     pub color: Color,
@@ -239,6 +280,7 @@ impl Style {
             scroll: false,
             hidden: false,
             pointer_events: true,
+            cursor: Cursor::Auto,
             box_sizing_border: true,
             color: Color::BLACK,
             font_size: 16.0,
@@ -318,6 +360,7 @@ pub fn compute(
         visible: parent.visible,
         vars: parent.vars.clone(),
         pointer_events: parent.pointer_events,
+        cursor: parent.cursor,
         ..Style::initial()
     };
     // UA uslublari: brauzer beradigan standart ko'rinishlar.
@@ -609,6 +652,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "visibility" => s.visible = v != "hidden",
         "pointer-events" => s.pointer_events = v != "none",
+        "cursor" => s.cursor = Cursor::parse(v),
         "box-sizing" => s.box_sizing_border = v == "border-box",
         "color" => {
             if let Some(c) = parse_color(v, parent.color) {

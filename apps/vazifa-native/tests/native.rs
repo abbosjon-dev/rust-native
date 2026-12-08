@@ -319,3 +319,27 @@ fn emoji_symbols_and_cjk() {
     }
     shot(&h, "09-emoji");
 }
+
+#[test]
+fn cursor_shapes_follow_css() {
+    use nur_native::style::Cursor;
+    let Some(h) = start() else { return };
+    h.render();
+    let center = |id| {
+        let r = h.backend.rect_of(id).expect("ko'rinadi");
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    };
+    // Matn maydoni — I-kursor.
+    let input = h.backend.focused().expect("autofocus");
+    let (x, y) = center(input);
+    h.backend.pointer_move(x, y);
+    assert_eq!(h.backend.cursor(), Cursor::Text);
+    // Tugma (`cursor: pointer`) — qo'l; tugma ichidagi matn ham.
+    let button = h.backend.find_text("Qo'shish").expect("tugma");
+    let (x, y) = center(button);
+    h.backend.pointer_move(x, y);
+    assert_eq!(h.backend.cursor(), Cursor::Pointer);
+    // Bo'sh joy — strelka.
+    h.backend.pointer_move(5.0, 700.0);
+    assert_eq!(h.backend.cursor(), Cursor::Default);
+}
