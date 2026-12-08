@@ -8,8 +8,9 @@
 //!   :has() :nth-child() :nth-last-child() :nth-of-type() :first/last/only-of-type
 //!   :only-child :any-link :placeholder-shown :required :optional :read-only :read-write`;
 //! - `::placeholder` (faqat rang); boshqa psevdo-elementlar e'tiborsiz qoldiriladi;
-//! - `@media` (`prefers-color-scheme`, `prefers-reduced-motion`, `min-width`,
-//!   `max-width`), `@keyframes`;
+//! - `@media` (`prefers-color-scheme`, `prefers-reduced-motion`, `min/max-width/height`,
+//!   `orientation`, `aspect-ratio`, `hover`, `pointer`, oraliq yozuvi `(width >= 600px)`,
+//!   `not`/`only`, vergul bilan "yoki"), `@keyframes`;
 //! - o'ziga xoslik (specificity), tartib, `!important`, inline uslublar.
 
 use std::collections::HashMap;
@@ -173,6 +174,7 @@ pub struct State<'a> {
 pub struct Media {
     pub dark: bool,
     pub width: f32,
+    pub height: f32,
     /// `prefers-reduced-motion: reduce`.
     pub reduced_motion: bool,
 }
@@ -417,24 +419,155 @@ fn parse_keyframes(css: &str) -> Vec<(f32, Vec<Decl>)> {
 }
 
 fn media_matches(q: &str, m: Media) -> bool {
-    let q = q.replace(' ', "");
-    q.split("and").all(|part| {
-        let part = part.trim_matches(|c| c == '(' || c == ')');
-        if part.is_empty() || part == "screen" || part == "all" {
-            return true;
+    // Vergul — "yoki"; har biri `[not|only] [tur] and (shart) and ...`.
+    split_top(q, b',')
+        .into_iter()
+        .any(|one| media_one(one.trim(), m))
+}
+
+fn media_one(q: &str, m: Media) -> bool {
+    let q = q.to_ascii_lowercase();
+    let (negate, q) = match q.strip_prefix("not ") {
+        Some(r) => (true, r.trim().to_owned()),
+        None => (
+            false,
+            q.strip_prefix("only ").unwrap_or(&q).trim().to_owned(),
+        ),
+    };
+    let ok = split_and(&q).iter().all(|part| {
+        let part = part.trim();
+        match part {
+            "" | "screen" | "all" => return true,
+            "print" | "speech" => return false,
+            _ => {}
         }
-        let Some((k, v)) = part.split_once(':') else {
+        let inner = part.trim_start_matches('(').trim_end_matches(')').trim();
+        if let Some(rest) = inner.strip_prefix("not ") {
+            return !media_feature(rest.trim().trim_matches(|c| c == '(' || c == ')'), m);
+        }
+        media_feature(inner, m)
+    });
+    ok != negate
+}
+
+/// `and` bo'yicha ajratadi (qavs ichidagilarga tegmaydi).
+fn split_and(q: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut depth = 0;
+    let words: Vec<&str> = q.split_whitespace().collect();
+    for w in words {
+        if w == "and" && depth == 0 {
+            out.push(String::new());
+            continue;
+        }
+        depth += w.matches('(').count() as i32 - w.matches(')').count() as i32;
+        let cur = out.last_mut().unwrap();
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(w);
+    }
+    out
+}
+
+/// Media uzunligi: px, em/rem (16px).
+fn media_len(v: &str) -> Option<f32> {
+    let v = v.trim();
+    if let Some(n) = v.strip_suffix("rem").or_else(|| v.strip_suffix("em")) {
+        return n.trim().parse::<f32>().ok().map(|x| x * 16.0);
+    }
+    v.trim_end_matches("px").trim().parse().ok()
+}
+
+fn media_feature(f: &str, m: Media) -> bool {
+    let f = f.replace(' ', "");
+    // Oraliq yozuvi: `width>=600px`, `400px<=width<=800px`.
+    for op in ["<=", ">=", "<", ">"] {
+        if f.contains(op) && !f.contains(':') {
+            return media_range(&f, m);
+        }
+    }
+    let (k, v) = match f.split_once(':') {
+        Some(kv) => kv,
+        // Faqat nom: `(hover)`, `(color)` — qiymati "yo'q emas".
+        None => (f.as_str(), ""),
+    };
+    let size = |name: &str| if name == "width" { m.width } else { m.height };
+    match k {
+        "prefers-color-scheme" => (v == "dark") == m.dark,
+        "prefers-reduced-motion" if v.is_empty() => m.reduced_motion,
+        "prefers-reduced-motion" => (v == "reduce") == m.reduced_motion,
+        "prefers-contrast" | "forced-colors" | "inverted-colors" => {
+            v == "no-preference" || v == "none"
+        }
+        "max-width" | "max-height" => media_len(v).is_some_and(|x| size(&k[4..]) <= x),
+        "min-width" | "min-height" => media_len(v).is_some_and(|x| size(&k[4..]) >= x),
+        "width" | "height" => {
+            v.is_empty() || media_len(v).is_some_and(|x| (size(k) - x).abs() < 0.5)
+        }
+        "orientation" => (v == "portrait") == (m.height >= m.width),
+        "aspect-ratio" | "min-aspect-ratio" | "max-aspect-ratio" => {
+            let Some((a, b)) = v.split_once('/') else {
+                return false;
+            };
+            let (Ok(a), Ok(b)) = (a.parse::<f32>(), b.parse::<f32>()) else {
+                return false;
+            };
+            let (r, want) = (m.width / m.height.max(1.0), a / b.max(1e-6));
+            match k {
+                "min-aspect-ratio" => r >= want,
+                "max-aspect-ratio" => r <= want,
+                _ => (r - want).abs() < 0.01,
+            }
+        }
+        "hover" | "any-hover" => v.is_empty() || v == "hover",
+        "pointer" | "any-pointer" => v.is_empty() || v == "fine",
+        "color" | "grid" => k == "color",
+        "display-mode" => v == "standalone",
+        _ => false,
+    }
+}
+
+/// `width >= 600px`, `600px <= width`, `400px <= width < 800px`.
+fn media_range(f: &str, m: Media) -> bool {
+    // Bo'laklar va operatorlar ketma-ketligi.
+    let mut parts: Vec<String> = Vec::new();
+    let mut ops: Vec<&str> = Vec::new();
+    let mut rest = f;
+    while !rest.is_empty() {
+        let next = ["<=", ">=", "<", ">", "="]
+            .iter()
+            .filter_map(|op| rest.find(op).map(|i| (i, *op)))
+            .min_by_key(|(i, op)| (*i, std::cmp::Reverse(op.len())));
+        match next {
+            Some((i, op)) => {
+                parts.push(rest[..i].to_owned());
+                ops.push(op);
+                rest = &rest[i + op.len()..];
+            }
+            None => {
+                parts.push(rest.to_owned());
+                rest = "";
+            }
+        }
+    }
+    let val = |p: &str| -> Option<f32> {
+        match p {
+            "width" => Some(m.width),
+            "height" => Some(m.height),
+            _ => media_len(p),
+        }
+    };
+    ops.iter().enumerate().all(|(i, op)| {
+        let (Some(a), Some(b)) = (val(&parts[i]), parts.get(i + 1).and_then(|p| val(p))) else {
             return false;
         };
-        let px = || v.trim_end_matches("px").parse::<f32>().unwrap_or(0.0);
-        match k {
-            "prefers-color-scheme" => (v == "dark") == m.dark,
-            "prefers-reduced-motion" => (v == "reduce") == m.reduced_motion,
-            "max-width" => m.width <= px(),
-            "min-width" => m.width >= px(),
-            "hover" => v == "hover",
-            "pointer" => v == "fine",
-            _ => false,
+        match *op {
+            "<=" => a <= b,
+            ">=" => a >= b,
+            "<" => a < b,
+            ">" => a > b,
+            _ => (a - b).abs() < 0.5,
         }
     })
 }
@@ -893,6 +1026,7 @@ mod tests {
             Media {
                 dark: false,
                 width: 800.0,
+                height: 600.0,
                 reduced_motion: false,
             },
         );
@@ -941,6 +1075,7 @@ mod tests {
             Media {
                 dark: false,
                 width: 800.0,
+                height: 600.0,
                 reduced_motion: false,
             },
         );
@@ -969,5 +1104,35 @@ mod tests {
             Some("2px"),
             ":where aniqligi 0"
         );
+    }
+
+    #[test]
+    fn media_queries() {
+        let m = Media {
+            dark: true,
+            width: 800.0,
+            height: 600.0,
+            reduced_motion: false,
+        };
+        for (q, want) in [
+            ("(min-width: 600px)", true),
+            ("screen and (max-width: 40em)", false),
+            ("(max-width: 500px), (prefers-color-scheme: dark)", true),
+            ("not (prefers-color-scheme: dark)", false),
+            ("not print", true),
+            ("print", false),
+            ("(orientation: landscape)", true),
+            ("(min-height: 700px)", false),
+            ("(width >= 800px)", true),
+            ("(600px <= width < 800px)", false),
+            ("(400px < width <= 800px) and (height > 500px)", true),
+            ("(min-aspect-ratio: 4/3)", true),
+            ("(hover: hover) and (pointer: fine)", true),
+            ("(prefers-reduced-motion)", false),
+            ("only screen and (min-width: 768px)", true),
+            ("(unknown-feature: 1)", false),
+        ] {
+            assert_eq!(media_matches(q, m), want, "{q}");
+        }
     }
 }

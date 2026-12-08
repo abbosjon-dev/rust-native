@@ -165,7 +165,7 @@ struct St {
     dom: Dom,
     css: Vec<String>,
     sheet: Sheet,
-    sheet_media: Option<(bool, u32, bool)>,
+    sheet_media: Option<(bool, u32, u32, bool)>,
     /// Harakatni kamaytirish (`prefers-reduced-motion: reduce`).
     reduced_motion: bool,
     html: NodeId,
@@ -502,7 +502,7 @@ impl NativeBackend {
         let st = &mut *st;
         Self::step_scroll(st);
         let (vw, vh) = st.viewport;
-        let media = (st.dark, vw as u32, st.reduced_motion);
+        let media = (st.dark, vw as u32, vh as u32, st.reduced_motion);
         if st.sheet_media != Some(media) {
             let mut sheet = Sheet::default();
             for css in &st.css {
@@ -511,6 +511,7 @@ impl NativeBackend {
                     Media {
                         dark: st.dark,
                         width: vw,
+                        height: vh,
                         reduced_motion: st.reduced_motion,
                     },
                 );

@@ -580,6 +580,8 @@ UA uslublari: `h3`–`h6`, `blockquote`, `hr`, `small`, `sub`/`sup`.
 Selektorlar: `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:first/last/only-of-type`, `:only-child`,
 `:has(.x)` / `:has(> .x)`, `:where()` (aniqligi 0), `:any-link`, `:placeholder-shown`, `:required`/`:optional`,
 `:read-only`/`:read-write` — mavzudagi `body:has(.nur-dialog-layer)` ham endi vebdagidek ishlaydi.
+`@media`: `min/max-width/height` (px, em), `orientation`, `aspect-ratio`, `hover`/`pointer`, oraliq yozuvi
+`(400px < width <= 800px)`, `not`/`only`, `print` (mos kelmaydi), vergul — "yoki"; oyna balandligi o'zgarsa qayta hisoblanadi.
 Havolalar `<a href>`: standart ko'k rang, tag chiziq va qo'l kursori; `http(s)://`, `mailto:`, `tel:`
 — tizim dasturida ochiladi (`xdg-open` / `open`), `#id` — nishon element aylantirib ko'rsatiladi.
 Matn ichidagi inline elementlar (`<a>`, `<span onclick>`) o'z bo'laklari bo'yicha bosiladi.
