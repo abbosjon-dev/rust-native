@@ -864,8 +864,8 @@ impl Painter<'_> {
         let saved_xf = self.xf;
         let (fx, fy) = b.style.scale;
         if (fx, fy) != (1.0, 1.0) {
-            let cx = px + b.style.translate.0.or0(b.w) + b.w / 2.0;
-            let cy = py + b.style.translate.1.or0(b.h) + b.h / 2.0;
+            let cx = px + b.style.translate.0.or0(b.w) + b.style.origin.0.or0(b.w);
+            let cy = py + b.style.translate.1.or0(b.h) + b.style.origin.1.or0(b.h);
             let old = self.xf;
             self.xf = Xf {
                 sx: old.sx * fx,
@@ -938,8 +938,8 @@ impl Painter<'_> {
             }
         }
         // Aylanish markazi — element markazi (piksellarda).
-        let cx = self.dx(px + b.style.translate.0.or0(b.w) + b.w / 2.0);
-        let cy = self.dy(py + b.style.translate.1.or0(b.h) + b.h / 2.0);
+        let cx = self.dx(px + b.style.translate.0.or0(b.w) + b.style.origin.0.or0(b.w));
+        let cy = self.dy(py + b.style.translate.1.or0(b.h) + b.style.origin.1.or0(b.h));
         self.canvas
             .composite_linear(&layers[0], &layers[1], (cx, cy), m, clip);
         // Bosish maydonlari: o'zgartirilgan to'rtburchakni o'rab turuvchi quti.

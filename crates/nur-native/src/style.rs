@@ -785,6 +785,34 @@ fn angle_deg(v: &str) -> Option<f32> {
     n.trim().parse::<f32>().ok().map(|x| x * k)
 }
 
+/// `transform-origin: left top`, `30% 10px`, `center`, `right`…
+fn origin(v: &str, fs: f32, env: Env) -> (Len, Len) {
+    let half = Len::Val { px: 0.0, pct: 50.0 };
+    let full = Len::Val {
+        px: 0.0,
+        pct: 100.0,
+    };
+    let (mut x, mut y) = (half, half);
+    let mut lens = Vec::new();
+    for t in tokens(v) {
+        match t.as_str() {
+            "left" => x = Len::ZERO,
+            "right" => x = full,
+            "top" => y = Len::ZERO,
+            "bottom" => y = full,
+            "center" => {}
+            other => lens.push(parse_len(other, fs, env)),
+        }
+    }
+    if let Some(a) = lens.first() {
+        x = *a;
+    }
+    if let Some(b) = lens.get(1) {
+        y = *b;
+    }
+    (x, y)
+}
+
 /// Eski oddiy naqsh: `radial-gradient(circle, #fff 9px, transparent 9.5px)` — doiracha.
 fn is_dot(v: &str) -> bool {
     let Some(inner) = v.trim().strip_prefix("radial-gradient(") else {
@@ -1008,6 +1036,8 @@ pub struct Style {
     pub rotate: f32,
     /// `transform: skew(...)` — gradusda (x, y).
     pub skew: (f32, f32),
+    /// `transform-origin` (standart — markaz).
+    pub origin: (Len, Len),
     pub animation: Option<crate::anim::AnimSpec>,
     pub transitions: Vec<crate::anim::TransSpec>,
 }
@@ -1146,6 +1176,10 @@ impl Style {
             scale: (1.0, 1.0),
             rotate: 0.0,
             skew: (0.0, 0.0),
+            origin: (
+                Len::Val { px: 0.0, pct: 50.0 },
+                Len::Val { px: 0.0, pct: 50.0 },
+            ),
             animation: None,
             transitions: Vec::new(),
         }
@@ -2039,6 +2073,23 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "user-select" | "-webkit-user-select" => s.no_select = v == "none",
         "transform" => (s.translate, s.scale, s.rotate, s.skew) = transform(v, fs, env),
+        "transform-origin" => s.origin = origin(v, fs, env),
+        // Alohida xossalar: `translate: x y`, `scale: x [y]`, `rotate: burchak`.
+        "translate" => {
+            let t = tokens(v);
+            let l = |i: usize| t.get(i).map_or(Len::ZERO, |x| parse_len(x, fs, env));
+            s.translate = if v == "none" {
+                (Len::ZERO, Len::ZERO)
+            } else {
+                (l(0), l(1))
+            };
+        }
+        "scale" => {
+            let t = tokens(v);
+            let x = t.first().and_then(|x| number_or_pct(x)).unwrap_or(1.0);
+            s.scale = (x, t.get(1).and_then(|y| number_or_pct(y)).unwrap_or(x));
+        }
+        "rotate" => s.rotate = if v == "none" { 0.0 } else { angle(v) },
         "animation" => s.animation = crate::anim::parse_animation(v),
         "transition" => s.transitions = crate::anim::parse_transition(v),
         _ => {}
