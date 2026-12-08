@@ -608,6 +608,8 @@ diagonali bo'yicha ajraladi, radius bilan ham.
 `outline-style: solid | dashed | dotted | double`, `outline-width`, `outline-color` alohida ham.
 `scroll-snap-type: x | y | both [mandatory]` + bolalarda `scroll-snap-align: start | center | end` — g'ildirak,
 klaviatura, inersiya va gorizontal aylantirish snap nuqtalariga tortiladi (`mandatory` — har harakat keyingi elementga).
+`#id` havolasi `:target` ni belgilaydi; `scroll-margin-top` (element) va `scroll-padding-top` (konteyner, masalan yopishqoq sarlavha
+ostida) havola va snap to'xtash joyini suradi.
 `::before`/`::after` `content`: bir nechta satr, `"\2022 "` kabi escape'lar, `attr(data-x)`, `open-quote`/`close-quote`.
 CSS hisoblagichlari: `counter-reset`/`counter-set`/`counter-increment`, `counter(nom, uslub)` va ichma-ich `counters(nom, ".")` — sarlavha raqamlash, ko'p darajali ro'yxatlar.
 `li::marker` (rang, shrift, `content: "→ "`) va `::first-letter` (birinchi harf tinish belgilari bilan, alohida uslubda).

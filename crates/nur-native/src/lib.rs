@@ -196,6 +196,10 @@ struct St {
     extents_x: HashMap<NodeId, (f32, f32)>,
     /// `scroll-snap`: aylanuvchi element → (y nuqtalari, x nuqtalari, mandatory).
     snaps: HashMap<NodeId, (Vec<f32>, Vec<f32>, bool)>,
+    /// `scroll-margin-top` / `scroll-padding-top` (noldan farqli bo'lganlari).
+    scroll_insets: HashMap<NodeId, (f32, f32)>,
+    /// `:target` elementi.
+    target: Option<NodeId>,
     dirty: bool,
     logs: Vec<(LogLevel, String)>,
     saved: Vec<(String, String)>,
@@ -377,6 +381,8 @@ impl NativeBackend {
                 scroll_x: HashMap::new(),
                 extents_x: HashMap::new(),
                 snaps: HashMap::new(),
+                scroll_insets: HashMap::new(),
+                target: None,
                 dirty: true,
                 logs: Vec::new(),
                 saved: Vec::new(),
@@ -529,6 +535,7 @@ impl NativeBackend {
             focus: st.focus,
             focus_visible: st.focus_visible,
             root: st.html,
+            target: st.target,
         };
         let env = Env {
             root_font: 16.0,
@@ -617,6 +624,8 @@ impl NativeBackend {
         st.extents_x = extents_x;
         st.snaps.clear();
         collect_snaps(&root, &mut st.snaps);
+        st.scroll_insets.clear();
+        collect_scroll_insets(&root, &mut st.scroll_insets);
         let bg = page_background(&root);
         let k = st.k;
         let mut canvas = Canvas::new((vw * k).round() as usize, (vh * k).round() as usize, bg);
@@ -2138,6 +2147,11 @@ impl NativeBackend {
         let Some(href) = href else { return };
         if let Some(id) = href.strip_prefix('#') {
             if let Some(node) = self.find_by_attr("id", id) {
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.target = Some(node);
+                    st.dirty = true;
+                }
                 self.reveal_top(node);
             }
         } else if ["http://", "https://", "mailto:", "tel:"]
@@ -2179,7 +2193,10 @@ impl NativeBackend {
                     return None;
                 }
                 let top = if a == st.html { 0.0 } else { rect_of(a)?.y };
-                Some((a, r.y - top))
+                // `scroll-margin-top` (element) va `scroll-padding-top` (konteyner).
+                let margin = st.scroll_insets.get(&node).map_or(0.0, |i| i.0);
+                let padding = st.scroll_insets.get(&a).map_or(0.0, |i| i.1);
+                Some((a, r.y - top - margin - padding))
             })
         };
         if let Some((a, dy)) = target
@@ -3577,6 +3594,19 @@ fn collect_extents_x(b: &layout::LBox, out: &mut HashMap<NodeId, (f32, f32)>) {
     }
 }
 
+/// `scroll-margin-top` / `scroll-padding-top` berilgan tugunlar.
+fn collect_scroll_insets(b: &layout::LBox, out: &mut HashMap<NodeId, (f32, f32)>) {
+    let s = &b.style;
+    if (s.scroll_margin_top != 0.0 || s.scroll_padding_top != 0.0)
+        && let Some(n) = b.node
+    {
+        out.insert(n, (s.scroll_margin_top, s.scroll_padding_top));
+    }
+    for c in &b.children {
+        collect_scroll_insets(c, out);
+    }
+}
+
 /// `scroll-snap-type` li elementlar: bolalarning `scroll-snap-align` bo'yicha siljishlari.
 fn collect_snaps(b: &layout::LBox, out: &mut HashMap<NodeId, (Vec<f32>, Vec<f32>, bool)>) {
     if b.style.snap & 3 != 0
@@ -3595,8 +3625,14 @@ fn collect_snaps(b: &layout::LBox, out: &mut HashMap<NodeId, (Vec<f32>, Vec<f32>
                 3 => pos + size - start - view,
                 _ => pos - start,
             };
+            // Vertikal "start" — `scroll-margin-top` va `scroll-padding-top` hisobga olinadi.
+            let inset = if c.style.snap_align == 1 {
+                c.style.scroll_margin_top + s.scroll_padding_top
+            } else {
+                0.0
+            };
             if s.snap & 2 != 0 {
-                ys.push(at(c.y, c.h, top, vh).max(0.0));
+                ys.push((at(c.y, c.h, top, vh) - inset).max(0.0));
             }
             if s.snap & 1 != 0 {
                 xs.push(at(c.x, c.w, left, vw).max(0.0));

@@ -77,3 +77,30 @@ fn link_default_look() {
         nur_native::style::Cursor::Pointer
     ));
 }
+
+#[test]
+fn target_and_scroll_margin() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 200), || {
+        el("div")
+            .child(el("a").attr("href", "#b").attr("id", "jump").child("B ga"))
+            .child(el("div").style("height", "800px"))
+            .child(el("h2").attr("id", "b").child("B bo'lim"))
+            .child(el("div").style("height", "800px"))
+    }) else {
+        return;
+    };
+    use nur::backend::Backend as _;
+    h.backend.add_stylesheet(
+        "html { scroll-padding-top: 30px } h2 { scroll-margin-top: 10px; height: 20px; margin: 0 }
+         h2:target { height: 44px }",
+    );
+    h.settle();
+    let b = &h.backend;
+    let target = b.find_by_attr("id", "b").unwrap();
+    assert_eq!(b.rect_of(target).unwrap().h, 20.0, ":target hali yo'q");
+    assert!(h.click(b.find_by_attr("id", "jump").unwrap()));
+    h.settle();
+    let r = b.rect_of(target).unwrap();
+    assert_eq!(r.h, 44.0, ":target");
+    assert!((r.y - 40.0).abs() < 2.0, "padding 30 + margin 10: {r:?}");
+}

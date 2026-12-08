@@ -1065,6 +1065,10 @@ pub struct Style {
     pub table: u8,
     /// `table-layout: fixed` — ustunlar eni birinchi qatordan, kontent o'lchanmaydi.
     pub table_fixed: bool,
+    /// `scroll-margin-top` (`#id` va snap — element tepasidan shuncha oldin to'xtaydi).
+    pub scroll_margin_top: f32,
+    /// `scroll-padding-top` (aylanuvchi konteynerda: yopishqoq sarlavha balandligi kabi).
+    pub scroll_padding_top: f32,
     /// `border-spacing` (jadval; `border-collapse: collapse` — 0).
     pub border_spacing: f32,
     /// `vertical-align` (matn ichidagi atomlar uchun): 0 — baseline, 1 — middle.
@@ -1200,6 +1204,8 @@ impl Style {
             align_last: 0,
             blend: 0,
             table_fixed: false,
+            scroll_margin_top: 0.0,
+            scroll_padding_top: 0.0,
             line_clamp: 0,
             counters: None,
             deco: 0,
@@ -1603,7 +1609,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 178] = [
+const PROPERTIES: [&str; 186] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1750,6 +1756,14 @@ const PROPERTIES: [&str; 178] = [
     "rotate",
     "row-gap",
     "scale",
+    "scroll-margin",
+    "scroll-margin-block",
+    "scroll-margin-block-start",
+    "scroll-margin-top",
+    "scroll-padding",
+    "scroll-padding-block",
+    "scroll-padding-block-start",
+    "scroll-padding-top",
     "scroll-snap-align",
     "scroll-snap-type",
     "scrollbar-width",
@@ -2322,6 +2336,16 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
         "table-layout" => s.table_fixed = v == "fixed",
+        "scroll-margin" | "scroll-margin-block" => {
+            s.scroll_margin_top = v.split_whitespace().next().map_or(0.0, |x| len(x).or0(0.0));
+        }
+        "scroll-margin-top" | "scroll-margin-block-start" => s.scroll_margin_top = len(v).or0(0.0),
+        "scroll-padding" | "scroll-padding-block" => {
+            s.scroll_padding_top = v.split_whitespace().next().map_or(0.0, |x| len(x).or0(0.0));
+        }
+        "scroll-padding-top" | "scroll-padding-block-start" => {
+            s.scroll_padding_top = len(v).or0(0.0);
+        }
         "mix-blend-mode" => {
             s.blend = match v {
                 "multiply" => 1,

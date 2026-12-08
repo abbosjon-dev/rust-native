@@ -92,6 +92,7 @@ enum Pseudo {
     Dir(bool),
     /// `:open` — ochiq `<details>`/`<dialog>`.
     Open,
+    Target,
     Never,
 }
 
@@ -185,6 +186,8 @@ pub struct State<'a> {
     pub focus: Option<NodeId>,
     pub focus_visible: bool,
     pub root: NodeId,
+    /// `:target` — oxirgi bosilgan `#id` havolasining elementi.
+    pub target: Option<NodeId>,
 }
 
 /// Media so'rovlari uchun muhit.
@@ -951,7 +954,8 @@ fn parse_selector(s: &str) -> Option<Selector> {
                     }
                     "dir" => Pseudo::Dir(arg.trim() == "rtl"),
                     "open" => Pseudo::Open,
-                    // :target, :visited va boshqalar — mos kelmaydi.
+                    "target" => Pseudo::Target,
+                    // :visited va boshqalar — mos kelmaydi.
                     _ => Pseudo::Never,
                 });
                 has_cur = true;
@@ -1422,6 +1426,7 @@ fn match_compound(st: &State, id: NodeId, c: &Compound) -> bool {
             }
             is_rtl == rtl
         }
+        Pseudo::Target => st.target == Some(id),
         Pseudo::Open => matches!(dom.tag(id), "details" | "dialog") && dom.flag(id, "open"),
         Pseudo::Never => false,
     })
@@ -1489,6 +1494,7 @@ mod tests {
             focus: None,
             focus_visible: false,
             root,
+            target: None,
         };
         assert_eq!(value(&sheet, &st, btn, "color").as_deref(), Some("blue"));
         assert_eq!(value(&sheet, &st, btn, "padding").as_deref(), Some("2px"));
@@ -1537,6 +1543,7 @@ mod tests {
             focus: None,
             focus_visible: false,
             root,
+            target: None,
         };
         let v = |id, n| value(&sheet, &st, id, n);
         assert_eq!(v(lis[0], "color").as_deref(), Some("red"));
@@ -1632,6 +1639,7 @@ mod tests {
             focus: None,
             focus_visible: false,
             root,
+            target: None,
         };
         let v = |id, n| value(&sheet, &st, id, n);
         assert_eq!(
