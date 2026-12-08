@@ -445,6 +445,7 @@ crates/nur-native/src/
 ├── font.rs     TrueType o'quvchi (cmap 4/12, glyf, composite, .ttc), rangli emoji
 │               (CBLC/CBDT), zaxira shriftlar, glif keshi
 ├── gsub.rs     OpenType GSUB (1/2/4/5/6/7-turlar): emoji ketma-ketliklarini birlashtirish
+├── gpos.rs     OpenType GPOS: kerning (2-tur) va belgilarni ulash (4-tur)
 ├── img.rs      rasmlar: fayl va data: URL manbalari, base64, o'lcham keshi
 ├── jpeg.rs     JPEG o'quvchi: Huffman, progressive skanlar, IDCT, YCbCr → RGB
 ├── bidi.rs     o'ngdan chapga matn: Unicode bidi (W/N0/N/I qoidalari, L2), arab harf shakllari
@@ -533,6 +534,10 @@ ochiladi va o'lchamga moslab kichraytiriladi. Odatda rangli belgilar (`😀`, `�
 Emoji ketma-ketliklari shriftning GSUB (`ccmp`) jadvali bo'yicha bitta rasmga
 birlashadi: oilalar (👨‍👩‍👧), bayroqlar (🇺🇿, 🏳️‍🌈, teg-bayroqlar), teri rangi (👍🏽),
 tugmalar (1️⃣). Kursor bunday emojini bitta belgidek aylanib o'tadi.
+Oddiy shriftlarda GPOS jadvali o'qiladi: `kern` — juftlik masofalari (`AV`, `To`, `Ta`
+zichroq), `mark` — diakritik belgilar langar nuqtalari bo'yicha o'z harfiga ulanadi
+(`ñ`, birikuvchi `e\u{301}`, arab harakatlari). `line-height: normal` va birliksiz
+qiymatlar brauzerdagidek bolaning shrift o'lchamiga ko'paytirilib meros qilinadi.
 
 O'ngdan chapga yozuvlar (arab, ibroniy, fors) — Unicode bidi algoritmi bo'yicha: so'zlar
 o'ngdan chapga, ular ichidagi raqamlar va lotin so'zlar chapdan o'ngga, qavslar ko'zgu
@@ -551,7 +556,7 @@ yoki to'q, sichqoncha ustiga kelganda kengayadi. Tutqichni sudrash mumkin, trekn
 bo'sh joyini bosish bir sahifa (ko'rinishning 90%) aylantiradi.
 
 **Hozircha yo'q** (prototip):
-murakkab matn (lotin ligaturalari, hind yozuvlari, arab harakatlarining joylashuvi);
+murakkab matn (lotin ligaturalari, hind yozuvlari);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 
 ## Sifat

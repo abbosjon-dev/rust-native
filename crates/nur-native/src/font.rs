@@ -13,6 +13,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
 use crate::bidi;
+use crate::gpos::Gpos;
 use crate::gsub::{Gsub, Slot};
 use crate::raster::{Bitmap, Canvas, Clip, Color, Mask, Path, pt, rasterize};
 
@@ -29,6 +30,8 @@ pub struct Font {
     color: Option<ColorTables>,
     /// Ketma-ketliklarni birlashtirish (faqat rangli shriftda: emoji).
     gsub: Option<Gsub>,
+    /// Kerning va belgilarni ulash (oddiy shriftlar).
+    gpos: Option<Gpos>,
 }
 
 /// Rangli harflar: `CBLC` (indeks) va `CBDT` (PNG ma'lumotlar), tanlangan o'lcham.
@@ -127,6 +130,10 @@ impl Font {
             (Some(_), Some(g)) => Gsub::parse(&data, g),
             _ => None,
         };
+        let gpos = match (&color, t(b"GPOS")) {
+            (None, Some(g)) if std::env::var_os("NUR_NO_GPOS").is_none() => Gpos::parse(&data, g),
+            _ => None,
+        };
         Some(Font {
             units_per_em,
             ascender: f32::from(i16_at(&data, hhea + 4)) / units_per_em,
@@ -137,6 +144,7 @@ impl Font {
             cmap: cmap?,
             color,
             gsub,
+            gpos,
             data,
         })
     }
@@ -452,6 +460,18 @@ pub struct Fonts {
 /// Tayyor harf: (shrift, harf, belgining matndagi o'rni).
 type Shaped = (u8, u16, usize);
 
+/// Joylangan harf (ko'rinish tartibida). O'lchamlar em ulushida: `adv` — kenglik
+/// (kerning bilan), `dx`/`dy` — chizish siljishi (ulangan belgilar uchun, y yuqoriga).
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub idx: u8,
+    pub gid: u16,
+    pub ci: usize,
+    pub adv: f32,
+    pub dx: f32,
+    pub dy: f32,
+}
+
 /// (qalin, belgi, keyingi ko'rinish tanlagichi).
 type ResolveKey = (bool, char, Option<char>);
 
@@ -630,13 +650,13 @@ impl Fonts {
     ///
     /// Rangli emoji ketma-ketligi (ZWJ, teri rangi, tugma halqasi, teglar)
     /// bitta shriftda qoladi va GSUB orqali bitta rasmga birlashtiriladi.
-    fn shape(&self, text: &str, bold: bool) -> Vec<(u8, u16, usize)> {
+    fn shape(&self, text: &str, bold: bool) -> Vec<Placed> {
         self.shape_bidi(text, bold).0
     }
 
     /// [`Self::shape`] + har bir belgining bidi darajasi (o'ngdan chapga belgi
     /// bo'lsa). Harflar ko'rinish tartibida (chapdan o'ngga chiziladi).
-    fn shape_bidi(&self, text: &str, bold: bool) -> (Vec<Shaped>, Option<Vec<u8>>) {
+    fn shape_bidi(&self, text: &str, bold: bool) -> (Vec<Placed>, Option<Vec<u8>>) {
         let mut out: Vec<(u8, u16, usize)> = Vec::with_capacity(text.len());
         let levels = if bidi::has_rtl(text) {
             bidi::levels(&text.chars().collect::<Vec<_>>())
@@ -692,14 +712,91 @@ impl Fonts {
         if out.iter().any(|g| g.0 >= 2) {
             self.ligatures(&mut out);
         }
+        let (mut placed, attach) = self.position(&out, levels.as_deref());
+        let mut attach = attach;
         if let Some(lv) = &levels {
-            let glyph_levels: Vec<u8> = out.iter().map(|g| lv[g.2]).collect();
-            out = bidi::reorder(&glyph_levels)
-                .into_iter()
-                .map(|i| out[i])
+            let glyph_levels: Vec<u8> = placed.iter().map(|g| lv[g.ci]).collect();
+            let order = bidi::reorder(&glyph_levels);
+            let mut new_pos = vec![0; order.len()];
+            for (new, &old) in order.iter().enumerate() {
+                new_pos[old] = new;
+            }
+            placed = order.iter().map(|&i| placed[i]).collect();
+            attach = order
+                .iter()
+                .map(|&i| attach[i].map(|(b, x, y)| (new_pos[b], x, y)))
                 .collect();
         }
-        (out, levels)
+        // Ulangan belgilar: asosiy harf boshidan langar siljishi bilan.
+        if attach.iter().any(Option::is_some) {
+            let mut pens = Vec::with_capacity(placed.len());
+            let mut pen = 0.0;
+            for g in &placed {
+                pens.push(pen);
+                pen += g.adv;
+            }
+            for (i, a) in attach.iter().enumerate() {
+                if let Some((b, x, y)) = *a {
+                    placed[i].dx = pens[b] - pens[i] + x;
+                    placed[i].dy = y;
+                }
+            }
+        }
+        (placed, levels)
+    }
+
+    /// GPOS (mantiqiy tartibda): kerning va belgilarni ulash. Qaytaradi: harflar va
+    /// har bir belgi uchun (asosiy harf o'rni, siljish x, y).
+    #[allow(clippy::type_complexity)]
+    fn position(
+        &self,
+        out: &[Shaped],
+        levels: Option<&[u8]>,
+    ) -> (Vec<Placed>, Vec<Option<(usize, f32, f32)>>) {
+        let mut placed: Vec<Placed> = out
+            .iter()
+            .map(|&(idx, gid, ci)| Placed {
+                idx,
+                gid,
+                ci,
+                adv: self.font(idx).advance(gid),
+                dx: 0.0,
+                dy: 0.0,
+            })
+            .collect();
+        let mut attach = vec![None; placed.len()];
+        let rtl = |ci: usize| levels.is_some_and(|l| l[ci] % 2 == 1);
+        let mut marks = vec![false; placed.len()];
+        for i in 0..placed.len() {
+            let face = self.font(placed[i].idx);
+            let Some(gpos) = &face.gpos else { continue };
+            let upm = face.units_per_em;
+            let d = &face.data;
+            if gpos.is_mark(d, placed[i].gid) {
+                marks[i] = true;
+                // Asosiy harf: oldingi belgi bo'lmagan harf (shu shriftda).
+                let base = (0..i).rev().find(|&j| !marks[j]);
+                if let Some(b) = base.filter(|&b| placed[b].idx == placed[i].idx)
+                    && let Some((x, y)) = gpos.attach(d, placed[b].gid, placed[i].gid)
+                {
+                    attach[i] = Some((b, f32::from(x) / upm, f32::from(y) / upm));
+                    placed[i].adv = 0.0;
+                }
+                continue;
+            }
+            if i > 0
+                && !marks[i - 1]
+                && placed[i - 1].idx == placed[i].idx
+                && !rtl(placed[i].ci)
+                && !rtl(placed[i - 1].ci)
+            {
+                let k = gpos.kern(d, placed[i - 1].gid, placed[i].gid);
+                if k != 0 {
+                    placed[i - 1].adv += f32::from(k) / upm;
+                }
+            }
+        }
+        (placed, attach)
     }
 
     /// Bir xil rangli shriftdagi ketma-ket harflarga GSUB qo'llaydi.
@@ -732,8 +829,8 @@ impl Fonts {
         // Har bir belgining birinchi harfi: chap cheti va kengligi.
         let mut span: Vec<Option<(f32, f32)>> = vec![None; n];
         let mut pen = 0.0;
-        for (idx, gid, ci) in glyphs {
-            let w = self.font(idx).advance(gid) * size + spacing;
+        for Placed { adv, ci, .. } in glyphs {
+            let w = adv * size + spacing;
             if let Some(s) = span.get_mut(ci) {
                 s.get_or_insert((pen, w));
             }
@@ -761,7 +858,7 @@ impl Fonts {
     pub fn measure(&self, text: &str, size: f32, bold: bool, spacing: f32) -> f32 {
         self.shape(text, bold)
             .iter()
-            .map(|&(idx, gid, _)| self.font(idx).advance(gid) * size + spacing)
+            .map(|g| g.adv * size + spacing)
             .sum()
     }
 
@@ -780,15 +877,16 @@ impl Fonts {
         clip: Clip,
     ) {
         let mut pen = x;
-        for (idx, gid, _) in self.shape(text, bold) {
-            let gx = pen.round() as i32;
-            self.with_glyph(idx, gid, size, |g| match g {
-                Glyph::Mask(Some(m)) => canvas.fill_mask_at(m, gx, baseline, color, clip),
+        for p in self.shape(text, bold) {
+            let gx = (pen + p.dx * size).round() as i32;
+            let gy = baseline - (p.dy * size).round() as i32;
+            self.with_glyph(p.idx, p.gid, size, |g| match g {
+                Glyph::Mask(Some(m)) => canvas.fill_mask_at(m, gx, gy, color, clip),
                 // Rangli harf o'z ranglarida, faqat shaffoflik matnnikidek.
-                Glyph::Color(Some(b)) => canvas.draw_bitmap(b, gx, baseline, color.a, clip),
+                Glyph::Color(Some(b)) => canvas.draw_bitmap(b, gx, gy, color.a, clip),
                 _ => {}
             });
-            pen += self.font(idx).advance(gid) * size + spacing;
+            pen += p.adv * size + spacing;
         }
     }
 
@@ -944,7 +1042,10 @@ mod shaping_tests {
             let g = fonts.shape(s, false);
             eprintln!("{s:?} → {g:?}");
             assert_eq!(g.len(), 1, "{s:?} → {g:?}");
-            assert!(fonts.font(g[0].0).color_glyph(g[0].1).is_some(), "{s:?}");
+            assert!(
+                fonts.font(g[0].idx).color_glyph(g[0].gid).is_some(),
+                "{s:?}"
+            );
         }
         let one = fonts.measure("😀", 20.0, false, 0.0);
         let fam = fonts.measure("a👨\u{200D}👩\u{200D}👧b", 20.0, false, 0.0);
@@ -974,8 +1075,49 @@ mod shaping_tests {
         assert!(st[3] > st[4], "{st:?}");
         // Arab: taqdimot shakllari (shriftda bo'lsa) — "بب" ikki xil harf bo'ladi.
         let g = fonts.shape("بب", false);
-        if g.len() == 2 && fonts.font(g[0].0).glyph_id('\u{FE91}') != 0 {
-            assert_ne!(g[0].1, g[1].1, "bosh va oxirgi shakl farq qiladi");
+        if g.len() == 2 && fonts.font(g[0].idx).glyph_id('\u{FE91}') != 0 {
+            assert_ne!(g[0].gid, g[1].gid, "bosh va oxirgi shakl farq qiladi");
+        }
+    }
+
+    #[test]
+    fn kerning_and_mark_attachment() {
+        let Some(fonts) = Fonts::system() else {
+            return;
+        };
+        if fonts.face(false).gpos.is_none() {
+            eprintln!("asosiy shriftda GPOS yo'q — test o'tkazib yuborildi");
+            return;
+        }
+        // Kerning: "AV" alohida harflar yig'indisidan torroq, "To" ham.
+        for pair in ["AV", "To", "Ta"] {
+            let both = fonts.measure(pair, 40.0, false, 0.0);
+            let (a, b) = pair.split_at(1);
+            let apart = fonts.measure(a, 40.0, false, 0.0) + fonts.measure(b, 40.0, false, 0.0);
+            assert!(both < apart - 1.0, "{pair}: {both} vs {apart}");
+        }
+        // Kursor to'xtash joylari kerningni hisobga oladi.
+        let st = fonts.stops("AVA", 40.0, false, 0.0);
+        assert!((st[3] - fonts.measure("AVA", 40.0, false, 0.0)).abs() < 0.01);
+        // Birikuvchi belgi (U+0301): kengligi yo'q, asosiy harfga ulangan.
+        let g = fonts.shape("e\u{301}", false);
+        if fonts
+            .face(false)
+            .gpos
+            .as_ref()
+            .is_some_and(|p| p.is_mark(&fonts.face(false).data, g[1].gid))
+        {
+            assert_eq!(g[1].adv, 0.0);
+            assert!(g[1].dx < 0.0 && g[1].dx > -g[0].adv, "{g:?}");
+        }
+        // Arab harakati (fatha): ko'rinish tartibida belgi asosiy harfdan oldin
+        // (o'ngdan chapga), kengligi yo'q, asosiy harf ustida chiziladi.
+        let g = fonts.shape("\u{628}\u{64E}", false);
+        if let [mark, base] = g.as_slice()
+            && fonts.font(mark.idx).gpos.is_some()
+            && mark.adv == 0.0
+        {
+            assert!(mark.dx > 0.0 && mark.dx < base.adv, "{g:?}");
         }
     }
 }

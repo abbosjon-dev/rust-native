@@ -41,7 +41,7 @@ impl Seq {
 }
 
 /// Qamrov jadvalidagi o'rin.
-fn coverage(d: &[u8], cov: usize, g: u16) -> Option<usize> {
+pub(crate) fn coverage(d: &[u8], cov: usize, g: u16) -> Option<usize> {
     let n = u16_at(d, cov + 2) as usize;
     match u16_at(d, cov) {
         1 => {
@@ -78,7 +78,7 @@ fn coverage(d: &[u8], cov: usize, g: u16) -> Option<usize> {
 }
 
 /// Sinf jadvali (`0` — jadval yo'q: hamma harf 0-sinfda).
-fn class(d: &[u8], cd: usize, g: u16) -> u16 {
+pub(crate) fn class(d: &[u8], cd: usize, g: u16) -> u16 {
     if cd == 0 {
         return 0;
     }

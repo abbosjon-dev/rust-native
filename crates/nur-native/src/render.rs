@@ -48,6 +48,7 @@ fn anonymous(parent: &Style) -> Style {
         font_size: parent.font_size,
         weight: parent.weight,
         line_height: parent.line_height,
+        lh_factor: parent.lh_factor,
         letter_spacing: parent.letter_spacing,
         text_align: parent.text_align,
         rtl: parent.rtl,

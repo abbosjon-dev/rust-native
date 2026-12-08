@@ -206,6 +206,9 @@ pub struct Style {
     pub font_size: f32,
     pub weight: u16,
     pub line_height: f32,
+    /// `line-height: normal` yoki birliksiz son: meros qilinganda bolaning shrift
+    /// o'lchamiga ko'paytiriladi (px qiymat esa o'zgarmay meros qilinadi).
+    pub lh_factor: Option<f32>,
     pub letter_spacing: f32,
     pub text_align: Align,
     /// `direction: rtl` (yoki `dir="rtl"`): matn o'ngdan, flex qatori teskari.
@@ -304,6 +307,7 @@ impl Style {
             font_size: 16.0,
             weight: 400,
             line_height: 1.2 * 16.0,
+            lh_factor: Some(1.2),
             letter_spacing: 0.0,
             text_align: Align::Start,
             rtl: false,
@@ -380,6 +384,7 @@ pub fn compute(
         font_size: parent.font_size,
         weight: parent.weight,
         line_height: parent.line_height,
+        lh_factor: parent.lh_factor,
         letter_spacing: parent.letter_spacing,
         text_align: parent.text_align,
         rtl: parent.rtl,
@@ -454,6 +459,9 @@ pub fn compute(
             _ => {}
         }
     }
+    if let Some(k) = s.lh_factor {
+        s.line_height = k * s.font_size;
+    }
     for (k, v) in &all {
         if k.starts_with("--") || *k == "font-size" || *k == "font" {
             continue;
@@ -491,7 +499,10 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         match k {
             "color" => s.color = parent.color,
             "font-weight" => s.weight = parent.weight,
-            "line-height" => s.line_height = parent.line_height,
+            "line-height" => {
+                s.line_height = parent.line_height;
+                s.lh_factor = parent.lh_factor;
+            }
             _ => {}
         }
         return;
@@ -704,7 +715,10 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 _ => v.parse().unwrap_or(400),
             }
         }
-        "line-height" => s.line_height = line_height(v, fs, env),
+        "line-height" => {
+            s.line_height = line_height(v, fs, env);
+            s.lh_factor = lh_factor(v);
+        }
         "letter-spacing" => s.letter_spacing = if v == "normal" { 0.0 } else { len(v).or0(0.0) },
         "text-align" => {
             // Mantiqiy `start`/`end` yo'nalishga bog'liq, `left`/`right` — yo'q.
@@ -1032,6 +1046,13 @@ fn font_size(v: &str, parent: f32, env: Env) -> Option<f32> {
     }
 }
 
+fn lh_factor(v: &str) -> Option<f32> {
+    if v == "normal" {
+        return Some(1.2);
+    }
+    v.parse::<f32>().ok()
+}
+
 fn line_height(v: &str, fs: f32, env: Env) -> f32 {
     if v == "normal" {
         return fs * 1.2;
@@ -1048,6 +1069,7 @@ fn font_shorthand(v: &str, s: &mut Style, parent: &Style, env: Env) {
         s.font_size = parent.font_size;
         s.weight = parent.weight;
         s.line_height = parent.line_height;
+        s.lh_factor = parent.lh_factor;
         return;
     }
     for t in tokens(v) {
@@ -1063,7 +1085,10 @@ fn font_shorthand(v: &str, s: &mut Style, parent: &Style, env: Env) {
             if let Some(px) = font_size(&size, parent.font_size, env) {
                 s.font_size = px;
             }
-            s.line_height = lh.map_or(s.font_size * 1.2, |l| line_height(&l, s.font_size, env));
+            s.line_height = lh
+                .as_deref()
+                .map_or(s.font_size * 1.2, |l| line_height(l, s.font_size, env));
+            s.lh_factor = lh.as_deref().map_or(Some(1.2), lh_factor);
         }
     }
 }
