@@ -474,11 +474,12 @@ xiralashgan soyalar keshlanadi.
 Matn maydonlarida kursor: ←/→, Home/End, Ctrl+←/→ (so'z bo'yicha), Backspace/Delete
 (Ctrl bilan — butun so'z), sichqoncha bilan bosilgan joyga kursor qo'yish.
 
-`::before`/`::after` (`content` bilan) va `transform: translate/scale` ham ishlaydi:
+`::before`/`::after` (`content` bilan) va `transform: translate/scale/rotate` ham ishlaydi
+(aylantirilgan qatlam matn va soyasi bilan birga aylanadi):
 masalan, faol yorliq ostidagi chiziq `scaleX` bilan o'sib chiqadi, tugma bosilganda
 biroz kichrayadi.
 
-**Hozircha yo'q** (prototip): matnni belgilash va nusxalash (clipboard); `rotate`/`skew`; slayder tutqichi;
+**Hozircha yo'q** (prototip): matnni belgilash va nusxalash (clipboard); `skew`; slayder tutqichi;
 murakkab matn (RTL, ligatura, emoji); faqat X11 (Wayland — XWayland orqali);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 

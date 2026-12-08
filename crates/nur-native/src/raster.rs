@@ -721,6 +721,110 @@ impl Canvas {
         (y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
     }
 
+    /// Aylantirilgan qatlamni qo'shadi. `black` va `white` — qatlam qora va oq fonda
+    /// chizilgan holda: ularning farqidan shaffoflik tiklanadi (`a = 1 − (W − B)`,
+    /// `B` esa oldindan ko'paytirilgan rang). `(cx, cy)` atrofida `angle` radianga
+    /// aylantiriladi, bilinear interpolatsiya bilan.
+    pub fn composite_rotated(
+        &mut self,
+        black: &Canvas,
+        white: &Canvas,
+        (cx, cy): (f32, f32),
+        angle: f32,
+        clip: Clip,
+    ) {
+        // Qatlam egallagan to'rtburchak (manba).
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+        for y in 0..black.h {
+            for x in 0..black.w {
+                let i = y * black.w + x;
+                if black.px[i] != 0 || white.px[i] != 0x00FF_FFFF {
+                    x0 = x0.min(x);
+                    x1 = x1.max(x + 1);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y + 1);
+                }
+            }
+        }
+        if x0 >= x1 {
+            return;
+        }
+        let (sin, cos) = angle.sin_cos();
+        let rot = |x: f32, y: f32| {
+            let (dx, dy) = (x - cx, y - cy);
+            (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+        };
+        // Natija chegarasi: manba burchaklarini aylantiramiz.
+        let corners = [
+            rot(x0 as f32, y0 as f32),
+            rot(x1 as f32, y0 as f32),
+            rot(x0 as f32, y1 as f32),
+            rot(x1 as f32, y1 as f32),
+        ];
+        let clip = clip.intersect(self.full());
+        let bx0 =
+            (corners.iter().map(|c| c.0).fold(f32::MAX, f32::min).floor() as i32).max(clip.x0);
+        let by0 =
+            (corners.iter().map(|c| c.1).fold(f32::MAX, f32::min).floor() as i32).max(clip.y0);
+        let bx1 = (corners.iter().map(|c| c.0).fold(f32::MIN, f32::max).ceil() as i32).min(clip.x1);
+        let by1 = (corners.iter().map(|c| c.1).fold(f32::MIN, f32::max).ceil() as i32).min(clip.y1);
+        let ch = |p: u32, sh: u32| ((p >> sh) & 255) as f32;
+        // Bitta kanal uchun bilinear tanlov (chegaradan tashqari — fon).
+        let sample = |c: &Canvas, bg: u32, x: f32, y: f32| -> [f32; 3] {
+            let (fx, fy) = (x - 0.5, y - 0.5);
+            let (ix, iy) = (fx.floor() as i32, fy.floor() as i32);
+            let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+            let at = |x: i32, y: i32| {
+                if x < 0 || y < 0 || x >= c.w as i32 || y >= c.h as i32 {
+                    bg
+                } else {
+                    c.px[y as usize * c.w + x as usize]
+                }
+            };
+            let (p00, p10, p01, p11) = (
+                at(ix, iy),
+                at(ix + 1, iy),
+                at(ix, iy + 1),
+                at(ix + 1, iy + 1),
+            );
+            let mut out = [0.0; 3];
+            for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
+                let top = ch(p00, sh) * (1.0 - tx) + ch(p10, sh) * tx;
+                let bot = ch(p01, sh) * (1.0 - tx) + ch(p11, sh) * tx;
+                out[k] = top * (1.0 - ty) + bot * ty;
+            }
+            out
+        };
+        for y in by0..by1 {
+            for x in bx0..bx1 {
+                // Teskari aylantirish: natija pikseli markazi → manba.
+                let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let sx = cx + px * cos + py * sin;
+                let sy = cy - px * sin + py * cos;
+                let b = sample(black, 0, sx, sy);
+                let w = sample(white, 0x00FF_FFFF, sx, sy);
+                let a = (1.0 - ((w[0] - b[0]) + (w[1] - b[1]) + (w[2] - b[2])) / (3.0 * 255.0))
+                    .clamp(0.0, 1.0);
+                if a <= 0.002 {
+                    continue;
+                }
+                let m = match &self.clip_mask {
+                    Some(mask) => mask.at(x, y),
+                    None => 1.0,
+                };
+                let i = y as usize * self.w + x as usize;
+                let d = self.px[i];
+                let mut out = 0u32;
+                for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
+                    let dv = ch(d, sh);
+                    let v = dv + m * (b[k] - dv * a);
+                    out |= (v.round().clamp(0.0, 255.0) as u32) << sh;
+                }
+                self.px[i] = out;
+            }
+        }
+    }
+
     /// RGB baytlar (PNG uchun).
     pub fn rgb(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.w * self.h * 3);

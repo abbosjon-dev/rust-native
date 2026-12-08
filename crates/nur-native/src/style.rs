@@ -167,6 +167,8 @@ pub struct Style {
     pub translate: (Len, Len),
     /// `transform: scale(...)` — element markaziga nisbatan (x, y).
     pub scale: (f32, f32),
+    /// `transform: rotate(...)` — gradusda, soat yo'nalishida.
+    pub rotate: f32,
     pub animation: Option<crate::anim::AnimSpec>,
     pub transitions: Vec<crate::anim::TransSpec>,
 }
@@ -234,6 +236,7 @@ impl Style {
             gradient: None,
             translate: (Len::ZERO, Len::ZERO),
             scale: (1.0, 1.0),
+            rotate: 0.0,
             animation: None,
             transitions: Vec::new(),
         }
@@ -610,7 +613,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "text-overflow" => s.ellipsis = v == "ellipsis",
         "text-decoration" | "text-decoration-line" => s.strike = v.contains("line-through"),
         "text-transform" => s.upper = v == "uppercase",
-        "transform" => (s.translate, s.scale) = transform(v, fs, env),
+        "transform" => (s.translate, s.scale, s.rotate) = transform(v, fs, env),
         "animation" => s.animation = crate::anim::parse_animation(v),
         "transition" => s.transitions = crate::anim::parse_transition(v),
         _ => {}
@@ -619,9 +622,10 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
 
 /// `translate(x, y)`, `translateX/Y()`, `scale(x[, y])`, `scaleX/Y()`; boshqalari
 /// (rotate, skew) e'tiborsiz.
-fn transform(v: &str, fs: f32, env: Env) -> ((Len, Len), (f32, f32)) {
+fn transform(v: &str, fs: f32, env: Env) -> ((Len, Len), (f32, f32), f32) {
     let mut out = (Len::ZERO, Len::ZERO);
     let mut scale = (1.0f32, 1.0f32);
+    let mut rotate = 0.0f32;
     for t in tokens(v) {
         let Some((name, rest)) = t.split_once('(') else {
             continue;
@@ -651,10 +655,27 @@ fn transform(v: &str, fs: f32, env: Env) -> ((Len, Len), (f32, f32)) {
             }
             "scaleX" => scale.0 = num(0).unwrap_or(1.0),
             "scaleY" => scale.1 = num(0).unwrap_or(1.0),
+            "rotate" | "rotateZ" => rotate += angle(rest.trim_end_matches(')').trim()),
             _ => {}
         }
     }
-    (out, scale)
+    (out, scale, rotate)
+}
+
+/// Burchak → gradus: `deg`, `rad`, `turn`, `grad`.
+pub fn angle(v: &str) -> f32 {
+    let num = |s: &str| s.trim().parse::<f32>().unwrap_or(0.0);
+    if let Some(d) = v.strip_suffix("deg") {
+        num(d)
+    } else if let Some(g) = v.strip_suffix("grad") {
+        num(g) * 0.9
+    } else if let Some(r) = v.strip_suffix("rad") {
+        num(r).to_degrees()
+    } else if let Some(t) = v.strip_suffix("turn") {
+        num(t) * 360.0
+    } else {
+        num(v)
+    }
 }
 
 fn number_or_pct(v: &str) -> Option<f32> {

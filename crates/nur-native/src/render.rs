@@ -345,6 +345,9 @@ pub struct Painter<'a> {
     /// Joriy transformatsiya (`scale`): piksel = css · k · s + o.
     pub xf: Xf,
     pub text_stops: Vec<TextStops>,
+    /// Keyingi `paint_stack` chaqiruvida `rotate` e'tiborsiz (yashirin kanvasga
+    /// chizilayotganda).
+    pub no_rotate: bool,
 }
 
 /// Matn maydoni: tugun, matn boshi (CSS px) va belgi chegaralari.
@@ -430,6 +433,16 @@ impl Painter<'_> {
         let before = group.then(|| self.canvas.px.clone());
         // paint_tree o'z shaffofligini ko'paytiradi; guruhda uni bekor qilamiz.
         let inner = if group { opacity / own } else { opacity };
+        // `rotate`: qatlam yashirin kanvaslarda chiziladi, keyin aylantiriladi.
+        let rotate = if std::mem::take(&mut self.no_rotate) {
+            0.0
+        } else {
+            b.style.rotate
+        };
+        if rotate.rem_euclid(360.0).abs() > 0.01 {
+            self.paint_rotated(b, (lx, ly, px, py), clip, opacity, rotate);
+            return;
+        }
         // `scale`: qatlam element markaziga nisbatan kattalashadi/kichrayadi.
         let saved_xf = self.xf;
         let (fx, fy) = b.style.scale;
@@ -456,6 +469,77 @@ impl Painter<'_> {
         }
     }
 
+    fn paint_rotated(
+        &mut self,
+        b: &LBox,
+        (lx, ly, px, py): (f32, f32, f32, f32),
+        clip: Clip,
+        opacity: f32,
+        degrees: f32,
+    ) {
+        let (w, h) = (self.canvas.w, self.canvas.h);
+        let full = self.canvas.full();
+        let mut layers = [
+            Canvas::new(w, h, Color::BLACK),
+            Canvas::new(w, h, Color::WHITE),
+        ];
+        let mut hits = Vec::new();
+        let mut stops = Vec::new();
+        for (i, canvas) in layers.iter_mut().enumerate() {
+            let mut sub = Painter {
+                canvas,
+                fonts: self.fonts,
+                k: self.k,
+                hits: Vec::new(),
+                focus: self.focus,
+                scroll: self.scroll,
+                xf: self.xf,
+                text_stops: Vec::new(),
+                no_rotate: true,
+            };
+            sub.paint_stack(b, lx, ly, px, py, full, opacity);
+            if i == 0 {
+                hits = sub.hits;
+                stops = sub.text_stops;
+            }
+        }
+        // Aylanish markazi — element markazi (piksellarda).
+        let cx = self.dx(px + b.style.translate.0.or0(b.w) + b.w / 2.0);
+        let cy = self.dy(py + b.style.translate.1.or0(b.h) + b.h / 2.0);
+        let rad = degrees.to_radians();
+        self.canvas
+            .composite_rotated(&layers[0], &layers[1], (cx, cy), rad, clip);
+        // Bosish maydonlari: aylantirilgan to'rtburchakni o'rab turuvchi quti.
+        let (sin, cos) = rad.sin_cos();
+        let (ccx, ccy) = (cx / self.k, cy / self.k);
+        for mut hit in hits {
+            let r = hit.rect;
+            let pts = [
+                (r.x, r.y),
+                (r.x + r.w, r.y),
+                (r.x, r.y + r.h),
+                (r.x + r.w, r.y + r.h),
+            ]
+            .map(|(x, y)| {
+                let (dx, dy) = (x - ccx, y - ccy);
+                (ccx + dx * cos - dy * sin, ccy + dx * sin + dy * cos)
+            });
+            let x0 = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+            let y0 = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+            let x1 = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+            let y1 = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+            hit.rect = Rect {
+                x: x0,
+                y: y0,
+                w: x1 - x0,
+                h: y1 - y0,
+            };
+            hit.clip = clip;
+            self.hits.push(hit);
+        }
+        self.text_stops.extend(stops);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn paint_tree<'b>(
         &mut self,
@@ -472,7 +556,10 @@ impl Painter<'_> {
         let s = &b.style;
         // Joylashgan element va shaffof element — alohida qatlam (stacking context).
         if !is_root
-            && (s.position != Position::Static || s.opacity < 0.997 || s.scale != (1.0, 1.0))
+            && (s.position != Position::Static
+                || s.opacity < 0.997
+                || s.scale != (1.0, 1.0)
+                || s.rotate != 0.0)
         {
             let order = layers.len();
             layers.push(Layer {
@@ -932,6 +1019,7 @@ pub fn paint(
         scroll,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
+        no_rotate: false,
     };
     p.paint_root(root, viewport);
     (p.hits, p.text_stops)
@@ -965,6 +1053,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         scroll: &empty,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
+        no_rotate: false,
     };
     let clip = p.canvas.full();
     let Rect { x, y, w, h } = pop.panel;
