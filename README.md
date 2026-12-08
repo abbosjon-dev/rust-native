@@ -546,7 +546,9 @@ F1–F12 va Insert nomlari ham `KeyboardEvent.key` kabi keladi.
 katta xiralik yarim o'lchamda hisoblanib, bilinear kattalashtiriladi.
 `NUR_REDUCED_MOTION=1` — `@media (prefers-reduced-motion: reduce)` qoidalari
 ishlaydi (animatsiya va o'tishlar o'chadi, silliq aylantirish ham). `user-select: none`
-matni sahifa belgilashiga (Ctrl+A, sudrash) kirmaydi.
+matni sahifa belgilashiga (Ctrl+A, sudrash) kirmaydi. `resize: vertical` textarea'ning
+o'ng past burchagida tutqich chiziladi: sudralsa, brauzerdagidek inline `height`
+yoziladi (kursor ↕, fokus o'zgarmaydi).
 
 Animatsiyalar mavzu CSS'idan o'qiladi: `@keyframes` (sahifa, menyu, dialog, pastki
 panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,

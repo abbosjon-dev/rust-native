@@ -990,3 +990,34 @@ fn reduced_motion_disables_animations() {
     h.render();
     assert!(!h.backend.is_animating());
 }
+
+#[test]
+fn textarea_resizes_from_corner() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    add(&h, "Ro'yxat");
+    h.advance(0);
+    assert!(h.click_text("Ro'yxat"));
+    h.settle();
+    let area = b.find_by_tag("textarea").expect("izoh maydoni");
+    let r = b.rect_of(area).expect("ko'rinadi");
+    let (gx, gy) = (r.x + r.w - 4.0, r.y + r.h - 4.0);
+    b.pointer_move(gx, gy);
+    assert_eq!(b.cursor(), nur_native::style::Cursor::NsResize);
+    b.pointer_down(gx, gy);
+    b.pointer_move(gx, gy + 60.0);
+    b.pointer_move(gx, gy + 90.0);
+    b.pointer_up(gx, gy + 90.0);
+    h.render();
+    let r2 = b.rect_of(area).expect("ko'rinadi");
+    assert!((r2.h - r.h - 90.0).abs() < 1.5, "{} → {}", r.h, r2.h);
+    assert_ne!(b.focused(), Some(area), "tutqich fokus bermaydi");
+    shot(&h, "textarea-resized");
+    // Juda kichraytirib bo'lmaydi.
+    let (gx, gy) = (r2.x + r2.w - 4.0, r2.y + r2.h - 4.0);
+    b.pointer_down(gx, gy);
+    b.pointer_move(gx, gy - 500.0);
+    b.pointer_up(gx, gy - 500.0);
+    h.render();
+    assert!(b.rect_of(area).expect("bor").h >= 20.0);
+}

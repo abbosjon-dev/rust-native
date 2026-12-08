@@ -463,6 +463,8 @@ pub struct Painter<'a> {
     pub follow: Option<NodeId>,
     /// Ko'p qatorli maydonlar: tugun, siljish, kontent va ko'rinish balandligi.
     pub text_scroll: Vec<(NodeId, f32, f32, f32)>,
+    /// `resize: vertical` textarea'lar: (tugun, padding+chegara — content-box uchun).
+    pub grips: Vec<(NodeId, f32)>,
     pub frags: Vec<TextFrag>,
     pub paras: usize,
     pub doc_sel: Option<DocSel>,
@@ -478,6 +480,8 @@ pub struct Painted {
     pub text_stops: Vec<TextStops>,
     pub ranges: Vec<(NodeId, f32, f32)>,
     pub text_scroll: Vec<(NodeId, f32, f32, f32)>,
+    /// `resize: vertical` textarea'lar: (tugun, padding+chegara — content-box uchun).
+    pub grips: Vec<(NodeId, f32)>,
     pub frags: Vec<TextFrag>,
 }
 
@@ -641,6 +645,7 @@ impl Painter<'_> {
                 no_rotate: true,
                 follow: self.follow,
                 text_scroll: Vec::new(),
+                grips: Vec::new(),
                 frags: Vec::new(),
                 paras: self.paras,
                 doc_sel: None,
@@ -650,6 +655,7 @@ impl Painter<'_> {
                 hits = sub.hits;
                 stops = sub.text_stops;
                 self.text_scroll.extend(sub.text_scroll);
+                self.grips.extend(sub.grips);
                 self.frags.extend(sub.frags);
                 self.paras = sub.paras;
                 self.ranges.extend(sub.ranges);
@@ -1131,6 +1137,36 @@ impl Painter<'_> {
         let mut selection = None;
         if let Control::Text { rows: 1.., .. } = c {
             self.paint_multiline(b, c, (cx, cy, cw, ch), inner, clip, opacity);
+            if s.resize_y
+                && let Some(node) = b.node
+            {
+                // O'ng past burchakda ikki qiya chiziq (brauzerdagi tutqich).
+                let (ex, ey) = (x + b.w - bw[1] - 3.0, y + b.h - bw[2] - 3.0);
+                let lines: Vec<Vec<Point>> = [9.0, 5.0]
+                    .iter()
+                    .map(|d| {
+                        vec![
+                            point(self.dx(ex - d), self.dy(ey)),
+                            point(self.dx(ex), self.dy(ey - d)),
+                        ]
+                    })
+                    .collect();
+                let color = match c {
+                    Control::Text {
+                        placeholder_color, ..
+                    } => *placeholder_color,
+                    _ => s.color,
+                };
+                let path = stroke(&lines, 1.2 * self.km());
+                self.canvas
+                    .fill_path(&path, color.with_alpha(opacity * 0.8), clip);
+                let extra = if s.box_sizing_border {
+                    0.0
+                } else {
+                    p[0] + p[2] + bw[0] + bw[2]
+                };
+                self.grips.push((node, extra));
+            }
             return;
         }
         let blink_off = matches!(
@@ -1630,6 +1666,7 @@ pub fn paint(
         no_rotate: false,
         follow,
         text_scroll: Vec::new(),
+        grips: Vec::new(),
         frags: Vec::new(),
         paras: 0,
         doc_sel,
@@ -1640,6 +1677,7 @@ pub fn paint(
         text_stops: p.text_stops,
         ranges: p.ranges,
         text_scroll: p.text_scroll,
+        grips: p.grips,
         frags: p.frags,
     }
 }
@@ -1679,6 +1717,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         no_rotate: false,
         follow: None,
         text_scroll: Vec::new(),
+        grips: Vec::new(),
         frags: Vec::new(),
         paras: 0,
         doc_sel: None,
@@ -1930,6 +1969,7 @@ pub fn paint_tooltip(
         no_rotate: false,
         follow: None,
         text_scroll: Vec::new(),
+        grips: Vec::new(),
         frags: Vec::new(),
         paras: 0,
         doc_sel: None,
@@ -2001,6 +2041,7 @@ pub fn paint_calendar(
         no_rotate: false,
         follow: None,
         text_scroll: Vec::new(),
+        grips: Vec::new(),
         frags: Vec::new(),
         paras: 0,
         doc_sel: None,

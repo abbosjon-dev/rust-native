@@ -188,6 +188,10 @@ struct St {
     blink_at: u64,
     blink_drawn: bool,
     ranges: Vec<(NodeId, f32, f32)>,
+    /// `resize: vertical` textarea'lar (tugun, padding+chegara).
+    grips: Vec<(NodeId, f32)>,
+    /// Textarea balandligini sudrash: (tugun, boshlang'ich y, boshlang'ich balandlik, qo'shimcha).
+    resize_drag: Option<(NodeId, f32, f32, f32)>,
     /// Sudralayotgan slayder.
     range_drag: Option<NodeId>,
     /// Belgilash boshlangan nuqta; belgilangan oraliq — `anchor..caret`.
@@ -338,6 +342,8 @@ impl NativeBackend {
                 blink_at: 0,
                 blink_drawn: true,
                 ranges: Vec::new(),
+                grips: Vec::new(),
+                resize_drag: None,
                 range_drag: None,
                 anchor: None,
                 text_drag: false,
@@ -575,6 +581,7 @@ impl NativeBackend {
         st.frags = painted.frags;
         st.text_stops = painted.text_stops;
         st.ranges = painted.ranges;
+        st.grips = painted.grips;
         // Popup egasi ko'rinmay qolsa (sahifa almashdi) — yopiladi.
         if let Some(pop) = &st.popup
             && !hits.iter().any(|h| h.node == pop.select)
@@ -735,6 +742,17 @@ impl NativeBackend {
             self.range_to_x(r, x);
             return;
         }
+        {
+            let mut st = self.st.borrow_mut();
+            if let Some((node, y0, h0, extra)) = st.resize_drag {
+                let h = (h0 + y - y0).max(extra + 20.0) - extra;
+                if let Kind::Element { styles, .. } = &mut st.dom.node_mut(node).kind {
+                    styles.insert("height".into(), format!("{}px", h.round()));
+                }
+                st.dirty = true;
+                return;
+            }
+        }
         // Aylantirish chizig'i: sudrash va ustiga kelish.
         {
             let mut st = self.st.borrow_mut();
@@ -776,6 +794,9 @@ impl NativeBackend {
         let capture = {
             let mut st = self.st.borrow_mut();
             st.cursor = found.map_or(style::Cursor::Default, |h| h.1);
+            if grip_at(&st, x, y).is_some() {
+                st.cursor = style::Cursor::NsResize;
+            }
             if st.cursor == style::Cursor::Default && over_frag(&st.frags, x, y).is_some() {
                 st.cursor = style::Cursor::Text;
             }
@@ -817,6 +838,15 @@ impl NativeBackend {
                     st.dirty = true;
                     st.pressed = None;
                 }
+                return;
+            }
+        }
+        // Textarea burchagidagi tutqich: balandlikni sudrab o'zgartirish.
+        {
+            let mut st = self.st.borrow_mut();
+            if let Some((node, rect, extra)) = grip_at(&st, x, y) {
+                st.resize_drag = Some((node, y, rect.h, extra));
+                st.cursor = style::Cursor::NsResize;
                 return;
             }
         }
@@ -956,6 +986,9 @@ impl NativeBackend {
     }
 
     pub fn pointer_up(&self, x: f32, y: f32) {
+        if self.st.borrow_mut().resize_drag.take().is_some() {
+            return;
+        }
         if self.st.borrow_mut().scrollbar_drag.take().is_some() {
             self.st.borrow_mut().dirty = true;
             return;
@@ -3598,4 +3631,22 @@ pub fn run<V: Widget>(opts: Options, app: impl FnOnce() -> V) -> std::io::Result
 fn step_decimals(v: f64) -> usize {
     let s = format!("{v}");
     s.split_once('.').map_or(0, |(_, f)| f.len().min(10))
+}
+
+/// `(x, y)` textarea'ning o'lcham tutqichi (o'ng past burchak, 14 px) ustidami
+/// (va uni boshqa element yopmaganmi).
+fn grip_at(st: &St, x: f32, y: f32) -> Option<(NodeId, layout::Rect, f32)> {
+    const SIZE: f32 = 14.0;
+    if st.grips.is_empty() {
+        return None;
+    }
+    let (px, py) = ((x * st.k) as i32, (y * st.k) as i32);
+    let top = st.hits.iter().rev().find(|h| {
+        let r = h.rect;
+        let inside = x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+        inside && px >= h.clip.x0 && py >= h.clip.y0 && px < h.clip.x1 && py < h.clip.y1
+    })?;
+    let &(node, extra) = st.grips.iter().find(|g| g.0 == top.node)?;
+    let r = top.rect;
+    (x >= r.x + r.w - SIZE && y >= r.y + r.h - SIZE).then_some((node, r, extra))
 }

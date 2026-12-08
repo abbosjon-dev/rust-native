@@ -195,6 +195,8 @@ pub struct Style {
     pub opacity: f32,
     /// `backdrop-filter: blur(..)` — orqadagi tasvir xiraligi (px).
     pub backdrop_blur: f32,
+    /// `resize: vertical | both` — balandligini sudrab o'zgartirish mumkin.
+    pub resize_y: bool,
     pub overflow_clip: bool,
     pub scroll: bool,
     pub hidden: bool,
@@ -301,6 +303,7 @@ impl Style {
             outline: None,
             opacity: 1.0,
             backdrop_blur: 0.0,
+            resize_y: false,
             overflow_clip: false,
             scroll: false,
             hidden: false,
@@ -693,6 +696,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "opacity" => s.opacity = number_or_pct(v).unwrap_or(1.0),
+        "resize" => s.resize_y = matches!(v, "vertical" | "both" | "block"),
         "backdrop-filter" | "-webkit-backdrop-filter" => {
             s.backdrop_blur = v
                 .trim()
