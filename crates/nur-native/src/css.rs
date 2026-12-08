@@ -161,6 +161,16 @@ struct Rule {
     decls: std::rc::Rc<Vec<Decl>>,
     /// `@container [nom] (shart)` ichidagi qoida: (konteyner nomi, shart).
     container: Option<std::rc::Rc<(Option<String>, String)>>,
+    /// `@scope (ildiz) to (chegara)` ichidagi qoida.
+    scope: Option<std::rc::Rc<Scope>>,
+}
+
+/// `@scope`: ildiz selektorlari va ixtiyoriy pastki chegara.
+struct Scope {
+    root: Vec<Selector>,
+    limit: Vec<Selector>,
+    /// `:scope` o'rniga qo'yiladigan matn (`:is(ildiz)`).
+    root_text: String,
 }
 
 /// `@keyframes` nomi → kalit kadrlar (ulush 0..1 va e'lonlar), ulush bo'yicha tartiblangan.
@@ -180,6 +190,8 @@ pub struct Sheet {
     pseudos: Vec<String>,
     /// Parse paytida joriy `@container` sharti.
     cur_container: Option<std::rc::Rc<(Option<String>, String)>>,
+    /// Parse paytida joriy `@scope`.
+    cur_scope: Option<std::rc::Rc<Scope>>,
     /// Kamida bitta `@container` qoidasi bor.
     containers: bool,
 }
@@ -264,6 +276,13 @@ impl Sheet {
                     self.containers = true;
                     self.parse_rules(body, media, layer);
                     self.cur_container = saved;
+                } else if let Some(q) = at.strip_prefix("scope") {
+                    let saved = self.cur_scope.clone();
+                    if let Some(sc) = scope_prelude(q) {
+                        self.cur_scope = Some(std::rc::Rc::new(sc));
+                    }
+                    self.parse_rules(body, media, layer);
+                    self.cur_scope = saved;
                 } else if let Some(name) = at.strip_prefix("layer") {
                     let name = if name.trim().is_empty() {
                         format!("#anon{}", self.layers.len())
@@ -338,6 +357,14 @@ impl Sheet {
             return;
         }
         for sel in split_top(prelude, b',') {
+            let scoped;
+            let sel = match &self.cur_scope {
+                Some(sc) if sel.contains(":scope") => {
+                    scoped = sel.replace(":scope", &sc.root_text);
+                    scoped.as_str()
+                }
+                _ => sel,
+            };
             let Some(selector) = parse_selector(sel.trim()) else {
                 continue;
             };
@@ -377,6 +404,7 @@ impl Sheet {
                 layer,
                 decls: decls.clone(),
                 container: self.cur_container.clone(),
+                scope: self.cur_scope.clone(),
             });
         }
     }
@@ -416,6 +444,7 @@ impl Sheet {
                     .as_deref()
                     .is_none_or(|c| container_ok(st, id, c))
             })
+            .filter(|r| r.scope.as_deref().is_none_or(|sc| in_scope(st, id, sc)))
             .filter(|r| matches_selector(st, id, &r.selector))
             .collect();
         // Qatlam (keyingisi kuchli, qatlamsiz — eng kuchli), so'ng aniqlik, so'ng tartib.
@@ -483,6 +512,62 @@ fn nest_selector(parent: &str, inner: &str) -> String {
         }
     }
     out.join(", ")
+}
+
+/// `@scope (.a, .b) to (.c)` boshi. Ildizsiz `@scope` — cheklovsiz.
+fn scope_prelude(q: &str) -> Option<Scope> {
+    let q = q.trim();
+    let paren = |s: &str| -> Option<(String, usize)> {
+        let s0 = s.find('(')?;
+        let mut depth = 0;
+        for (i, c) in s.char_indices().skip(s0) {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((s[s0 + 1..i].trim().to_owned(), i + 1));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let (root, end) = paren(q)?;
+    let rest = q[end..].trim_start();
+    let limit = rest
+        .strip_prefix("to")
+        .and_then(paren)
+        .map(|(l, _)| l)
+        .unwrap_or_default();
+    let list = |s: &str| -> Vec<Selector> {
+        split_top(s, b',')
+            .iter()
+            .filter_map(|x| parse_selector(x.trim()))
+            .collect()
+    };
+    let root_sels = list(&root);
+    (!root_sels.is_empty()).then(|| Scope {
+        root: root_sels,
+        limit: list(&limit),
+        root_text: format!(":is({root})"),
+    })
+}
+
+/// Element `@scope` ichidami: o'zi yoki ajdodi ildiz, oradagi hech biri chegara emas.
+fn in_scope(st: &State, id: NodeId, sc: &Scope) -> bool {
+    let mut cur = Some(id);
+    while let Some(n) = cur {
+        if sc.root.iter().any(|s| matches_selector(st, n, s)) {
+            return true;
+        }
+        if sc.limit.iter().any(|s| matches_selector(st, n, s)) {
+            return false;
+        }
+        cur = st.dom.node(n).parent;
+    }
+    false
 }
 
 /// `@container` boshi: ixtiyoriy nom va shart (`card (min-width: 400px)`).

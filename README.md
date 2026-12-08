@@ -659,6 +659,7 @@ Konteyner birliklari: `cqw`/`cqi`, `cqh`/`cqb`, `cqmin`/`cqmax` (eng yaqin konte
 `column-span: all` — ko'p ustunli konteynerda to'liq enli element (ustunlar undan oldin va keyin alohida muvozanatlanadi, `column-rule` bo'laklarda).
 `background-clip: padding-box | content-box` va `background-origin` (shuningdek `background` qisqa yozuvida: birinchi quti — origin, ikkinchisi — clip).
 `border-image: linear-gradient(...) 1` — chegara maydoni gradient bilan (`border-image-source`).
+`@scope (ildiz) to (chegara) { ... }` — qoidalar faqat ildiz ichida (chegara va uning ichidan tashqari); `:scope` — ildizning o'zi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi
