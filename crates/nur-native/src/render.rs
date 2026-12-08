@@ -125,6 +125,7 @@ impl Builder<'_> {
                 })
             }
             "textarea" => Some(self.text_control(id, &style)),
+            "img" => Some(Control::Img(dom.attr(id, "src").and_then(crate::img::load))),
             "select" => {
                 let options: Vec<NodeId> = {
                     let mut all = Vec::new();
@@ -903,6 +904,58 @@ impl Painter<'_> {
         }
     }
 
+    /// Rasm: `object-fit` bo'yicha joylab, qutiga (va yumaloq burchaklarga) kesib.
+    fn paint_img(
+        &mut self,
+        b: &LBox,
+        img: &Rc<crate::png::Image>,
+        (cx, cy, cw, ch): (f32, f32, f32, f32),
+        clip: Clip,
+        opacity: f32,
+    ) {
+        use crate::style::Fit;
+        let s = &b.style;
+        let (nw, nh) = (img.w as f32, img.h as f32);
+        if nw <= 0.0 || nh <= 0.0 || cw <= 0.0 || ch <= 0.0 {
+            return;
+        }
+        let (fit_w, fit_h) = (cw / nw, ch / nh);
+        let (dw, dh) = match s.object_fit {
+            Fit::Fill => (cw, ch),
+            Fit::Contain => (nw * fit_w.min(fit_h), nh * fit_w.min(fit_h)),
+            Fit::Cover => (nw * fit_w.max(fit_h), nh * fit_w.max(fit_h)),
+            Fit::None => (nw, nh),
+            Fit::ScaleDown => {
+                let r = fit_w.min(fit_h).min(1.0);
+                (nw * r, nh * r)
+            }
+        };
+        let (ix, iy) = (cx + (cw - dw) / 2.0, cy + (ch - dh) / 2.0);
+        let (px0, py0) = (self.dx(ix).round(), self.dy(iy).round());
+        let (px1, py1) = (self.dx(ix + dw).round(), self.dy(iy + dh).round());
+        let (bw, bh) = ((px1 - px0).max(1.0) as usize, (py1 - py0).max(1.0) as usize);
+        let bitmap = crate::img::scaled(img, bw, bh);
+        let inner = clip.intersect(self.clip_of(cx, cy, cw, ch));
+        // Yumaloq burchaklar: rasm ham burchakdan chiqmaydi.
+        let saved = self.canvas.clip_mask.clone();
+        if s.radius.iter().any(|r| *r > 0.0) {
+            let bwd = s.border;
+            let r = s.radius.map(|r| (r - bwd[0].max(bwd[3])).max(0.0));
+            let mut p = Path::new();
+            self.rrect(&mut p, cx, cy, cw, ch, r, false);
+            if let Some(m) = crate::raster::rasterize(&p, inner) {
+                let m = match &saved {
+                    Some(outer) => m.intersect(outer),
+                    None => m,
+                };
+                self.canvas.clip_mask = Some(Rc::new(m));
+            }
+        }
+        self.canvas
+            .draw_bitmap(&bitmap, px0 as i32, py0 as i32, opacity, inner);
+        self.canvas.clip_mask = saved;
+    }
+
     fn paint_control(&mut self, b: &LBox, c: &Control, x: f32, y: f32, clip: Clip, opacity: f32) {
         let s = &b.style;
         let p = s.padding.map(|v| v.or0(b.w));
@@ -937,7 +990,11 @@ impl Painter<'_> {
                 self.paint_range(b, (x, y), *fill, track, thumb, clip, opacity);
                 return;
             }
-            Control::Plain => return,
+            Control::Plain | Control::Img(None) => return,
+            Control::Img(Some(img)) => {
+                self.paint_img(b, img, (cx, cy, cw.max(0.0), ch.max(0.0)), clip, opacity);
+                return;
+            }
         };
         let (shift, caret_px) = self.record_stops(b, x);
         let caret_px = caret.and(caret_px).or(caret.map(|_| 0.0));

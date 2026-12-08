@@ -58,6 +58,18 @@ pub enum Control {
     },
     /// Checkbox, slider… — faqat CSS bilan chiziladi.
     Plain,
+    /// `<img>`: ochilgan rasm (o'qib bo'lmasa — `None`, bo'sh joy).
+    Img(Option<std::rc::Rc<crate::png::Image>>),
+}
+
+impl Control {
+    /// Rasmning tabiiy o'lchami (CSS px).
+    pub fn natural(&self) -> Option<(f32, f32)> {
+        match self {
+            Control::Img(Some(i)) => Some((i.w as f32, i.h as f32)),
+            _ => None,
+        }
+    }
 }
 
 pub enum Kind {
@@ -339,6 +351,16 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
         // Brauzerdagi standart kenglik.
         Kind::Control(Control::Range { .. }) => 129.0,
         Kind::Control(Control::Plain) => 0.0,
+        Kind::Control(c @ Control::Img(_)) => match (c.natural(), s.height.resolve_opt(None)) {
+            // Balandlik berilgan — kenglik nisbatdan.
+            (Some((w, h)), Some(sh)) if h > 0.0 => {
+                let (_, iv) = b.insets(0.0);
+                let ch = if s.box_sizing_border { sh - iv } else { sh };
+                ch.max(0.0) * w / h
+            }
+            (Some((w, _)), _) => w,
+            (None, _) => 0.0,
+        },
         Kind::Block => flow(b)
             .map(|c| intrinsic(ctx, c, min) + outer_x(c))
             .fold(0.0, f32::max),
@@ -411,13 +433,24 @@ pub fn layout(
         .max_w
         .resolve_opt(Some(avail_w))
         .map(|v| border_box(v, ih));
+    // Rasm: kenglik berilmasa — tabiiy (yoki balandlikdan nisbat bilan), sig'guncha.
+    let natural_w = match &b.kind {
+        Kind::Control(c @ Control::Img(_)) => c.natural().map(|(nw, nh)| {
+            let by_h = s.height.resolve_opt(cb_h).map(|v| {
+                let ch = if s.box_sizing_border { v - iv } else { v };
+                ch.max(0.0) * nw / nh.max(1.0)
+            });
+            (by_h.unwrap_or(nw) + ih).min(avail_w)
+        }),
+        _ => None,
+    };
     let w = match fixed_w {
         Some(w) => w,
         None => {
             let w = s
                 .width
                 .resolve_opt(Some(avail_w))
-                .map_or(avail_w, |v| border_box(v, ih));
+                .map_or(natural_w.unwrap_or(avail_w), |v| border_box(v, ih));
             clamp(w, min_w, max_w)
         }
     }
@@ -443,6 +476,10 @@ pub fn layout(
             }
             h
         }
+        // Rasm balandligi — kenglikdan nisbat bilan.
+        Kind::Control(c @ Control::Img(_)) => c
+            .natural()
+            .map_or(0.0, |(nw, nh)| content_w * nh / nw.max(1.0)),
         Kind::Control(_) => s.line_height,
         Kind::Block => layout_block(ctx, b, content_w, content_h_def, ox, oy),
         Kind::Flex => {

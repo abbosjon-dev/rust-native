@@ -5,7 +5,7 @@
 //! | Guruh | Widgetlar |
 //! |---|---|
 //! | Joylashuv | [`Column`], [`Row`], [`Wrap`], [`Center`], [`Padding`], [`SizedBox`], [`Expanded`], [`Spacer`], [`Container`], [`ConstrainedBox`] |
-//! | Matn va belgi | [`Text`], [`Icon`], [`Icons`] |
+//! | Matn va belgi | [`Text`], [`Icon`], [`Icons`], [`Image`] |
 //! | Tugmalar | [`FilledButton`], [`TonalButton`], [`OutlinedButton`], [`TextButton`], [`IconButton`], [`FloatingActionButton`] |
 //! | Kiritish | [`TextField`], [`Checkbox`], [`Switch`], [`SegmentedButton`], [`DropdownButton`], [`Slider`] |
 //! | Material | [`Scaffold`], [`AppBar`], [`Card`], [`ListTile`], [`Divider`], [`Chip`], [`LinearProgress`] |
@@ -32,6 +32,7 @@ mod dialog;
 mod dynamic;
 mod file;
 mod icon;
+mod image;
 mod input;
 mod layout;
 mod material;
@@ -56,6 +57,7 @@ pub use dialog::{
 pub use dynamic::{ListView, Show};
 pub use file::{FilePicker, PickedFile};
 pub use icon::{Icon, IconData, Icons, IntoIcon};
+pub use image::{BoxFit, Image};
 pub use input::{Checkbox, SegmentedButton, Switch, TextField};
 pub use layout::{
     Center, Column, ConstrainedBox, Container, Expanded, Padding, Row, SizedBox, Spacer, Wrap,

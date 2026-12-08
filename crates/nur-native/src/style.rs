@@ -11,6 +11,17 @@ use std::rc::Rc;
 use crate::css::{Decl, split_top};
 use crate::raster::Color;
 
+/// Rasmning qutiga joylashishi (`object-fit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Fit {
+    #[default]
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown,
+}
+
 /// Sichqoncha kursori shakli (`cursor`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Cursor {
@@ -185,6 +196,7 @@ pub struct Style {
     pub pointer_events: bool,
     /// Meros qilinadi.
     pub cursor: Cursor,
+    pub object_fit: Fit,
     pub box_sizing_border: bool,
     // ── Meros qilinadiganlar ──
     pub color: Color,
@@ -281,6 +293,7 @@ impl Style {
             hidden: false,
             pointer_events: true,
             cursor: Cursor::Auto,
+            object_fit: Fit::Fill,
             box_sizing_border: true,
             color: Color::BLACK,
             font_size: 16.0,
@@ -653,6 +666,15 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "visibility" => s.visible = v != "hidden",
         "pointer-events" => s.pointer_events = v != "none",
         "cursor" => s.cursor = Cursor::parse(v),
+        "object-fit" => {
+            s.object_fit = match v {
+                "contain" => Fit::Contain,
+                "cover" => Fit::Cover,
+                "none" => Fit::None,
+                "scale-down" => Fit::ScaleDown,
+                _ => Fit::Fill,
+            }
+        }
         "box-sizing" => s.box_sizing_border = v == "border-box",
         "color" => {
             if let Some(c) = parse_color(v, parent.color) {
@@ -1233,7 +1255,7 @@ fn parse_image(v: &str) -> Option<Image> {
     })
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

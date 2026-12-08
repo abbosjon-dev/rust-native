@@ -445,6 +445,7 @@ crates/nur-native/src/
 ├── font.rs     TrueType o'quvchi (cmap 4/12, glyf, composite, .ttc), rangli emoji
 │               (CBLC/CBDT), zaxira shriftlar, glif keshi
 ├── gsub.rs     OpenType GSUB (1/2/4/5/6/7-turlar): emoji ketma-ketliklarini birlashtirish
+├── img.rs      rasmlar: fayl va data: URL manbalari, base64, o'lcham keshi
 ├── bidi.rs     o'ngdan chapga matn: Unicode bidi (W/N0/N/I qoidalari, L2), arab harf shakllari
 ├── anim.rs     @keyframes va transition: vaqt funksiyalari, oraliq qiymatlar
 ├── raster.rs   anti-aliasing'li rasterizator: path, egri chiziqlar, stroke,
@@ -482,6 +483,14 @@ Ma'lumotlar `~/.local/share/nur/<ilova>/` da, yuklab olingan fayllar `~/Download
 
 `Headless` — oynasiz rejim: sinovlarda haqiqiy layout va chizish bilan bosish,
 yozish va skrinshot (`NUR_SHOTS=papka cargo test -p vazifa-native`).
+
+Rasmlar: `Image::new("rasm.png")` (web'da `<img>`) — fayl yo'li yoki `data:` URL.
+PNG o'zimizning o'quvchimiz bilan ochiladi (8/16 bit, palitra, kulrang, shaffoflik,
+Adam7 interlace); tabiiy o'lcham va nisbat, `BoxFit` (`object-fit`: fill, contain,
+cover, none, scale-down), yumaloq burchaklar; kattalashtirish — bilinear,
+kichraytirish — o'rtacha. JPEG hozircha yo'q.
+
+![](docs/native-image.png)
 
 Sichqoncha kursori CSS `cursor` dan: tugmalarda qo'l, matn maydonlarida I-kursor,
 `grab`/`grabbing`, `not-allowed`, `*-resize`. X11'da — serverning `cursor` shrifti,

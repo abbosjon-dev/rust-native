@@ -334,6 +334,9 @@ impl Bitmap {
     /// katta emoji kichik o'lchamda ham silliq chiqadi).
     pub fn scaled(sw: usize, sh: usize, rgba: &[u8], dw: usize, dh: usize) -> Bitmap {
         let (dw, dh) = (dw.max(1), dh.max(1));
+        if (dw > sw || dh > sh) && sw > 0 && sh > 0 {
+            return Self::bilinear(sw, sh, rgba, dw, dh);
+        }
         let (fx, fy) = (sw as f32 / dw as f32, sh as f32 / dh as f32);
         let mut px = Vec::with_capacity(dw * dh);
         for y in 0..dh {
@@ -362,6 +365,48 @@ impl Bitmap {
                 }
                 let t = if total > 0.0 { 1.0 / total } else { 0.0 };
                 px.push(acc.map(|v| (v * t).round().clamp(0.0, 255.0) as u8));
+            }
+        }
+        Bitmap {
+            x: 0,
+            y: 0,
+            w: dw,
+            h: dh,
+            px,
+        }
+    }
+
+    /// Kattalashtirish: bilinear (oldindan ko'paytirilgan alfa bilan — chetlarda
+    /// qora hoshiya chiqmaydi).
+    fn bilinear(sw: usize, sh: usize, rgba: &[u8], dw: usize, dh: usize) -> Bitmap {
+        let at = |x: usize, y: usize| {
+            let i = (y * sw + x) * 4;
+            let a = f32::from(rgba[i + 3]) / 255.0;
+            [
+                f32::from(rgba[i]) * a,
+                f32::from(rgba[i + 1]) * a,
+                f32::from(rgba[i + 2]) * a,
+                a * 255.0,
+            ]
+        };
+        let mut px = Vec::with_capacity(dw * dh);
+        for y in 0..dh {
+            let fy = ((y as f32 + 0.5) * sh as f32 / dh as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
+            let (y0, ty) = (fy.floor() as usize, fy.fract());
+            let y1 = (y0 + 1).min(sh - 1);
+            for x in 0..dw {
+                let fx =
+                    ((x as f32 + 0.5) * sw as f32 / dw as f32 - 0.5).clamp(0.0, (sw - 1) as f32);
+                let (x0, tx) = (fx.floor() as usize, fx.fract());
+                let x1 = (x0 + 1).min(sw - 1);
+                let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+                let mut out = [0u8; 4];
+                for k in 0..4 {
+                    let top = a[k] + (b[k] - a[k]) * tx;
+                    let bot = c[k] + (d[k] - c[k]) * tx;
+                    out[k] = (top + (bot - top) * ty).round().clamp(0.0, 255.0) as u8;
+                }
+                px.push(out);
             }
         }
         Bitmap {

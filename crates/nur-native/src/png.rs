@@ -9,13 +9,22 @@
 //! barcha filtrlar, RGBA/RGB/kulrang/palitra (`tRNS` shaffofligi bilan).
 
 pub fn encode(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity((w * 3 + 1) * h);
-    for row in rgb.chunks(w * 3) {
+    encode_with(w, h, rgb, 3)
+}
+
+/// Shaffoflik bilan (RGBA).
+pub fn encode_rgba(w: usize, h: usize, rgba: &[u8]) -> Vec<u8> {
+    encode_with(w, h, rgba, 4)
+}
+
+fn encode_with(w: usize, h: usize, data: &[u8], n: usize) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((w * n + 1) * h);
+    for row in data.chunks(w * n) {
         // "Sub" filtri: har bir bayt — chapdagi piksel bilan farqi. Tekis joylar nolga aylanadi.
         raw.push(1);
         for (i, &b) in row.iter().enumerate() {
-            raw.push(if i >= 3 {
-                b.wrapping_sub(row[i - 3])
+            raw.push(if i >= n {
+                b.wrapping_sub(row[i - n])
             } else {
                 b
             });
@@ -25,7 +34,7 @@ pub fn encode(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     let mut ihdr = Vec::new();
     ihdr.extend_from_slice(&(w as u32).to_be_bytes());
     ihdr.extend_from_slice(&(h as u32).to_be_bytes());
-    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    ihdr.extend_from_slice(&[8, if n == 4 { 6 } else { 2 }, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
     chunk(&mut out, b"IDAT", &zlib(&raw));
     chunk(&mut out, b"IEND", &[]);
@@ -385,7 +394,7 @@ pub fn decode(png: &[u8]) -> Option<Image> {
         return None;
     }
     let mut at = 8;
-    let (mut w, mut h, mut depth, mut color) = (0usize, 0usize, 0u8, 0u8);
+    let (mut w, mut h, mut depth, mut color, mut interlace) = (0usize, 0usize, 0u8, 0u8, 0u8);
     let mut palette: Vec<[u8; 4]> = Vec::new();
     let mut trns: Vec<u8> = Vec::new();
     let mut idat = Vec::new();
@@ -399,9 +408,7 @@ pub fn decode(png: &[u8]) -> Option<Image> {
                 h = u32::from_be_bytes(body.get(4..8)?.try_into().ok()?) as usize;
                 depth = *body.get(8)?;
                 color = *body.get(9)?;
-                if *body.get(12)? != 0 {
-                    return None; // interlace
-                }
+                interlace = *body.get(12)?;
             }
             b"PLTE" => {
                 palette = body
@@ -416,7 +423,7 @@ pub fn decode(png: &[u8]) -> Option<Image> {
         }
         at += 12 + len;
     }
-    if w == 0 || h == 0 || w * h > 1 << 26 {
+    if w == 0 || h == 0 || w * h > 1 << 26 || interlace > 1 {
         return None;
     }
     for (p, &a) in palette.iter_mut().zip(&trns) {
@@ -429,17 +436,57 @@ pub fn decode(png: &[u8]) -> Option<Image> {
         6 => 4,
         _ => return None,
     };
-    if depth != 8 && !(color == 3 && matches!(depth, 1 | 2 | 4)) {
+    let ok_depth = match color {
+        3 => matches!(depth, 1 | 2 | 4 | 8),
+        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
+        _ => matches!(depth, 8 | 16),
+    };
+    if !ok_depth {
         return None;
     }
     let bits_pp = channels * depth as usize;
-    let stride = (w * bits_pp).div_ceil(8);
     let bpp = bits_pp.div_ceil(8);
     let raw = inflate_zlib(&idat)?;
-    if raw.len() < (stride + 1) * h {
-        return None;
+    // Adam7: 7 ta o'tish (x0, y0, dx, dy); interlace'siz — bitta o'tish.
+    let passes: &[(usize, usize, usize, usize)] = if interlace == 1 {
+        &[
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ]
+    } else {
+        &[(0, 0, 1, 1)]
+    };
+    let mut rgba = vec![0u8; w * h * 4];
+    let mut pos = 0;
+    for &(x0, y0, dx, dy) in passes {
+        let pw = (w + dx - 1 - x0) / dx;
+        let ph = (h + dy - 1 - y0) / dy;
+        if x0 >= w || y0 >= h || pw == 0 || ph == 0 {
+            continue;
+        }
+        let stride = (pw * bits_pp).div_ceil(8);
+        let len = (stride + 1) * ph;
+        let rows = unfilter(raw.get(pos..pos + len)?, stride, ph, bpp)?;
+        pos += len;
+        for py in 0..ph {
+            let row = &rows[py * stride..(py + 1) * stride];
+            for px in 0..pw {
+                let p = pixel(row, px, color, depth, channels, &palette, &trns);
+                let at = ((y0 + py * dy) * w + x0 + px * dx) * 4;
+                rgba[at..at + 4].copy_from_slice(&p);
+            }
+        }
     }
-    // Filtrlarni ochish.
+    Some(Image { w, h, rgba })
+}
+
+/// Qator filtrlarini ochadi: `raw` — har qator oldida filtr bayti.
+fn unfilter(raw: &[u8], stride: usize, h: usize, bpp: usize) -> Option<Vec<u8>> {
     let mut rows = vec![0u8; stride * h];
     for y in 0..h {
         let filter = raw[y * (stride + 1)];
@@ -484,35 +531,59 @@ pub fn decode(png: &[u8]) -> Option<Image> {
             cur[i] = src[i].wrapping_add(pred);
         }
     }
-    let mut rgba = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        let row = &rows[y * stride..(y + 1) * stride];
-        for x in 0..w {
-            let px = match color {
-                6 => [row[x * 4], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]],
-                2 => {
-                    let (r, g, b) = (row[x * 3], row[x * 3 + 1], row[x * 3 + 2]);
-                    let transparent = trns.len() >= 6 && [trns[1], trns[3], trns[5]] == [r, g, b];
-                    [r, g, b, if transparent { 0 } else { 255 }]
-                }
-                4 => [row[x * 2], row[x * 2], row[x * 2], row[x * 2 + 1]],
-                0 => {
-                    let v = row[x];
-                    let transparent = trns.len() >= 2 && trns[1] == v;
-                    [v, v, v, if transparent { 0 } else { 255 }]
-                }
-                _ => {
-                    let per = 8 / depth as usize;
-                    let byte = row[x / per];
-                    let shift = 8 - depth as usize * (x % per + 1);
-                    let idx = (byte >> shift) & ((1u16 << depth) - 1) as u8;
-                    palette.get(idx as usize).copied().unwrap_or([0, 0, 0, 0])
-                }
-            };
-            rgba.extend_from_slice(&px);
+    Some(rows)
+}
+
+/// `x`-pikselning RGBA qiymati (16 bit — yuqori bayt, 1/2/4 bit kulrang — 0..255 ga).
+fn pixel(
+    row: &[u8],
+    x: usize,
+    color: u8,
+    depth: u8,
+    channels: usize,
+    palette: &[[u8; 4]],
+    trns: &[u8],
+) -> [u8; 4] {
+    let d = depth as usize;
+    // `k`-kanal: xom qiymat (16 bitda — to'liq) va 8 bitli ko'rinishi.
+    let sample = |k: usize| -> (u16, u8) {
+        let i = x * channels + k;
+        match d {
+            16 => {
+                let v = u16::from_be_bytes([row[i * 2], row[i * 2 + 1]]);
+                (v, (v >> 8) as u8)
+            }
+            8 => (u16::from(row[i]), row[i]),
+            _ => {
+                let per = 8 / d;
+                let shift = 8 - d * (i % per + 1);
+                let v = (row[i / per] >> shift) & ((1u16 << d) - 1) as u8;
+                (u16::from(v), (u16::from(v) * 255 / ((1u16 << d) - 1)) as u8)
+            }
         }
+    };
+    let key = |k: usize| u16::from_be_bytes([trns[2 * k], trns[2 * k + 1]]);
+    match color {
+        6 => [sample(0).1, sample(1).1, sample(2).1, sample(3).1],
+        4 => {
+            let v = sample(0).1;
+            [v, v, v, sample(1).1]
+        }
+        2 => {
+            let (r, g, b) = (sample(0), sample(1), sample(2));
+            let transparent = trns.len() >= 6 && [key(0), key(1), key(2)] == [r.0, g.0, b.0];
+            [r.1, g.1, b.1, if transparent { 0 } else { 255 }]
+        }
+        0 => {
+            let v = sample(0);
+            let transparent = trns.len() >= 2 && key(0) == v.0;
+            [v.1, v.1, v.1, if transparent { 0 } else { 255 }]
+        }
+        _ => palette
+            .get(sample(0).0 as usize)
+            .copied()
+            .unwrap_or([0, 0, 0, 0]),
     }
-    Some(Image { w, h, rgba })
 }
 
 #[cfg(test)]
@@ -567,5 +638,37 @@ mod tests {
         let rgb = vec![200u8; 300 * 200 * 3];
         let png = encode(300, 200, &rgb);
         assert!(png.len() < 3000, "{}", png.len());
+    }
+}
+
+#[cfg(test)]
+mod fixture_tests {
+    /// ImageMagick yasagan fayllar; kutilgan piksellar — Pillow'dan (8 bitli RGBA).
+    #[test]
+    fn interlaced_16bit_palette_and_gray() {
+        let cases: [(&[u8], &[u8], usize); 3] = [
+            (
+                include_bytes!("../tests/fixtures/i16.png"),
+                include_bytes!("../tests/fixtures/i16.rgba"),
+                1,
+            ),
+            (
+                include_bytes!("../tests/fixtures/ipal.png"),
+                include_bytes!("../tests/fixtures/ipal.rgba"),
+                0,
+            ),
+            (
+                include_bytes!("../tests/fixtures/g2.png"),
+                include_bytes!("../tests/fixtures/g2.rgba"),
+                0,
+            ),
+        ];
+        for (png, want, tolerance) in cases {
+            let img = super::decode(png).expect("o'qildi");
+            assert_eq!(img.rgba.len(), want.len());
+            for (i, (a, b)) in img.rgba.iter().zip(want).enumerate() {
+                assert!(a.abs_diff(*b) as usize <= tolerance, "bayt {i}: {a} ≠ {b}");
+            }
+        }
     }
 }

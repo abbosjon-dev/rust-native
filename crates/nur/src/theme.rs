@@ -190,6 +190,7 @@ nur-r{display:contents}
 .nur-text--strike{text-decoration:line-through;text-decoration-thickness:1.5px;color:var(--nur-muted)}
 .nur-text--ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
+.nur-image{display:block;flex-shrink:0;max-width:100%}
 .nur-icon{display:inline-block;flex-shrink:0;width:20px;height:20px;background:currentColor;-webkit-mask:var(--nur-i) center/contain no-repeat;mask:var(--nur-i) center/contain no-repeat}
 
 .nur-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 20px;border:1px solid transparent;border-radius:999px;background:transparent;color:var(--nur-primary);font:inherit;font-size:.875rem;font-weight:650;letter-spacing:.01em;line-height:1;white-space:nowrap;cursor:pointer;user-select:none;-webkit-user-select:none;transition:background-color .2s,box-shadow .2s,filter .2s,transform .08s}

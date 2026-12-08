@@ -25,6 +25,7 @@ pub mod deco;
 pub mod dom;
 pub mod font;
 pub mod gsub;
+pub mod img;
 pub mod layout;
 pub mod png;
 pub mod raster;
