@@ -471,8 +471,11 @@ panel, snackbar kirishi) va `transition` (fon/matn/chegara rangi, shaffoflik,
 brauzerdagidek guruhga qo'llanadi. Animatsiya paytida oyna ~60 kadr/s ga intiladi;
 xiralashgan soyalar keshlanadi.
 
-**Hozircha yo'q** (prototip): `transform: scale/rotate`; `::before`/`::after`;
-slayder tutqichi;
+`::before`/`::after` (`content` bilan) va `transform: translate/scale` ham ishlaydi:
+masalan, faol yorliq ostidagi chiziq `scaleX` bilan o'sib chiqadi, tugma bosilganda
+biroz kichrayadi.
+
+**Hozircha yo'q** (prototip): `rotate`/`skew`; slayder tutqichi;
 murakkab matn (RTL, ligatura, emoji); faqat X11 (Wayland — XWayland orqali);
 har kadrda to'liq qayta uslub va layout (ular ~1 ms, asosiy vaqt — chizish).
 

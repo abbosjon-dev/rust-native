@@ -206,6 +206,8 @@ struct Vals {
     opacity: f32,
     tx: Len,
     ty: Len,
+    sx: f32,
+    sy: f32,
     bg: Color,
     color: Color,
     border: Color,
@@ -230,6 +232,8 @@ impl Vals {
             opacity: s.opacity,
             tx: s.translate.0,
             ty: s.translate.1,
+            sx: s.scale.0,
+            sy: s.scale.1,
             bg: s.bg,
             color: s.color,
             border: s.border_color,
@@ -241,6 +245,7 @@ impl Vals {
     fn write(&self, s: &mut Style) {
         s.opacity = self.opacity;
         s.translate = (self.tx, self.ty);
+        s.scale = (self.sx, self.sy);
         s.bg = self.bg;
         s.color = self.color;
         s.border_color = self.border;
@@ -251,7 +256,7 @@ impl Vals {
     fn same(&self, o: &Vals, i: usize) -> bool {
         match i {
             OPACITY => self.opacity == o.opacity,
-            TRANSFORM => self.tx == o.tx && self.ty == o.ty,
+            TRANSFORM => self.tx == o.tx && self.ty == o.ty && self.sx == o.sx && self.sy == o.sy,
             BG => self.bg == o.bg,
             COLOR => self.color == o.color,
             BORDER => self.border == o.border,
@@ -267,6 +272,8 @@ impl Vals {
             TRANSFORM => {
                 self.tx = lerp_len(a.tx, b.tx, t);
                 self.ty = lerp_len(a.ty, b.ty, t);
+                self.sx = a.sx + (b.sx - a.sx) * t;
+                self.sy = a.sy + (b.sy - a.sy) * t;
             }
             BG => self.bg = a.bg.mix(b.bg, t),
             COLOR => self.color = a.color.mix(b.color, t),

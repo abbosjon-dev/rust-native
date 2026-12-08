@@ -153,7 +153,10 @@ impl Sheet {
                 let Some(selector) = parse_selector(sel.trim()) else {
                     continue;
                 };
-                if matches!(selector.pseudo_element.as_deref(), Some(p) if p != "placeholder") {
+                if matches!(
+                    selector.pseudo_element.as_deref(),
+                    Some(p) if !matches!(p, "placeholder" | "before" | "after")
+                ) {
                     continue;
                 }
                 let idx = self.rules.len();
@@ -433,6 +436,11 @@ fn parse_selector(s: &str) -> Option<Selector> {
                 let e = ident_end(b, i + 1);
                 let name = &s[i + 1..e];
                 i = e;
+                // Eski yozuv: `:before`, `:after` — psevdo-element.
+                if matches!(name, "before" | "after") {
+                    pseudo_element = Some(name.to_owned());
+                    continue;
+                }
                 let mut arg = "";
                 if b.get(i) == Some(&b'(') {
                     let close = find_unquoted(s, i + 1, b')')?;

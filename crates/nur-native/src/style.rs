@@ -165,6 +165,8 @@ pub struct Style {
     pub gradient: Option<(f32, Color, Color)>,
     /// `transform: translate(...)` — foizlar elementning o'z o'lchamidan.
     pub translate: (Len, Len),
+    /// `transform: scale(...)` — element markaziga nisbatan (x, y).
+    pub scale: (f32, f32),
     pub animation: Option<crate::anim::AnimSpec>,
     pub transitions: Vec<crate::anim::TransSpec>,
 }
@@ -231,6 +233,7 @@ impl Style {
             place_items: None,
             gradient: None,
             translate: (Len::ZERO, Len::ZERO),
+            scale: (1.0, 1.0),
             animation: None,
             transitions: Vec::new(),
         }
@@ -607,16 +610,18 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "text-overflow" => s.ellipsis = v == "ellipsis",
         "text-decoration" | "text-decoration-line" => s.strike = v.contains("line-through"),
         "text-transform" => s.upper = v == "uppercase",
-        "transform" => s.translate = translate(v, fs, env),
+        "transform" => (s.translate, s.scale) = transform(v, fs, env),
         "animation" => s.animation = crate::anim::parse_animation(v),
         "transition" => s.transitions = crate::anim::parse_transition(v),
         _ => {}
     }
 }
 
-/// `translate(x, y)`, `translateX()`, `translateY()`; boshqa transformlar e'tiborsiz.
-fn translate(v: &str, fs: f32, env: Env) -> (Len, Len) {
+/// `translate(x, y)`, `translateX/Y()`, `scale(x[, y])`, `scaleX/Y()`; boshqalari
+/// (rotate, skew) e'tiborsiz.
+fn transform(v: &str, fs: f32, env: Env) -> ((Len, Len), (f32, f32)) {
     let mut out = (Len::ZERO, Len::ZERO);
+    let mut scale = (1.0f32, 1.0f32);
     for t in tokens(v) {
         let Some((name, rest)) = t.split_once('(') else {
             continue;
@@ -631,14 +636,25 @@ fn translate(v: &str, fs: f32, env: Env) -> (Len, Len) {
                 .filter(|l| !l.is_auto())
                 .unwrap_or(Len::ZERO)
         };
+        let num = |i: usize| {
+            split_top(rest.trim_end_matches(')'), b',')
+                .get(i)
+                .and_then(|a| number_or_pct(a.trim()))
+        };
         match name {
             "translate" => out = (get(0), get(1)),
             "translateX" => out.0 = get(0),
             "translateY" => out.1 = get(0),
+            "scale" => {
+                let x = num(0).unwrap_or(1.0);
+                scale = (x, num(1).unwrap_or(x));
+            }
+            "scaleX" => scale.0 = num(0).unwrap_or(1.0),
+            "scaleY" => scale.1 = num(0).unwrap_or(1.0),
             _ => {}
         }
     }
-    out
+    (out, scale)
 }
 
 fn number_or_pct(v: &str) -> Option<f32> {

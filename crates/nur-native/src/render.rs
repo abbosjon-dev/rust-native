@@ -174,8 +174,48 @@ impl Builder<'_> {
     }
 
     /// Bolalarning "elementlari": qutilar va matn bo'laklari (contents ochilgan).
+    /// `::before` / `::after`: `content` bo'lsa — qo'shimcha quti yoki matn.
+    fn pseudo(&self, id: NodeId, which: &str, parent: &Rc<Style>) -> Option<Item> {
+        let decls = self.sheet.matching(self.state, id, Some(which));
+        let content = decls.iter().rev().find(|d| d.name == "content")?;
+        let content = content.value.trim();
+        if matches!(content, "none" | "normal") {
+            return None;
+        }
+        let text = content.trim_matches(|c| c == '"' || c == '\'').to_owned();
+        let mut style = compute("span", &decls, &[], parent, self.env);
+        if style.display == Display::None {
+            return None;
+        }
+        if let Some(anim) = self.anim {
+            // Psevdo-elementning DOM tuguni yo'q — animatsiya uchun barqaror kalit.
+            let key = NodeId(0x8000_0000 | (id.0 << 1) | u32::from(which == "after"));
+            anim.borrow_mut()
+                .apply(key, &mut style, &self.sheet.keyframes, self.env);
+        }
+        let style = Rc::new(style);
+        if style.display == Display::Inline {
+            return (!text.is_empty()).then(|| Item::Text(Run { text, style }));
+        }
+        let mut b = LBox::new(None, style.clone(), kind_for(&style));
+        if !text.is_empty() {
+            b.children.push(LBox::new(
+                None,
+                Rc::new(anonymous(&style)),
+                Kind::Para {
+                    runs: vec![Run {
+                        text,
+                        style: style.clone(),
+                    }],
+                    lines: Vec::new(),
+                },
+            ));
+        }
+        Some(Item::Box(b))
+    }
+
     fn items(&self, id: NodeId, style: &Rc<Style>) -> Vec<Item> {
-        let mut out = Vec::new();
+        let mut out: Vec<Item> = self.pseudo(id, "before", style).into_iter().collect();
         for &c in &self.dom.node(id).children {
             if let Some(t) = self.dom.text(c) {
                 let text = if style.upper {
@@ -191,6 +231,7 @@ impl Builder<'_> {
                 out.extend(self.element(c, style));
             }
         }
+        out.extend(self.pseudo(id, "after", style));
         out
     }
 
@@ -294,6 +335,26 @@ pub struct Painter<'a> {
     pub hits: Vec<Hit>,
     pub focus: Option<NodeId>,
     pub scroll: &'a HashMap<NodeId, f32>,
+    /// Joriy transformatsiya (`scale`): piksel = css · k · s + o.
+    pub xf: Xf,
+}
+
+/// Masshtab + siljish (piksellarda).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Xf {
+    pub sx: f32,
+    pub sy: f32,
+    pub ox: f32,
+    pub oy: f32,
+}
+
+impl Xf {
+    pub const IDENTITY: Xf = Xf {
+        sx: 1.0,
+        sy: 1.0,
+        ox: 0.0,
+        oy: 0.0,
+    };
 }
 
 struct Layer<'b> {
@@ -309,13 +370,26 @@ struct Layer<'b> {
 }
 
 impl Painter<'_> {
+    /// CSS x → piksel x (transformatsiya bilan).
+    fn dx(&self, x: f32) -> f32 {
+        x * self.k * self.xf.sx + self.xf.ox
+    }
+
+    fn dy(&self, y: f32) -> f32 {
+        y * self.k * self.xf.sy + self.xf.oy
+    }
+
+    /// Uzunliklar uchun (radius, chiziq qalinligi, shrift): kichik masshtab.
+    fn km(&self) -> f32 {
+        self.k * self.xf.sx.min(self.xf.sy)
+    }
+
     fn clip_of(&self, x: f32, y: f32, w: f32, h: f32) -> Clip {
-        let k = self.k;
         Clip {
-            x0: (x * k).floor() as i32,
-            y0: (y * k).floor() as i32,
-            x1: ((x + w) * k).ceil() as i32,
-            y1: ((y + h) * k).ceil() as i32,
+            x0: self.dx(x).floor() as i32,
+            y0: self.dy(y).floor() as i32,
+            x1: self.dx(x + w).ceil() as i32,
+            y1: self.dy(y + h).ceil() as i32,
         }
     }
 
@@ -345,12 +419,27 @@ impl Painter<'_> {
         let before = group.then(|| self.canvas.px.clone());
         // paint_tree o'z shaffofligini ko'paytiradi; guruhda uni bekor qilamiz.
         let inner = if group { opacity / own } else { opacity };
+        // `scale`: qatlam element markaziga nisbatan kattalashadi/kichrayadi.
+        let saved_xf = self.xf;
+        let (fx, fy) = b.style.scale;
+        if (fx, fy) != (1.0, 1.0) {
+            let cx = px + b.style.translate.0.or0(b.w) + b.w / 2.0;
+            let cy = py + b.style.translate.1.or0(b.h) + b.h / 2.0;
+            let old = self.xf;
+            self.xf = Xf {
+                sx: old.sx * fx,
+                sy: old.sy * fy,
+                ox: old.ox + cx * self.k * old.sx * (1.0 - fx),
+                oy: old.oy + cy * self.k * old.sy * (1.0 - fy),
+            };
+        }
         let mut layers = Vec::new();
         self.paint_tree(b, lx, ly, px, py, clip, inner, &mut layers, true);
         layers.sort_by_key(|l| (l.z, l.order));
         for l in layers {
             self.paint_stack(l.b, l.lx, l.ly, l.px, l.py, l.clip, l.opacity);
         }
+        self.xf = saved_xf;
         if let Some(before) = before {
             self.canvas.blend_with(&before, own, clip);
         }
@@ -371,7 +460,9 @@ impl Painter<'_> {
     ) {
         let s = &b.style;
         // Joylashgan element va shaffof element — alohida qatlam (stacking context).
-        if !is_root && (s.position != Position::Static || s.opacity < 0.997) {
+        if !is_root
+            && (s.position != Position::Static || s.opacity < 0.997 || s.scale != (1.0, 1.0))
+        {
             let order = layers.len();
             layers.push(Layer {
                 z: if s.position == Position::Static {
@@ -402,10 +493,10 @@ impl Painter<'_> {
             self.hits.push(Hit {
                 node,
                 rect: Rect {
-                    x: px,
-                    y: py,
-                    w: b.w,
-                    h: b.h,
+                    x: self.dx(px) / self.k,
+                    y: self.dy(py) / self.k,
+                    w: b.w * self.xf.sx,
+                    h: b.h * self.xf.sy,
                 },
                 clip,
                 scroll: s.scroll && b.content_bottom > b.h + 0.5,
@@ -499,8 +590,15 @@ impl Painter<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn rrect(&self, p: &mut Path, x: f32, y: f32, w: f32, h: f32, r: [f32; 4], ccw: bool) {
-        let k = self.k;
-        p.rounded_rect(x * k, y * k, w * k, h * k, r.map(|v| v * k), ccw);
+        let (kx, ky, km) = (self.k * self.xf.sx, self.k * self.xf.sy, self.km());
+        p.rounded_rect(
+            self.dx(x),
+            self.dy(y),
+            w * kx,
+            h * ky,
+            r.map(|v| v * km),
+            ccw,
+        );
     }
 
     fn paint_box(&mut self, b: &LBox, x: f32, y: f32, clip: Clip, opacity: f32) {
@@ -519,7 +617,17 @@ impl Painter<'_> {
                 self.canvas.fill_path(&p, color, clip);
                 continue;
             }
-            let mask = shadow_mask(sx * self.k, sy * self.k, sw, shh, r, sh.blur, self.k);
+            let (fx, fy) = (self.xf.sx, self.xf.sy);
+            let m = fx.min(fy);
+            let mask = shadow_mask(
+                self.dx(sx),
+                self.dy(sy),
+                sw * fx,
+                shh * fy,
+                r.map(|v| v * m),
+                sh.blur * m,
+                self.k,
+            );
             self.canvas
                 .fill_mask_at(&mask.0, mask.1, mask.2, color, clip);
         }
@@ -536,9 +644,8 @@ impl Painter<'_> {
             let (dx, dy) = (rad.sin(), -rad.cos());
             let half = (w * dx.abs() + h * dy.abs()) / 2.0;
             let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-            let k = self.k;
-            let p0 = pt((cx - dx * half) * k, (cy - dy * half) * k);
-            let p1 = pt((cx + dx * half) * k, (cy + dy * half) * k);
+            let p0 = pt(self.dx(cx - dx * half), self.dy(cy - dy * half));
+            let p1 = pt(self.dx(cx + dx * half), self.dy(cy + dy * half));
             let alpha = opacity;
             self.canvas.fill_path_gradient(
                 &p,
@@ -691,11 +798,11 @@ impl Painter<'_> {
         opacity: f32,
         clip: Clip,
     ) {
-        let k = self.k;
+        let k = self.km();
         match img {
             Image::Dot { color: dot, r } => {
                 let mut p = Path::new();
-                p.circle((x + w / 2.0) * k, (y + h / 2.0) * k, r * k);
+                p.circle(self.dx(x + w / 2.0), self.dy(y + h / 2.0), r * k);
                 self.canvas
                     .fill_path(&p, tint.unwrap_or(*dot).with_alpha(opacity), clip);
             }
@@ -706,7 +813,11 @@ impl Painter<'_> {
                 fill,
             } => {
                 let scale = w.min(h) / view * k;
-                let (ox, oy) = (x * k, y * k);
+                // Masshtab bir xil bo'lmasa — markazda kichik masshtab bilan.
+                let (ox, oy) = (
+                    self.dx(x + w / 2.0) - w / 2.0 * k,
+                    self.dy(y + h / 2.0) - h / 2.0 * k,
+                );
                 let parts = svg::parse(path, scale, ox, oy);
                 if let Some(fill) = fill {
                     let mut p = Path::new();
@@ -736,7 +847,7 @@ impl Painter<'_> {
     }
 
     fn text(&mut self, text: &str, x: f32, baseline: f32, s: &Style, opacity: f32, clip: Clip) {
-        let k = self.k;
+        let k = self.km();
         let size = s.font_size * k;
         let bold = s.bold();
         let face = self.fonts.face(bold);
@@ -744,8 +855,8 @@ impl Painter<'_> {
         if !color.is_visible() {
             return;
         }
-        let mut pen = x * k;
-        let by = (baseline * k).round() as i32;
+        let mut pen = self.dx(x);
+        let by = self.dy(baseline).round() as i32;
         for ch in text.chars() {
             let gid = face.glyph_id(ch);
             let adv = face.advance(gid) * size + s.letter_spacing * k;
@@ -779,6 +890,7 @@ pub fn paint(
         hits: Vec::new(),
         focus,
         scroll,
+        xf: Xf::IDENTITY,
     };
     p.paint_root(root, viewport);
     p.hits
@@ -810,6 +922,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         hits: Vec::new(),
         focus: None,
         scroll: &empty,
+        xf: Xf::IDENTITY,
     };
     let clip = p.canvas.full();
     let Rect { x, y, w, h } = pop.panel;
