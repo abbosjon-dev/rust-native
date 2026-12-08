@@ -1081,3 +1081,25 @@ fn touchpad_pan_and_fling() {
     h.render();
     assert!((b.scroll_of(html) - at).abs() < 1.0);
 }
+
+#[test]
+fn sticky_app_bar_stays_on_top() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    for i in 1..=20 {
+        add(&h, &format!("Vazifa {i}"));
+    }
+    h.settle();
+    let bar = b.find_by_tag("header").expect("appbar");
+    assert_eq!(b.rect_of(bar).expect("bor").y, 0.0);
+    b.wheel(200.0, 400.0, 600.0);
+    h.settle();
+    let html = b.find_by_tag("html").expect("html");
+    assert!(b.scroll_of(html) > 500.0);
+    let r = b.rect_of(bar).expect("ko'rinadi");
+    assert!(r.y.abs() < 0.5, "sticky: {r:?}");
+    // Panel ostidagi narsa emas, panelning o'zi bosiladi.
+    let under = b.hit(r.x + r.w / 2.0, r.y + r.h / 2.0).expect("nimadir");
+    assert!(b.is_inside(under, bar));
+    shot(&h, "sticky-appbar");
+}

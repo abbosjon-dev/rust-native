@@ -713,6 +713,11 @@ impl NativeBackend {
     // ───────────────────────── Kiritish ─────────────────────────
 
     /// Nuqta ostidagi eng ustki element (inert qismlar hisobga olinmaydi).
+    /// `node` `ancestor` ning ichidami (yoki o'zimi).
+    pub fn is_inside(&self, node: NodeId, ancestor: NodeId) -> bool {
+        ancestors(&self.st.borrow().dom, node).contains(&ancestor)
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Option<NodeId> {
         self.hit_with_cursor(x, y).map(|h| h.0)
     }

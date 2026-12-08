@@ -195,6 +195,8 @@ pub struct Style {
     pub opacity: f32,
     /// `backdrop-filter: blur(..)` — orqadagi tasvir xiraligi (px).
     pub backdrop_blur: f32,
+    /// `backdrop-filter: saturate(..)` (1 — o'zgarishsiz).
+    pub backdrop_saturate: f32,
     /// `resize: vertical | both` — balandligini sudrab o'zgartirish mumkin.
     pub resize_y: bool,
     pub overflow_clip: bool,
@@ -203,6 +205,8 @@ pub struct Style {
     pub scroll_x: bool,
     /// `scrollbar-width: none`.
     pub no_scrollbar: bool,
+    /// `position: sticky` (joylashuvi `relative` kabi, chizishda yopishadi).
+    pub sticky: bool,
     pub hidden: bool,
     pub pointer_events: bool,
     /// Meros qilinadi.
@@ -307,11 +311,13 @@ impl Style {
             outline: None,
             opacity: 1.0,
             backdrop_blur: 0.0,
+            backdrop_saturate: 1.0,
             resize_y: false,
             overflow_clip: false,
             scroll: false,
             scroll_x: false,
             no_scrollbar: false,
+            sticky: false,
             hidden: false,
             pointer_events: true,
             cursor: Cursor::Auto,
@@ -540,6 +546,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "position" => {
+            s.sticky = v == "sticky";
             s.position = match v {
                 "absolute" => Position::Absolute,
                 "fixed" => Position::Fixed,
@@ -705,12 +712,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "scrollbar-width" => s.no_scrollbar = v == "none",
         "resize" => s.resize_y = matches!(v, "vertical" | "both" | "block"),
         "backdrop-filter" | "-webkit-backdrop-filter" => {
-            s.backdrop_blur = v
-                .trim()
-                .strip_prefix("blur(")
-                .and_then(|r| r.strip_suffix(')'))
-                .map(|r| len(r.trim()).or0(0.0))
-                .unwrap_or(0.0);
+            // Funksiyalar ro'yxati: `saturate(1.6) blur(16px)`.
+            let arg = |name: &str| {
+                let at = v.find(name)? + name.len();
+                let end = v[at..].find(')')?;
+                Some(v[at..at + end].trim())
+            };
+            s.backdrop_blur = arg("blur(").map_or(0.0, |r| len(r).or0(0.0));
+            s.backdrop_saturate = arg("saturate(").and_then(number_or_pct).unwrap_or(1.0);
         }
         "overflow" | "overflow-y" | "overflow-x" => {
             let auto = v.contains("auto") || v.contains("scroll");

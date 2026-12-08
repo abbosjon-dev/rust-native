@@ -546,8 +546,11 @@ holatga qaytganda esa avvalgi o'lchamini oladi (X11: EWMH `_NET_WM_STATE`, openb
 ostida tekshirilgan; Wayland: `xdg_toplevel.set_maximized`). Eng kichik oyna — 240×240 CSS px
 (X11: `WM_NORMAL_HINTS`, Wayland: `set_min_size`).
 
-`backdrop-filter: blur()` (dialog orqa fonining xiraligi) native'da ham chiziladi:
-katta xiralik yarim o'lchamda hisoblanib, bilinear kattalashtiriladi.
+`backdrop-filter: blur() saturate()` (dialog orqa foni, appbar "muzli oyna"si)
+native'da ham chiziladi: katta xiralik 2× yoki 4× kichraytirilgan holda
+hisoblanib, bilinear kattalashtiriladi. `position: sticky` ishlaydi: element eng
+yaqin aylanuvchi konteyner (yoki oyna) yuqorisiga yopishadi, ota-element
+kontentidan chiqmaydi — Vazifa'ning appbar'i aylantirilganda tepada qoladi.
 `NUR_REDUCED_MOTION=1` — `@media (prefers-reduced-motion: reduce)` qoidalari
 ishlaydi (animatsiya va o'tishlar o'chadi, silliq aylantirish ham). `user-select: none`
 matni sahifa belgilashiga (Ctrl+A, sudrash) kirmaydi. `resize: vertical` textarea'ning

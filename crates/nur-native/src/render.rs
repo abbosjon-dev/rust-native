@@ -461,6 +461,9 @@ pub struct Painter<'a> {
     /// Keyingi `paint_stack` chaqiruvida `rotate` e'tiborsiz (yashirin kanvasga
     /// chizilayotganda).
     pub no_rotate: bool,
+    /// Eng yaqin aylanuvchi konteynerning ko'rinadigan yuqori cheti (CSS px,
+    /// chizish koordinatalarida) — `position: sticky` uchun.
+    pub port: f32,
     /// Shu matn maydonida kursor siljigan: aylantirish uni ko'rinishga olib keladi.
     pub follow: Option<NodeId>,
     /// Ko'p qatorli maydonlar: tugun, siljish, kontent va ko'rinish balandligi.
@@ -521,6 +524,7 @@ impl Xf {
 
 struct Layer<'b> {
     z: i32,
+    port: f32,
     order: usize,
     b: &'b LBox,
     lx: f32,
@@ -608,9 +612,12 @@ impl Painter<'_> {
         let mut layers = Vec::new();
         self.paint_tree(b, lx, ly, px, py, clip, inner, &mut layers, true);
         layers.sort_by_key(|l| (l.z, l.order));
+        let port = self.port;
         for l in layers {
+            self.port = l.port;
             self.paint_stack(l.b, l.lx, l.ly, l.px, l.py, l.clip, l.opacity);
         }
+        self.port = port;
         self.xf = saved_xf;
         if let Some(before) = before {
             self.canvas.blend_with(&before, own, clip);
@@ -646,6 +653,7 @@ impl Painter<'_> {
                 text_stops: Vec::new(),
                 ranges: Vec::new(),
                 no_rotate: true,
+                port: self.port,
                 follow: self.follow,
                 text_scroll: Vec::new(),
                 grips: Vec::new(),
@@ -723,6 +731,7 @@ impl Painter<'_> {
         {
             let order = layers.len();
             layers.push(Layer {
+                port: self.port,
                 z: if s.position == Position::Static {
                     0
                 } else {
@@ -819,13 +828,31 @@ impl Painter<'_> {
                 self.canvas.clip_mask = Some(Rc::new(m));
             }
         }
+        // Aylanuvchi element: avlodlari uchun "ko'rinish oynasi" shu yerdan boshlanadi.
+        let saved_port = self.port;
+        if s.scroll {
+            self.port = py + s.border[0];
+        }
         for c in &b.children {
             let (clx, cly) = (lx + c.x, ly + c.y);
-            let (cpx, cpy) = if c.style.position == Position::Fixed {
+            let (cpx, mut cpy) = if c.style.position == Position::Fixed {
                 (clx, cly)
             } else {
                 (px + c.x - scroll_x, py + c.y - scroll)
             };
+            // `position: sticky`: ko'rinish oynasining yuqorisiga yopishadi, lekin
+            // ota-element kontentidan chiqmaydi.
+            if c.style.sticky
+                && let Some(top) = c.style.inset[0].resolve(b.h)
+            {
+                let inner_bottom = if s.scroll {
+                    py + s.border[0] + b.content_bottom.max(b.h) - scroll
+                } else {
+                    py + b.h - s.border[2]
+                } - s.padding[2].or0(b.w);
+                let limit = inner_bottom - c.h - c.style.margin[2].or0(b.w);
+                cpy = cpy.max((self.port + top).min(limit));
+            }
             let cclip = if c.style.position == Position::Fixed {
                 self.clip_of(0.0, 0.0, 1e5, 1e5)
             } else {
@@ -833,6 +860,7 @@ impl Painter<'_> {
             };
             self.paint_tree(c, clx, cly, cpx, cpy, cclip, opacity, layers, false);
         }
+        self.port = saved_port;
         self.canvas.clip_mask = saved_mask;
         if let Some((w, color, off)) = s.outline
             && w > 0.0
@@ -877,7 +905,7 @@ impl Painter<'_> {
         let s = &b.style;
         let (w, h) = (b.w, b.h);
         // `backdrop-filter: blur()`: oldin chizilgan (orqadagi) tasvir xiralashadi.
-        if s.backdrop_blur > 0.0 && opacity > 0.0 {
+        if (s.backdrop_blur > 0.0 || s.backdrop_saturate != 1.0) && opacity > 0.0 {
             let area = Clip {
                 x0: self.dx(x).floor() as i32,
                 y0: self.dy(y).floor() as i32,
@@ -887,6 +915,10 @@ impl Painter<'_> {
             .intersect(clip);
             self.canvas
                 .blur_rect(area, s.backdrop_blur * self.km() * opacity.min(1.0));
+            if s.backdrop_saturate != 1.0 {
+                let f = 1.0 + (s.backdrop_saturate - 1.0) * opacity.min(1.0);
+                self.canvas.saturate_rect(area, f);
+            }
         }
         // Soyalar (tashqi): yoyiq (spread) aniq, xiralik (blur) — keshdagi niqob bilan.
         for sh in s.shadows.iter().rev().filter(|sh| !sh.inset) {
@@ -1673,6 +1705,7 @@ pub fn paint(
         text_stops: Vec::new(),
         ranges: Vec::new(),
         no_rotate: false,
+        port: 0.0,
         follow,
         text_scroll: Vec::new(),
         grips: Vec::new(),
@@ -1725,6 +1758,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         text_stops: Vec::new(),
         ranges: Vec::new(),
         no_rotate: false,
+        port: 0.0,
         follow: None,
         text_scroll: Vec::new(),
         grips: Vec::new(),
@@ -1978,6 +2012,7 @@ pub fn paint_tooltip(
         text_stops: Vec::new(),
         ranges: Vec::new(),
         no_rotate: false,
+        port: 0.0,
         follow: None,
         text_scroll: Vec::new(),
         grips: Vec::new(),
@@ -2051,6 +2086,7 @@ pub fn paint_calendar(
         text_stops: Vec::new(),
         ranges: Vec::new(),
         no_rotate: false,
+        port: 0.0,
         follow: None,
         text_scroll: Vec::new(),
         grips: Vec::new(),

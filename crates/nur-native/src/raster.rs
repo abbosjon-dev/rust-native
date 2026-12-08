@@ -802,6 +802,29 @@ impl Mask {
 }
 
 impl Canvas {
+    /// `backdrop-filter: saturate()`: rang to'yinganligini `f` marta o'zgartiradi
+    /// (yorqinlik — Rec. 709 bo'yicha — saqlanadi).
+    pub fn saturate_rect(&mut self, area: Clip, f: f32) {
+        let area = area.intersect(self.full());
+        if area.is_empty() {
+            return;
+        }
+        let fi = (f * 256.0).round() as i32;
+        for y in area.y0 as usize..area.y1 as usize {
+            let row = y * self.w;
+            for p in &mut self.px[row + area.x0 as usize..row + area.x1 as usize] {
+                let (r, g, b) = (
+                    ((*p >> 16) & 255) as i32,
+                    ((*p >> 8) & 255) as i32,
+                    (*p & 255) as i32,
+                );
+                let l = (54 * r + 183 * g + 19 * b) >> 8;
+                let ch = |c: i32| (l + (((c - l) * fi) >> 8)).clamp(0, 255) as u32;
+                *p = ch(r) << 16 | ch(g) << 8 | ch(b);
+            }
+        }
+    }
+
     /// `backdrop-filter: blur()`: `area` ichidagi piksellarni xiralashtiradi
     /// (uch marta box blur — Gaussga yaqin; `sigma` — piksellarda). Katta
     /// xiralikda yarim o'lchamda hisoblanib, bilinear kattalashtiriladi.
@@ -831,25 +854,35 @@ impl Canvas {
             }
             return;
         }
-        // 2×2 o'rtacha bilan kichraytirish.
-        let (sw, sh) = (w.div_ceil(2), h.div_ceil(2));
+        // f×f o'rtacha bilan kichraytirish (katta xiralikda 4×, aks holda 2×).
+        let f = if r >= 12 && w >= 8 && h >= 8 { 4 } else { 2 };
+        let (sw, sh) = (w.div_ceil(f), h.div_ceil(f));
         let mut small = Vec::with_capacity(sw * sh);
         for y in 0..sh {
-            let (ya, yb) = (2 * y, (2 * y + 1).min(h - 1));
+            let ys = (f * y..(f * y + f).min(h)).collect::<Vec<_>>();
             for x in 0..sw {
-                let (xa, xb) = (2 * x, (2 * x + 1).min(w - 1));
-                let ps = [at(xa, ya), at(xb, ya), at(xa, yb), at(xb, yb)];
-                let ch = |sh: u32| (ps.iter().map(|p| (p >> sh) & 255).sum::<u32>() + 2) / 4;
-                small.push(ch(16) << 16 | ch(8) << 8 | ch(0));
+                let xs = f * x..(f * x + f).min(w);
+                let (mut sr, mut sg, mut sb, mut n) = (0u32, 0u32, 0u32, 0u32);
+                for &yy in &ys {
+                    for xx in xs.clone() {
+                        let p = at(xx, yy);
+                        sr += (p >> 16) & 255;
+                        sg += (p >> 8) & 255;
+                        sb += p & 255;
+                        n += 1;
+                    }
+                }
+                let ch = |v: u32| (v + n / 2) / n;
+                small.push(ch(sr) << 16 | ch(sg) << 8 | ch(sb));
             }
         }
-        blur_buf(&mut small, sw, sh, r.div_ceil(2));
+        blur_buf(&mut small, sw, sh, r.div_ceil(f));
         // Bilinear kattalashtirish (piksel markazlari bo'yicha): og'irliklar
         // oldindan, R va B bitta so'zda (0x00RR00BB) aralashtiriladi.
         let taps = |n: usize, m: usize| -> Vec<(usize, usize, u32)> {
             (0..n)
                 .map(|i| {
-                    let f = ((i as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (m - 1) as f32);
+                    let f = ((i as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (m - 1) as f32);
                     let a = f as usize;
                     (a, (a + 1).min(m - 1), (f.fract() * 256.0) as u32)
                 })
