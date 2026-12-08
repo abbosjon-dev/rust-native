@@ -130,6 +130,8 @@ pub fn event_loop(win: &mut dyn Window, backend: &NativeBackend, fonts: &Fonts) 
         } else {
             wait
         })?;
+        // Hodisalar joriy vaqt bilan ishlansin (masalan, yorliq hisobi).
+        backend.run_timers(start.elapsed().as_millis() as u64);
         let mut expose = false;
         for e in events {
             if debug {

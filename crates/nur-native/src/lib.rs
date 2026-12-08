@@ -153,6 +153,10 @@ struct St {
     scrollbars: Vec<Scrollbar>,
     scrollbar_hover: Option<NodeId>,
     scrollbar_drag: Option<(NodeId, f32, f32, f32)>,
+    /// Maslahat yorlig'i (`title`): element, ustiga kelingan vaqt, ko'rinadimi.
+    tooltip: Option<(NodeId, u64, bool)>,
+    /// Bosilgandan keyin shu element uchun yorliq qayta chiqmaydi.
+    tip_suppressed: Option<NodeId>,
     ranges: Vec<(NodeId, f32, f32)>,
     /// Sudralayotgan slayder.
     range_drag: Option<NodeId>,
@@ -278,6 +282,8 @@ impl NativeBackend {
                 scrollbars: Vec::new(),
                 scrollbar_hover: None,
                 scrollbar_drag: None,
+                tooltip: None,
+                tip_suppressed: None,
                 ranges: Vec::new(),
                 range_drag: None,
                 anchor: None,
@@ -488,6 +494,15 @@ impl NativeBackend {
                 },
             );
         }
+        if let Some((node, _, true)) = st.tooltip {
+            let text = st.dom.attr(node, "title").unwrap_or("").trim().to_string();
+            let anchor = ancestors(&st.dom, node)
+                .into_iter()
+                .find_map(|n| hits.iter().rev().find(|h| h.node == n).map(|h| h.rect));
+            if let Some(anchor) = anchor {
+                render::paint_tooltip(&mut canvas, fonts, k, &text, anchor, st.dark);
+            }
+        }
         if std::env::var("NUR_DEBUG").is_ok() {
             eprintln!(
                 "  uslub {:?}, layout {:?}, chizish {:?}",
@@ -571,6 +586,9 @@ impl NativeBackend {
             }
             if over.is_some() {
                 st.cursor = style::Cursor::Default;
+                if st.tooltip.take().is_some_and(|t| t.2) {
+                    st.dirty = true;
+                }
                 if !st.hover.is_empty() {
                     st.hover.clear();
                 }
@@ -593,6 +611,7 @@ impl NativeBackend {
         }
         let found = self.hit_with_cursor(x, y);
         let target = found.map(|h| h.0);
+        self.update_tip(target);
         let capture = {
             let mut st = self.st.borrow_mut();
             st.cursor = found.map_or(style::Cursor::Default, |h| h.1);
@@ -609,6 +628,7 @@ impl NativeBackend {
     }
 
     pub fn pointer_leave(&self) {
+        self.hide_tip(false);
         let mut st = self.st.borrow_mut();
         if st.scrollbar_hover.take().is_some() {
             st.dirty = true;
@@ -620,6 +640,7 @@ impl NativeBackend {
     }
 
     pub fn pointer_down(&self, x: f32, y: f32) {
+        self.hide_tip(true);
         {
             // Ochiq ro'yxat: tashqarida bosish uni yopadi (bosish sahifaga o'tmaydi).
             let mut st = self.st.borrow_mut();
@@ -828,6 +849,7 @@ impl NativeBackend {
     }
 
     pub fn wheel(&self, x: f32, y: f32, dy: f32) {
+        self.hide_tip(false);
         let target = self.hit(x, y);
         let mut st = self.st.borrow_mut();
         if st.popup.take().is_some() {
@@ -1058,6 +1080,7 @@ impl NativeBackend {
 
     /// Klaviatura: `key` — brauzerdagi nom (`"Enter"`, `"a"`, ...), `text` — kiritiladigan belgi.
     pub fn key(&self, key: &str, text: Option<char>, shift: bool, ctrl: bool) {
+        self.hide_tip(true);
         if self.popup_key(key) {
             return;
         }
@@ -1757,8 +1780,68 @@ impl NativeBackend {
         self.st.borrow_mut().dirty = true;
     }
 
+    /// `title` atributli eng yaqin ota-element (o'zi ham).
+    fn titled(&self, target: Option<NodeId>) -> Option<NodeId> {
+        let st = self.st.borrow();
+        let t = target?;
+        ancestors(&st.dom, t).into_iter().find(|n| {
+            st.dom
+                .attr(*n, "title")
+                .is_some_and(|v| !v.trim().is_empty())
+        })
+    }
+
+    /// Ko'rsatkich ostidagi element o'zgarganda yorliq hisobini qayta boshlaydi.
+    fn update_tip(&self, target: Option<NodeId>) {
+        let titled = self.titled(target);
+        let mut st = self.st.borrow_mut();
+        if st.tip_suppressed.is_some() && st.tip_suppressed != titled {
+            st.tip_suppressed = None;
+        }
+        if st.tooltip.map(|t| t.0) == titled {
+            return;
+        }
+        if st.tooltip.is_some_and(|t| t.2) {
+            st.dirty = true;
+        }
+        let now = st.now;
+        st.tooltip = titled
+            .filter(|n| st.tip_suppressed != Some(*n))
+            .map(|n| (n, now, false));
+    }
+
+    /// Yorliqni yashiradi; `suppress` — shu element uchun qayta chiqmasin.
+    fn hide_tip(&self, suppress: bool) {
+        let mut st = self.st.borrow_mut();
+        if let Some((node, _, shown)) = st.tooltip.take() {
+            if shown {
+                st.dirty = true;
+            }
+            if suppress {
+                st.tip_suppressed = Some(node);
+            }
+        }
+    }
+
+    /// Ko'rinib turgan maslahat yorlig'i matni (sinovlar uchun).
+    pub fn tooltip_text(&self) -> Option<String> {
+        let st = self.st.borrow();
+        let (node, _, shown) = st.tooltip?;
+        shown.then(|| st.dom.attr(node, "title").unwrap_or("").trim().to_string())
+    }
+
     /// Vaqtni `now` ga suradi va muddati kelgan taymerlarni bajaradi.
     pub fn run_timers(&self, now: u64) {
+        {
+            let mut st = self.st.borrow_mut();
+            st.now = st.now.max(now);
+            if let Some((node, since, false)) = st.tooltip
+                && st.now >= since + TIP_DELAY
+            {
+                st.tooltip = Some((node, since, true));
+                st.dirty = true;
+            }
+        }
         loop {
             let due = {
                 let mut st = self.st.borrow_mut();
@@ -1795,7 +1878,15 @@ impl NativeBackend {
     /// Keyingi taymergacha qolgan vaqt (ms).
     pub fn next_timer(&self) -> Option<u64> {
         let st = self.st.borrow();
-        st.timers.iter().map(|t| t.0.saturating_sub(st.now)).min()
+        let tip = st
+            .tooltip
+            .filter(|t| !t.2)
+            .map(|t| (t.1 + TIP_DELAY).saturating_sub(st.now));
+        st.timers
+            .iter()
+            .map(|t| t.0.saturating_sub(st.now))
+            .chain(tip)
+            .min()
     }
 
     pub fn now(&self) -> u64 {
@@ -2408,6 +2499,9 @@ fn mount<V: Widget>(backend: &Rc<NativeBackend>, app: impl FnOnce() -> V) {
 }
 
 /// Oynasiz ishlatish: testlar, skrinshotlar, server tomonda rasm chizish.
+/// Maslahat yorlig'i chiqquncha kutish (ms).
+const TIP_DELAY: u64 = 600;
+
 pub struct Headless {
     pub backend: Rc<NativeBackend>,
     pub fonts: Fonts,

@@ -532,6 +532,11 @@ o'zi o'zgartirsa, eski tarix tashlanadi. Ctrl+C/X/V tizim buferi
 Belgilangan matn avtomatik `PRIMARY` bo'ladi (X11 va Wayland
 `zwp_primary_selection`), o'rta tugma uni bosilgan joyga qo'yadi — Linux odaticha.
 
+`title` atributli element (masalan, `IconButton::tooltip`) ustida sichqoncha ~600 ms
+tursa, ostida kichik maslahat yorlig'i chiqadi (joy bo'lmasa — ustida, oyna ichida
+qoladi; qorong'i mavzuda och rangli). Chiqib ketish, g'ildirak yoki bosish uni
+yashiradi; bosilgan tugmada sichqoncha boshqa joyga o'tmaguncha qayta chiqmaydi.
+
 `::before`/`::after` (`content` bilan) va `transform: translate/scale/rotate/skew` ham ishlaydi
 (aylantirilgan qatlam matn va soyasi bilan birga aylanadi):
 masalan, faol yorliq ostidagi chiziq `scaleX` bilan o'sib chiqadi, tugma bosilganda

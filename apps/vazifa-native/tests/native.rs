@@ -505,3 +505,35 @@ fn undo_redo_in_text_fields() {
     k("z", false, true);
     assert_eq!(b.value_of(input), "");
 }
+
+#[test]
+fn tooltip_after_hover_delay() {
+    let Some(h) = start() else { return };
+    let b = &h.backend;
+    h.settle();
+    let more = b.find_by_label("Boshqa amallar").expect("tugma");
+    let r = b.rect_of(more).expect("ko'rinadi");
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    b.pointer_move(x, y);
+    h.advance(300);
+    assert_eq!(b.tooltip_text(), None, "hali erta");
+    assert!(b.next_timer().is_some_and(|ms| ms <= 300));
+    h.advance(400);
+    assert_eq!(b.tooltip_text().as_deref(), Some("Boshqa amallar"));
+    h.render();
+    shot(&h, "16-tooltip");
+    // Ichida yurish yorliqni yo'qotmaydi; tashqariga chiqish — yo'qotadi.
+    b.pointer_move(x + 2.0, y + 1.0);
+    assert!(b.tooltip_text().is_some());
+    b.pointer_move(5.0, 700.0);
+    assert_eq!(b.tooltip_text(), None);
+    // Bosilgandan keyin shu tugmada qayta chiqmaydi.
+    b.pointer_move(x, y);
+    h.advance(700);
+    assert!(b.tooltip_text().is_some());
+    b.key("Escape", None, false, false);
+    assert_eq!(b.tooltip_text(), None);
+    b.pointer_move(x + 1.0, y);
+    h.advance(1000);
+    assert_eq!(b.tooltip_text(), None, "bosilgandan keyin bostirilgan");
+}

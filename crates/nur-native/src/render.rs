@@ -1719,3 +1719,71 @@ pub fn dump(b: &LBox, dom: &Dom, depth: usize, out: &mut String) {
         dump(c, dom, depth + 1, out);
     }
 }
+
+/// Maslahat yorlig'i (`title`): `anchor` ostida (joy bo'lmasa — ustida),
+/// ko'rinish sohasi ichida qoladi. O'lchamlar CSS px.
+pub fn paint_tooltip(
+    canvas: &mut Canvas,
+    fonts: &Fonts,
+    k: f32,
+    text: &str,
+    anchor: Rect,
+    dark: bool,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let empty = HashMap::new();
+    let mut p = Painter {
+        canvas,
+        fonts,
+        k,
+        hits: Vec::new(),
+        focus: None,
+        scroll: &empty,
+        xf: Xf::IDENTITY,
+        text_stops: Vec::new(),
+        ranges: Vec::new(),
+        no_rotate: false,
+    };
+    let clip = p.canvas.full();
+    let (vw, vh) = (p.canvas.w as f32 / k, p.canvas.h as f32 / k);
+    let mut style = Style::initial();
+    style.font_size = 12.0;
+    style.weight = 500;
+    style.color = if dark {
+        Color::rgb(0x1c, 0x1d, 0x24)
+    } else {
+        Color::WHITE
+    };
+    // Juda uzun matn qisqartiriladi.
+    let text: String = if text.chars().count() > 80 {
+        text.chars().take(79).chain(['…']).collect()
+    } else {
+        text.to_string()
+    };
+    let face = fonts.face(false);
+    let tw = fonts.measure(&text, style.font_size, false, 0.0);
+    let (pad_x, pad_y) = (8.0, 5.0);
+    let asc = face.ascender * style.font_size;
+    let desc = -face.descender * style.font_size;
+    let w = (tw + 2.0 * pad_x).ceil();
+    let h = (asc + desc + 2.0 * pad_y).ceil();
+    let gap = 6.0;
+    let mut y = anchor.y + anchor.h + gap;
+    if y + h > vh - 4.0 && anchor.y - gap - h >= 4.0 {
+        y = anchor.y - gap - h;
+    }
+    let x = (anchor.x + anchor.w / 2.0 - w / 2.0)
+        .min(vw - w - 4.0)
+        .max(4.0);
+    let bg = if dark {
+        Color::rgba(0xf1, 0xf2, 0xf6, 0.95)
+    } else {
+        Color::rgba(0x1e, 0x1f, 0x26, 0.92)
+    };
+    let mut path = Path::new();
+    p.rrect(&mut path, x, y, w, h, [6.0; 4], false);
+    p.canvas.fill_path(&path, bg, clip);
+    p.text(&text, x + pad_x, y + pad_y + asc, &style, 1.0, clip);
+}
