@@ -95,3 +95,36 @@ fn form_states() {
     assert_eq!(size("d1").0, 80.0, ":dir(rtl)");
     assert_eq!(size("o1").0, 90.0, ":open");
 }
+
+#[test]
+fn field_sizing_content() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(600, 400), || {
+        el("div")
+            .child(el("input").attr("id", "short").attr("value", "Hi"))
+            .child(
+                el("input")
+                    .attr("id", "long")
+                    .attr("value", "Ancha uzunroq matn qiymati"),
+            )
+            .child(el("input").attr("id", "plain").attr("value", "Hi"))
+            .child(
+                el("textarea")
+                    .attr("id", "ta")
+                    .attr("rows", "2")
+                    .attr("value", "a\nb\nc\nd"),
+            )
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "#short, #long, #ta { field-sizing: content } input, textarea { padding: 0; border: 0 }",
+    );
+    h.settle();
+    let b = &h.backend;
+    let r = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+    assert!(r("short").w < 40.0, "{:?}", r("short"));
+    assert!(r("long").w > r("short").w * 4.0);
+    assert!(r("plain").w >= 150.0);
+    // 4 qator (rows=2 dan qat'i nazar).
+    assert!(r("ta").h > r("short").h * 3.0, "{:?}", r("ta"));
+}

@@ -1046,6 +1046,8 @@ pub struct Style {
     pub text_stroke: (f32, Option<Color>),
     /// `text-emphasis`: belgi, rang (`None` — matn rangi), pastda (`under`).
     pub emphasis: Option<Rc<(String, Option<Color>, bool)>>,
+    /// `field-sizing: content` — matn maydoni kontentiga qarab o'lchanadi.
+    pub field_content: bool,
     /// `anchor-name: --nom` — shu element langar (anchor) sifatida.
     pub anchor_name: Option<Rc<str>>,
     /// `position-anchor: --nom` — `anchor()` / `position-area` uchun standart langar.
@@ -1314,6 +1316,7 @@ impl Style {
             deco_thick: 0.0,
             deco_offset: None,
             small_caps: 0,
+            field_content: false,
             anchor_name: None,
             position_anchor: None,
             anchor_insets: None,
@@ -1816,7 +1819,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 226] = [
+const PROPERTIES: [&str; 227] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1904,6 +1907,7 @@ const PROPERTIES: [&str; 226] = [
     "cursor",
     "direction",
     "display",
+    "field-sizing",
     "filter",
     "flex",
     "flex-basis",
@@ -2426,6 +2430,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.anchor_insets = Some(Rc::new(list));
             s.inset[i] = Len::Auto;
         }
+        "field-sizing" => s.field_content = v.trim() == "content",
         "anchor-name" => {
             s.anchor_name = v
                 .split(',')

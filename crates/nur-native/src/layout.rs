@@ -799,10 +799,16 @@ pub fn intrinsic(ctx: &Ctx, b: &LBox, min: bool) -> f32 {
         Kind::Control(Control::Text {
             value, placeholder, ..
         }) => {
-            if min {
+            let t = if value.is_empty() { placeholder } else { value };
+            if s.field_content {
+                // `field-sizing: content`: eng uzun qator + kursor joyi.
+                t.split('\n')
+                    .map(|l| measure(ctx, l, s))
+                    .fold(0.0, f32::max)
+                    + 2.0
+            } else if min {
                 0.0
             } else {
-                let t = if value.is_empty() { placeholder } else { value };
                 measure(ctx, t, s).max(150.0)
             }
         }
@@ -1051,7 +1057,19 @@ pub fn layout(
         Kind::Control(c @ Control::Img(_)) => c
             .natural()
             .map_or(0.0, |(nw, nh)| content_w * nh / nw.max(1.0)),
-        Kind::Control(Control::Text { rows, .. }) if *rows > 0 => *rows as f32 * s.line_height,
+        Kind::Control(Control::Text {
+            rows,
+            value,
+            placeholder,
+            ..
+        }) if *rows > 0 => {
+            if s.field_content {
+                let t = if value.is_empty() { placeholder } else { value };
+                t.split('\n').count().max(1) as f32 * s.line_height
+            } else {
+                *rows as f32 * s.line_height
+            }
+        }
         Kind::Control(_) => s.line_height,
         Kind::Block if s.table == 1 => layout_table(ctx, b, content_w, ox, oy),
         Kind::Block if s.columns.0 > 1 || s.columns.1.is_some() => {
