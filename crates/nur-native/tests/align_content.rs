@@ -156,3 +156,39 @@ fn grid_column_flow() {
     // c4 dan keyingi bo'sh katak (2-qator) ikki qatorli elementga sig'maydi — yangi ustun.
     assert_eq!((r("wide").x, r("wide").h), (x0 + 240.0, 100.0));
 }
+
+#[test]
+fn subgrid_columns_align_across_rows() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(400, 300),
+        || {
+            let row = |id: &'static str, label: &'static str| {
+                nur::el("div")
+                    .attr("class", "row")
+                    .child(nur::el("span").child(label))
+                    .child(nur::el("span").attr("id", id).child("qiymat"))
+            };
+            nur::el("div")
+                .attr("class", "g")
+                .child(row("a", "Ism"))
+                .child(row("b", "Juda uzun yorliq"))
+        },
+    ) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        ".g { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; width: 400px } \
+         .row { display: grid; grid-column: span 2; grid-template-columns: subgrid }",
+    );
+    h.settle();
+    let x = |id| {
+        h.backend
+            .rect_of(h.backend.find_by_attr("id", id).unwrap())
+            .unwrap()
+            .x
+    };
+    let (a, b) = (x("a"), x("b"));
+    assert!((a - b).abs() < 0.5, "qiymatlar bir ustunda: {a} {b}");
+    assert!(a > 60.0, "eng uzun yorliqdan keyin: {a}");
+}

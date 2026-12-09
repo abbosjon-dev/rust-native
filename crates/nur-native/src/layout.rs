@@ -1922,11 +1922,28 @@ fn grid_widths(
 ) -> Vec<f32> {
     let n = tracks.len();
     let content = |col: usize| {
-        cells
+        let own = cells
             .iter()
             .filter(|c| c.col == col && c.cspan == 1)
             .map(|c| intrinsic(ctx, &b.children[c.i], false) + outer_x(&b.children[c.i]))
-            .fold(0.0, f32::max)
+            .fold(0.0, f32::max);
+        // `subgrid` elementlarining bolalari ham ota treklarini o'lchaydi
+        // (avtomatik joylashuv: ketma-ket ustunlar bo'ylab).
+        let sub = cells
+            .iter()
+            .filter(|c| {
+                let it = &b.children[c.i];
+                it.style.grid && it.style.subgrid_cols && (c.col..c.col + c.cspan).contains(&col)
+            })
+            .flat_map(|c| {
+                let it = &b.children[c.i];
+                flow(it)
+                    .enumerate()
+                    .filter(move |(k, _)| c.col + k % c.cspan == col)
+                    .map(|(_, g)| intrinsic(ctx, g, false) + outer_x(g))
+            })
+            .fold(0.0, f32::max);
+        own.max(sub)
     };
     let mut ws: Vec<f32> = tracks
         .iter()
@@ -2034,6 +2051,24 @@ fn layout_grid(
     let cell_w = |c: &Cell| {
         ws[c.col..c.col + c.cspan].iter().sum::<f32>() + s.col_gap * (c.cspan - 1) as f32
     };
+    // `subgrid`: ichki grid ustunlari otaning egallangan treklari (px) va oralig'i.
+    for c in &cells {
+        let it = &mut b.children[c.i];
+        if it.style.grid && it.style.subgrid_cols {
+            let st = Rc::make_mut(&mut it.style);
+            st.grid_cols = Rc::new(
+                ws[c.col..c.col + c.cspan]
+                    .iter()
+                    .map(|w| Track {
+                        min: Some(Len::px(*w)),
+                        max: TrackMax::Len(Len::px(*w)),
+                    })
+                    .collect(),
+            );
+            st.grid_fill = 0;
+            st.col_gap = s.col_gap;
+        }
+    }
     let jx_of = |st: &Style| match st.justify_self {
         Align::Auto => s.place_items.unwrap_or(Align::Stretch),
         a => a,

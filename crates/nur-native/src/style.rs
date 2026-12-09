@@ -1153,6 +1153,8 @@ pub struct Style {
     pub vars: Rc<HashMap<String, String>>,
     /// `display: grid` — hozircha bitta ustunli flex sifatida.
     pub grid: bool,
+    /// `grid-template-columns: subgrid` — ustunlar ota grid treklaridan.
+    pub subgrid_cols: bool,
     /// `grid-template-columns` (bo'sh — bitta ustun).
     pub grid_cols: Rc<Vec<Track>>,
     /// `repeat(auto-fill, …)` = 1, `repeat(auto-fit, …)` = 2.
@@ -1359,6 +1361,7 @@ impl Style {
             text_trim: 0,
             shape_round: false,
             corner_shape: 0,
+            subgrid_cols: false,
             deco_clone: false,
             mask_size: None,
             mask_pos: None,
@@ -2277,6 +2280,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.justify = align(it.next().unwrap_or(first));
         }
         "grid-template-columns" => {
+            s.subgrid_cols = v.trim() == "subgrid";
             let (cols, fill) = grid_template(v, fs, env);
             s.grid_cols = Rc::new(cols);
             s.grid_fill = fill;
