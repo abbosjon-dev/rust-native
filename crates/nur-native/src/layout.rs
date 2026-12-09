@@ -158,6 +158,9 @@ pub struct LBox {
     pub h: f32,
     /// Ichidagi kontentning pastki cheti (aylantirish uchun).
     pub content_bottom: f32,
+    /// `height: auto` bo'lganda bo'ladigan `height` qiymati (box-sizing bo'yicha) —
+    /// `interpolate-size` o'tishlari uchun.
+    pub auto_h: f32,
     /// `<li>` markeri: `•`, `◦`, `▪` yoki raqam (`"3."`).
     pub marker: Option<String>,
     /// `li::marker` uslubi (rang, shrift o'lchami/qalinligi).
@@ -179,6 +182,7 @@ impl LBox {
             w: 0.0,
             h: 0.0,
             content_bottom: 0.0,
+            auto_h: 0.0,
             marker: None,
             marker_style: None,
             col_bands: Vec::new(),
@@ -1238,6 +1242,11 @@ pub fn layout(
         }
     };
     b.content_bottom = oy + natural;
+    b.auto_h = if s.box_sizing_border {
+        natural + iv
+    } else {
+        natural
+    };
     let h = explicit_h.unwrap_or(natural + iv);
     b.h = clamp(h, min_h, max_h).max(iv);
     // `border-radius: 50%` — endi o'lcham ma'lum.

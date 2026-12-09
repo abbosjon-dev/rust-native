@@ -535,6 +535,8 @@ pub struct Animator {
     pub view: Option<crate::layout::Rect>,
     /// Joriy element uchun aylantirish vaqt chizig'i ulushi (0..1).
     pub timeline_p: Option<f32>,
+    /// Oldingi kadrdagi `height: auto` qiymatlari (`interpolate-size`).
+    pub auto_h: HashMap<NodeId, f32>,
 }
 
 impl Animator {
@@ -594,9 +596,22 @@ impl Animator {
                         continue;
                     }
                     let spec = s.transitions.iter().rev().find(|t| covers(&t.prop, i));
+                    // `interpolate-size: allow-keywords`: `auto` — o'lchangan qiymat.
+                    let (mut from, mut to) = (current, target);
+                    if i == HEIGHT
+                        && s.interp_size
+                        && let Some(h) = self.auto_h.get(&id)
+                    {
+                        if from.height == Len::Auto {
+                            from.height = Len::px(*h);
+                        }
+                        if to.height == Len::Auto {
+                            to.height = Len::px(*h);
+                        }
+                    }
                     e.running[i] = spec.map(|t| Tr {
-                        from: current,
-                        to: target,
+                        from,
+                        to,
                         start: now,
                         dur: t.dur,
                         delay: t.delay,

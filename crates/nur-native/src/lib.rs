@@ -674,6 +674,11 @@ impl NativeBackend {
         collect_bar_styles(&root, &mut st.bar_styles);
         st.overscroll_stop.clear();
         collect_overscroll(&root, &mut st.overscroll_stop);
+        {
+            let mut a = st.anim.borrow_mut();
+            a.auto_h.clear();
+            collect_auto_h(&root, &mut a.auto_h);
+        }
         for (node, off) in st.scroll_x.iter_mut() {
             let max = extents_x.get(node).map_or(0.0, |(c, v)| (c - v).max(0.0));
             *off = off.clamp(0.0, max);
@@ -3632,6 +3637,19 @@ struct Scrollbar {
 struct BarStyle {
     colors: Option<(Color, Color)>,
     thin: bool,
+}
+
+/// `interpolate-size: allow-keywords` elementlarining `height: auto` qiymati.
+fn collect_auto_h(b: &layout::LBox, out: &mut HashMap<NodeId, f32>) {
+    if b.style.interp_size
+        && !b.style.transitions.is_empty()
+        && let Some(n) = b.node
+    {
+        out.insert(n, b.auto_h);
+    }
+    for c in &b.children {
+        collect_auto_h(c, out);
+    }
 }
 
 fn collect_overscroll(b: &layout::LBox, out: &mut std::collections::HashSet<NodeId>) {

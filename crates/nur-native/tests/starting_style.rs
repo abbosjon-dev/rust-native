@@ -165,3 +165,41 @@ fn scroll_timeline() {
     h.render();
     assert!((w() - 200.0).abs() < 8.0, "{}", w());
 }
+
+#[test]
+fn interpolate_size_height_auto() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 300), || {
+        el("div")
+            .child(
+                el("div")
+                    .attr("id", "acc")
+                    .child(el("div").style("height", "100px")),
+            )
+            .child(el("div").attr("id", "after").style("height", "5px"))
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        ":root { interpolate-size: allow-keywords }
+         #acc { height: 0px; overflow: hidden; transition: height 1s linear }",
+    );
+    let b = &h.backend;
+    let y = || b.rect_of(b.find_by_attr("id", "after").unwrap()).unwrap().y;
+    h.settle();
+    let y0 = y();
+    b.add_stylesheet("#acc { height: auto }");
+    h.render();
+    h.advance(500);
+    h.render();
+    let mid = y() - y0;
+    assert!((mid - 50.0).abs() < 15.0, "o'rtada ~50: {mid}");
+    h.settle();
+    assert!((y() - y0 - 100.0).abs() < 0.5, "oxirida auto: {}", y() - y0);
+    // Orqaga: auto → 0.
+    b.add_stylesheet("#acc { height: 0px }");
+    h.render();
+    h.advance(500);
+    h.render();
+    let mid = y() - y0;
+    assert!((mid - 50.0).abs() < 15.0, "qaytishda o'rtada: {mid}");
+}
