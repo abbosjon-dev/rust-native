@@ -1097,6 +1097,10 @@ pub struct Style {
     pub hang_first: bool,
     /// `interpolate-size: allow-keywords` — `height: auto` ga/dan o'tish (meros).
     pub interp_size: bool,
+    /// `font-variant-numeric: tabular-nums` (meros).
+    pub tabular_nums: bool,
+    /// `font-kerning: none` (meros).
+    pub no_kern: bool,
     /// `text-underline-position: under` — tagchiziq pastki osma harflardan pastda (meros).
     pub underline_under: bool,
     /// `list-style-image: url(...)` — marker o'rnida rasm (meros).
@@ -1376,6 +1380,8 @@ impl Style {
             pixelated: false,
             hang_first: false,
             interp_size: false,
+            tabular_nums: false,
+            no_kern: false,
             underline_under: false,
             field_content: false,
             break_avoid: false,
@@ -1480,6 +1486,8 @@ impl Style {
         crate::font::FaceId {
             bold: self.bold(),
             family: self.family,
+            tabular: self.tabular_nums,
+            no_kern: self.no_kern,
         }
     }
 
@@ -1583,6 +1591,8 @@ pub fn compute(
         pixelated: parent.pixelated,
         hang_first: parent.hang_first,
         interp_size: parent.interp_size,
+        tabular_nums: parent.tabular_nums,
+        no_kern: parent.no_kern,
         underline_under: parent.underline_under,
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
@@ -1890,7 +1900,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 261] = [
+const PROPERTIES: [&str; 263] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -2000,10 +2010,12 @@ const PROPERTIES: [&str; 261] = [
     "float",
     "font",
     "font-family",
+    "font-kerning",
     "font-size",
     "font-style",
     "font-variant",
     "font-variant-caps",
+    "font-variant-numeric",
     "font-weight",
     "gap",
     "grid-area",
@@ -2538,6 +2550,8 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "field-sizing" => s.field_content = v.trim() == "content",
         "text-underline-position" => s.underline_under = v.contains("under"),
+        "font-variant-numeric" => s.tabular_nums = tokens(v).iter().any(|t| t == "tabular-nums"),
+        "font-kerning" => s.no_kern = v == "none",
         "interpolate-size" => s.interp_size = v == "allow-keywords",
         "hanging-punctuation" => s.hang_first = tokens(v).iter().any(|t| t == "first"),
         "image-rendering" => s.pixelated = matches!(v, "pixelated" | "crisp-edges"),

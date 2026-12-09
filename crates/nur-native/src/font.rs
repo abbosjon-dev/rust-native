@@ -450,6 +450,10 @@ pub struct FaceId {
     pub bold: bool,
     /// [`SANS`], [`MONO`] yoki [`SERIF`].
     pub family: u8,
+    /// `font-variant-numeric: tabular-nums` — raqamlar bir xil enda.
+    pub tabular: bool,
+    /// `font-kerning: none`.
+    pub no_kern: bool,
 }
 
 pub const SANS: u8 = 0;
@@ -458,7 +462,11 @@ pub const SERIF: u8 = 2;
 
 impl From<bool> for FaceId {
     fn from(bold: bool) -> Self {
-        Self { bold, family: SANS }
+        Self {
+            bold,
+            family: SANS,
+            ..Self::default()
+        }
     }
 }
 
@@ -880,7 +888,21 @@ impl Fonts {
         if out.iter().any(|g| g.0 >= 2) {
             self.ligatures(&mut out);
         }
-        let (mut placed, attach) = self.position(&out, levels.as_deref());
+        let (mut placed, attach) = self.position(&out, levels.as_deref(), !bold.no_kern);
+        if bold.tabular {
+            // Raqamlar eng keng raqam enida, harf o'rtada.
+            let chars: Vec<char> = text.chars().collect();
+            for g in &mut placed {
+                if chars.get(g.ci).is_some_and(char::is_ascii_digit) {
+                    let f = self.font(g.idx);
+                    let max = ('0'..='9')
+                        .map(|d| f.advance(f.glyph_id(d)))
+                        .fold(0.0, f32::max);
+                    g.dx += (max - g.adv) / 2.0;
+                    g.adv = max;
+                }
+            }
+        }
         let mut attach = attach;
         if let Some(lv) = &levels {
             let glyph_levels: Vec<u8> = placed.iter().map(|g| lv[g.ci]).collect();
@@ -920,6 +942,7 @@ impl Fonts {
         &self,
         out: &[Shaped],
         levels: Option<&[u8]>,
+        kern: bool,
     ) -> (Vec<Placed>, Vec<Option<(usize, f32, f32)>>) {
         let mut placed: Vec<Placed> = out
             .iter()
@@ -952,7 +975,8 @@ impl Fonts {
                 }
                 continue;
             }
-            if i > 0
+            if kern
+                && i > 0
                 && !marks[i - 1]
                 && placed[i - 1].idx == placed[i].idx
                 && !rtl(placed[i].ci)

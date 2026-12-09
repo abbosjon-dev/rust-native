@@ -78,6 +78,8 @@ fn anonymous(parent: &Style) -> Style {
         pixelated: parent.pixelated,
         hang_first: parent.hang_first,
         interp_size: parent.interp_size,
+        tabular_nums: parent.tabular_nums,
+        no_kern: parent.no_kern,
         underline_under: parent.underline_under,
         text_trim: parent.text_trim,
         zoom: parent.zoom,

@@ -458,3 +458,29 @@ fn box_decoration_break_clone() {
     assert!((xc - 10.0).abs() < 1.0, "clone: padding qayta: {xc}");
     assert!(red, "clone: fon qator boshida ham");
 }
+
+#[test]
+fn tabular_nums_and_font_kerning() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(400, 300),
+        || {
+            nur::el("div")
+                .child(nur::el("p").attr("class", "t").child("1111111111"))
+                .child(nur::el("p").attr("class", "t").child("0000000000"))
+                .child(nur::el("p").child("1111111111"))
+                .child(nur::el("p").child("AVAVAVAV"))
+                .child(nur::el("p").attr("class", "k").child("AVAVAVAV"))
+        },
+    ) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "p { margin: 0 } .t { font-variant-numeric: tabular-nums } .k { font-kerning: none }",
+    );
+    h.settle();
+    let w: Vec<f32> = h.backend.text_rects().iter().map(|r| r.1.w).collect();
+    assert!((w[0] - w[1]).abs() < 0.5, "tabular: {w:?}");
+    assert!(w[2] < w[0] - 3.0, "proporsional 1 tor: {w:?}");
+    assert!(w[4] > w[3] + 1.0, "kerningsiz kengroq: {w:?}");
+}
