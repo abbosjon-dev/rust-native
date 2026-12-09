@@ -704,6 +704,7 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `transition: opacity .3s, display .3s allow-discrete` (`transition-behavior`) — `display: none` bo'lganda element o'tishlar tugaguncha ko'rinib turadi (chiqish animatsiyasi; kirish — `@starting-style`).
 `grid-template-columns: subgrid` — ichki grid ota grid ustun treklaridan foydalanadi (qatorlar bo'ylab ustunlar tekislanadi; `auto` treklar ichki elementlardan o'lchanadi). Qatorlar uchun subgrid hali yo'q.
 `font-variant-numeric: tabular-nums` — raqamlar bir xil enda (jadval va taymerlar uchun); `font-kerning: none` — kerning o'chiriladi.
+`<ruby>asos<rt>izoh</rt></ruby>` — izoh kichik shriftda asos ustida, markazda; `<rp>` yashirin; asos matni qator tayanch chizig'ida.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

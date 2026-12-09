@@ -1159,6 +1159,8 @@ pub struct Style {
     pub grid: bool,
     /// `grid-template-columns: subgrid` — ustunlar ota grid treklaridan.
     pub subgrid_cols: bool,
+    /// `<ruby>` qutisi: tayanch chizig'i oxirgi (asosiy matn) qatoridan.
+    pub ruby: bool,
     /// `grid-template-columns` (bo'sh — bitta ustun).
     pub grid_cols: Rc<Vec<Track>>,
     /// `repeat(auto-fill, …)` = 1, `repeat(auto-fit, …)` = 2.
@@ -1366,6 +1368,7 @@ impl Style {
             shape_round: false,
             corner_shape: 0,
             subgrid_cols: false,
+            ruby: false,
             deco_clone: false,
             mask_size: None,
             mask_pos: None,
@@ -1546,9 +1549,11 @@ fn default_display(tag: &str) -> Display {
         "span" | "a" | "strong" | "em" | "b" | "i" | "u" | "s" | "ins" | "del" | "strike"
         | "cite" | "var" | "dfn" | "mark" | "abbr" | "kbd" | "samp" | "q" | "time" | "data"
         | "sub" | "sup" | "label" | "small" | "code" | "button" | "input" | "select"
-        | "textarea" | "img" | "svg" | "progress" | "meter" => Display::Inline,
+        | "textarea" | "img" | "svg" | "progress" | "meter" | "ruby" | "rt" => Display::Inline,
         "nur-r" => Display::Contents,
-        "head" | "style" | "script" | "title" | "meta" | "option" | "template" => Display::None,
+        "head" | "style" | "script" | "title" | "meta" | "option" | "template" | "rp" => {
+            Display::None
+        }
         _ => Display::Block,
     }
 }

@@ -484,3 +484,43 @@ fn tabular_nums_and_font_kerning() {
     assert!(w[2] < w[0] - 3.0, "proporsional 1 tor: {w:?}");
     assert!(w[4] > w[3] + 1.0, "kerningsiz kengroq: {w:?}");
 }
+
+#[test]
+fn ruby_annotation_above_base() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(400, 200),
+        || {
+            nur::el("p")
+                .child("Shahar ")
+                .child(
+                    nur::el("ruby")
+                        .child("Toshkent")
+                        .child(nur::el("rp").child("("))
+                        .child(nur::el("rt").child("poytaxt"))
+                        .child(nur::el("rp").child(")")),
+                )
+                .child(" katta")
+        },
+    ) else {
+        return;
+    };
+    h.backend
+        .add_stylesheet("p { margin: 20px 0; font-size: 20px }");
+    h.settle();
+    let r = h.backend.text_rects();
+    let get = |t: &str| {
+        r.iter()
+            .find(|x| x.0.trim() == t)
+            .unwrap_or_else(|| panic!("{t}: {r:?}"))
+            .1
+    };
+    let (rt, base, before) = (get("poytaxt"), get("Toshkent"), get("Shahar"));
+    assert!(rt.y + rt.h <= base.y + 1.0, "izoh ustida: {rt:?} {base:?}");
+    assert!(rt.h < base.h, "izoh kichik");
+    assert!(
+        (base.y + base.h - before.y - before.h).abs() < 1.0,
+        "asos qator bilan bir chiziqda: {base:?} {before:?}"
+    );
+    assert!(!h.backend.painted_text().contains('('), "rp ko'rinmaydi");
+}

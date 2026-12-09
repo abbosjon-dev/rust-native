@@ -442,6 +442,9 @@ fn box_baseline(ctx: &Ctx, b: &LBox) -> Option<f32> {
             let (asc, desc) = (f.ascender * s.font_size, -f.descender * s.font_size);
             Some(top + (b.h - iv - (asc + desc)) / 2.0 + asc)
         }
+        Kind::Block if b.style.ruby => flow(b)
+            .last()
+            .and_then(|c| box_baseline(ctx, c).map(|y| c.y + y)),
         Kind::Block | Kind::Flex => flow(b).find_map(|c| box_baseline(ctx, c).map(|y| c.y + y)),
     }
 }

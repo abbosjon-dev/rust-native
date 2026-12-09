@@ -341,6 +341,9 @@ impl Builder<'_> {
                 let style = Rc::new(style);
                 self.items(id, &style)
             }
+            _ if self.dom.tag(id) == "ruby" && style.display == Display::Inline => {
+                vec![Item::Box(self.ruby_box(id, Rc::new(style)))]
+            }
             _ => {
                 let style = Rc::new(style);
                 let mut out = Vec::new();
@@ -368,6 +371,64 @@ impl Builder<'_> {
                 out
             }
         }
+    }
+
+    /// `<ruby>asos<rt>izoh</rt></ruby>`: izoh kichik shriftda asos ustida,
+    /// ikkalasi markazda; quti matn ichida atom (tayanch — asos qatori).
+    fn ruby_box(&self, id: NodeId, style: Rc<Style>) -> LBox {
+        let dom = self.dom;
+        let (mut base, mut ann) = (String::new(), String::new());
+        let mut rt_style: Option<Style> = None;
+        for &c in &dom.node(id).children {
+            if dom.is_element(c) {
+                match dom.tag(c) {
+                    "rt" => {
+                        ann.push_str(dom.text_content(c).trim());
+                        if rt_style.is_none() {
+                            rt_style = Some(self.style_of(c, &style));
+                        }
+                    }
+                    "rp" => {}
+                    _ => base.push_str(&dom.text_content(c)),
+                }
+            } else if let Some(t) = dom.text(c) {
+                base.push_str(t);
+            }
+        }
+        let mut rs = rt_style.unwrap_or_else(|| (*style).clone());
+        if (rs.font_size - style.font_size).abs() < 0.01 {
+            rs.font_size = style.font_size * 0.5;
+        }
+        rs.line_height = rs.font_size * 1.2;
+        rs.lh_factor = None;
+        rs.display = Display::Inline;
+        let mut bs = (*style).clone();
+        bs.display = Display::Block;
+        bs.inline_block = true;
+        bs.width_fit = 1;
+        bs.text_align = crate::style::Align::Center;
+        bs.ruby = true;
+        let bs = Rc::new(bs);
+        let para = |text: String, st: Rc<Style>| {
+            let mut a = anonymous(&bs);
+            a.font_size = st.font_size;
+            a.line_height = st.line_height;
+            a.lh_factor = None;
+            LBox::new(
+                None,
+                Rc::new(a),
+                Kind::Para {
+                    runs: vec![Run::new(text, st)],
+                    lines: Vec::new(),
+                },
+            )
+        };
+        let mut b = LBox::new(Some(id), bs.clone(), Kind::Block);
+        if !ann.is_empty() {
+            b.children.push(para(ann, Rc::new(rs)));
+        }
+        b.children.push(para(base.trim().to_owned(), style));
+        b
     }
 
     fn element_box(&self, id: NodeId, style: Rc<Style>) -> LBox {
