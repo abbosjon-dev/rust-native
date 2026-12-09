@@ -72,6 +72,7 @@ fn anonymous(parent: &Style) -> Style {
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
         small_caps: parent.small_caps,
+        zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
         list_inside: parent.list_inside,

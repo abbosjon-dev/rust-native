@@ -667,6 +667,7 @@ Konteyner birliklari: `cqw`/`cqi`, `cqh`/`cqb`, `cqmin`/`cqmax` (eng yaqin konte
 `background-attachment: fixed` (va `background` qisqa yozuvida `fixed`) — gradient/rasm ko'rinish oynasiga bog'langan, aylantirganda qimirlamaydi.
 Bir nechta fon qatlami: `background: gradient1, gradient2, rang` / `background-image: a, b` — birinchisi eng ustida, rang eng ostida.
 `background-blend-mode: multiply, screen…` — fon qatlamlari (va `background-color`) bir-biri bilan aralashadi; alohida berilgan `background-color` gradient ostida ham chiziladi.
+`zoom: 2` / `zoom: 50%` — element va avlodlarining mutlaq uzunliklari (px, rem, shrift o'lchami) kattalashadi, ichma-ich ko'paytiriladi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

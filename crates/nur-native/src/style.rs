@@ -1046,6 +1046,8 @@ pub struct Style {
     pub text_stroke: (f32, Option<Color>),
     /// `text-emphasis`: belgi, rang (`None` — matn rangi), pastda (`under`).
     pub emphasis: Option<Rc<(String, Option<Color>, bool)>>,
+    /// Samarali `zoom` (meros, ko'paytiriladi).
+    pub zoom: f32,
     /// `font-variant-caps`: 1 — small-caps, 2 — all-small-caps.
     pub small_caps: u8,
     /// `text-underline-offset` (`None` — avtomatik).
@@ -1297,6 +1299,7 @@ impl Style {
             deco_thick: 0.0,
             deco_offset: None,
             small_caps: 0,
+            zoom: 1.0,
             emphasis: None,
             text_stroke: (0.0, None),
             list_inside: false,
@@ -1412,6 +1415,8 @@ pub struct Env {
     pub vh: f32,
     /// Eng yaqin konteynerning kontent o'lchami (`cqw`/`cqh`); yo'q bo'lsa — viewport.
     pub cq: (f32, f32),
+    /// Joriy `zoom` (ota-bobolar ko'paytmasi): mutlaq uzunliklar shunga ko'paytiriladi.
+    pub zoom: f32,
 }
 
 pub const UNDERLINE: u8 = 1;
@@ -1483,6 +1488,7 @@ pub fn compute(
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
         small_caps: parent.small_caps,
+        zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
         list_inside: parent.list_inside,
@@ -1693,6 +1699,28 @@ pub fn compute(
         }
         s.vars = Rc::new(vars);
     }
+    // `zoom`: shu element va avlodlarining mutlaq uzunliklari kattalashadi.
+    if let Some((_, v)) = all.iter().rev().find(|(k, _)| *k == "zoom") {
+        let v = substitute(v, &s.vars);
+        let v = v.trim();
+        let z = match v {
+            "normal" | "reset" => Some(1.0),
+            _ => v
+                .strip_suffix('%')
+                .and_then(|p| p.parse::<f32>().ok().map(|p| p / 100.0))
+                .or_else(|| v.parse::<f32>().ok()),
+        }
+        .filter(|z| *z > 0.0);
+        if let Some(z) = z {
+            s.zoom = parent.zoom * z;
+            s.font_size = parent.font_size * z;
+            s.line_height = parent.line_height * z;
+        }
+    }
+    let env = Env {
+        zoom: s.zoom,
+        ..env
+    };
     // Shrift o'lchami birinchi: `em` boshqa xossalarda unga bog'liq.
     for (k, v) in &all {
         let v = substitute(v, &s.vars);
@@ -1766,7 +1794,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 212] = [
+const PROPERTIES: [&str; 213] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1979,6 +2007,7 @@ const PROPERTIES: [&str; 212] = [
     "word-break",
     "word-spacing",
     "z-index",
+    "zoom",
 ];
 
 /// `@supports (nom: qiymat)`: xossa taniladimi (maxsus `--x` — har doim).
@@ -3175,8 +3204,8 @@ pub fn parse_len(v: &str, fs: f32, env: Env) -> Len {
         return Len::Auto;
     };
     match &v[num_end..] {
-        "" | "px" => Len::px(n),
-        "rem" => Len::px(n * env.root_font),
+        "" | "px" => Len::px(n * env.zoom),
+        "rem" => Len::px(n * env.root_font * env.zoom),
         "em" => Len::px(n * fs),
         "%" => Len::Val { px: 0.0, pct: n },
         "vh" | "dvh" | "svh" | "lvh" => Len::px(n * env.vh / 100.0),
@@ -3226,14 +3255,15 @@ fn calc(expr: &str, fs: f32, env: Env) -> Len {
 }
 
 fn font_size(v: &str, parent: f32, env: Env) -> Option<f32> {
+    let z = env.zoom;
     match v {
-        "x-small" => Some(10.0),
-        "small" => Some(13.0),
+        "x-small" => Some(10.0 * z),
+        "small" => Some(13.0 * z),
         "smaller" => Some(parent / 1.2),
         "larger" => Some(parent * 1.2),
-        "x-large" => Some(24.0),
-        "medium" => Some(16.0),
-        "large" => Some(18.0),
+        "x-large" => Some(24.0 * z),
+        "medium" => Some(16.0 * z),
+        "large" => Some(18.0 * z),
         "inherit" => Some(parent),
         _ => parse_len(v, parent, env).resolve(parent),
     }
@@ -4087,6 +4117,7 @@ mod tests {
         vw: 400.0,
         vh: 800.0,
         cq: (400.0, 800.0),
+        zoom: 1.0,
     };
 
     #[test]
