@@ -701,6 +701,7 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `box-decoration-break: clone` — qatorlarga bo'lingan inline element har qatorda to'liq quti (padding va radius bilan); standart `slice` da radius faqat boshi va oxirida.
 `interpolate-size: allow-keywords` — `height: 0` ↔ `height: auto` o'tishi silliq animatsiya bo'ladi (akkordeon); `auto` qiymati oldingi kadr layoutidan olinadi.
 `animation-range: entry 10% exit 90%` (`cover`, `contain`, `entry`, `exit`, `*-crossing`; `-start`/`-end` alohida) — `view()` vaqt chizig'ining qaysi bo'lagida animatsiya o'ynashi.
+`transition: opacity .3s, display .3s allow-discrete` (`transition-behavior`) — `display: none` bo'lganda element o'tishlar tugaguncha ko'rinib turadi (chiqish animatsiyasi; kirish — `@starting-style`).
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

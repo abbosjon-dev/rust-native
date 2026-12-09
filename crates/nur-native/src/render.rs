@@ -279,6 +279,9 @@ impl Builder<'_> {
 
     fn element(&self, id: NodeId, parent: &Rc<Style>) -> Vec<Item> {
         let mut style = self.style_of(id, parent);
+        let exiting = self
+            .anim
+            .is_some_and(|a| a.borrow_mut().discrete_display(id, &mut style));
         if let Some(anim) = self.anim
             && style.display != Display::None
         {
@@ -320,6 +323,9 @@ impl Builder<'_> {
                 self.env_at(id),
                 start.as_ref(),
             );
+            if exiting && anim.borrow_mut().exit_done(id) {
+                style.display = Display::None;
+            }
         }
         if style.display != Display::None
             && let Some(ops) = &style.counters

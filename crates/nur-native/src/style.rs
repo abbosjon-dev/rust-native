@@ -1887,7 +1887,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 260] = [
+const PROPERTIES: [&str; 261] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -2137,6 +2137,7 @@ const PROPERTIES: [&str; 260] = [
     "transform",
     "transform-origin",
     "transition",
+    "transition-behavior",
     "translate",
     "user-select",
     "vertical-align",
@@ -3248,6 +3249,15 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 .filter(|a| !a.name.is_empty() || k != "animation-name");
         }
         "transition" => s.transitions = crate::anim::parse_transition(v),
+        "transition-behavior" => {
+            let on = v
+                .split(',')
+                .next()
+                .is_some_and(|x| x.trim() == "allow-discrete");
+            for t in &mut s.transitions {
+                t.discrete = on;
+            }
+        }
         _ => {}
     }
 }

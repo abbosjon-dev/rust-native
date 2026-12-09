@@ -273,6 +273,8 @@ pub struct TransSpec {
     pub dur: f32,
     pub delay: f32,
     pub ease: Easing,
+    /// `transition-behavior: allow-discrete` (`display` ham o'tishda qatnashadi).
+    pub discrete: bool,
 }
 
 /// `.2s`, `200ms` → millisekund.
@@ -348,13 +350,18 @@ pub fn parse_transition(v: &str) -> Vec<TransSpec> {
         .into_iter()
         .filter_map(|item| {
             let (times, ease, words) = parts(item.trim());
-            let prop = words.into_iter().next().unwrap_or_else(|| "all".into());
+            let discrete = words.iter().any(|w| w == "allow-discrete");
+            let prop = words
+                .into_iter()
+                .find(|w| w != "allow-discrete" && w != "normal")
+                .unwrap_or_else(|| "all".into());
             let dur = times.first().copied().unwrap_or(0.0);
             (prop != "none" && dur > 0.0).then(|| TransSpec {
                 prop,
                 dur,
                 delay: times.get(1).copied().unwrap_or(0.0),
                 ease,
+                discrete,
             })
         })
         .collect()
@@ -592,6 +599,8 @@ pub struct Animator {
     pub view: Option<crate::layout::Rect>,
     /// Joriy element uchun aylantirish vaqt chizig'i ulushi (0..1).
     pub timeline_p: Option<f32>,
+    /// `display` o'tishi uchun: oxirgi ko'rinib turgan `display` qiymati.
+    shown_display: HashMap<NodeId, style::Display>,
     /// Oldingi kadrdagi `height: auto` qiymatlari (`interpolate-size`).
     pub auto_h: HashMap<NodeId, f32>,
 }
@@ -609,6 +618,43 @@ impl Animator {
         let seen = &self.seen;
         self.trans.retain(|id, _| seen.contains(id));
         self.anims.retain(|(id, _), _| seen.contains(id));
+        self.shown_display.retain(|id, _| seen.contains(id));
+    }
+
+    /// `transition: display … allow-discrete`: element `display: none` bo'lsa ham
+    /// o'tishlar tugaguncha oldingi `display` bilan ko'rinib turadi.
+    pub fn discrete_display(&mut self, id: NodeId, s: &mut Style) -> bool {
+        let discrete = s
+            .transitions
+            .iter()
+            .any(|t| t.discrete && (t.prop == "display" || t.prop == "all"));
+        if s.display != style::Display::None {
+            if discrete {
+                self.shown_display.insert(id, s.display);
+            } else {
+                self.shown_display.remove(&id);
+            }
+            return false;
+        }
+        match self.shown_display.get(&id) {
+            Some(d) if discrete => {
+                s.display = *d;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Chiqish o'tishi tugadimi (yashirish mumkin).
+    pub fn exit_done(&mut self, id: NodeId) -> bool {
+        let running = self
+            .trans
+            .get(&id)
+            .is_some_and(|e| e.running.iter().any(Option::is_some));
+        if !running {
+            self.shown_display.remove(&id);
+        }
+        !running
     }
 
     /// Kamida bitta animatsiya davom etyaptimi (keyingi kadr kerak).

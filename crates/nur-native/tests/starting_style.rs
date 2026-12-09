@@ -243,3 +243,35 @@ fn view_timeline_animation_range() {
         "entry 50% da tugaydi: {custom}"
     );
 }
+
+#[test]
+fn exit_transition_with_allow_discrete() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 200), || {
+        el("div")
+            .child(el("div").attr("id", "m").child("Xabar"))
+            .child(el("div").attr("id", "n").child("Oddiy"))
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "#m { transition: opacity 1s linear, display 1s allow-discrete }
+         #n { transition: opacity 1s linear }",
+    );
+    let b = &h.backend;
+    h.settle();
+    b.add_stylesheet("#m, #n { display: none; opacity: 0 }");
+    h.render();
+    h.advance(500);
+    h.render();
+    let t = b.painted_text();
+    assert!(
+        t.contains("Xabar"),
+        "chiqish o'tishi davomida ko'rinadi: {t}"
+    );
+    assert!(
+        !t.contains("Oddiy"),
+        "allow-discrete'siz darhol yashirinadi: {t}"
+    );
+    h.settle();
+    assert!(!b.painted_text().contains("Xabar"));
+}
