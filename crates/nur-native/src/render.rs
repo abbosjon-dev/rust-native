@@ -322,7 +322,29 @@ impl Builder<'_> {
             }
             _ => {
                 let style = Rc::new(style);
-                vec![Item::Box(self.element_box(id, style))]
+                let mut out = Vec::new();
+                // `::backdrop`: ochiq popover orqasida butun oynani qoplovchi quti.
+                if self.sheet.has_pseudo("backdrop")
+                    && self.dom.attr(id, "popover").is_some()
+                    && self.dom.flag(id, "popover-open")
+                {
+                    let mut decls = self.sheet.matching(self.state, id, Some("backdrop"));
+                    if !decls.is_empty() {
+                        let ua = [("position", "fixed"), ("inset", "0"), ("display", "block")];
+                        decls.splice(
+                            0..0,
+                            ua.into_iter().map(|(k, v)| crate::css::Decl {
+                                name: k.into(),
+                                value: v.into(),
+                                important: false,
+                            }),
+                        );
+                        let bs = compute("div", &decls, &[], &style, self.env);
+                        out.push(Item::Box(LBox::new(None, Rc::new(bs), Kind::Block)));
+                    }
+                }
+                out.push(Item::Box(self.element_box(id, style)));
+                out
             }
         }
     }

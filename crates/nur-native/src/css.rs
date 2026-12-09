@@ -420,6 +420,7 @@ impl Sheet {
                         | "marker"
                         | "first-letter"
                         | "first-line"
+                        | "backdrop"
                         | "before"
                         | "after"
                         | "-webkit-slider-thumb"

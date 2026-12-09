@@ -693,6 +693,7 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `text-underline-position: under` — tagchiziq pastki osma harflardan pastda.
 `@counter-style nom { system; symbols; prefix; suffix }` va `list-style: '→ '` — maxsus ro'yxat markerlari (cyclic, numeric, alphabetic, symbolic, fixed).
 `popover` atributi, `popovertarget` tugmasi va `:popover-open` — o'rtada ochiladigan oyna, tashqariga bosilsa yopiladi.
+`[popover]::backdrop` — ochiq popover orqasida butun oynani qoplovchi fon; `Escape` ochiq popoverlarni yopadi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

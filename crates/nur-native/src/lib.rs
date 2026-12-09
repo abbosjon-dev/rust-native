@@ -1776,9 +1776,30 @@ impl NativeBackend {
         }
         if key == "Escape" {
             // Sahifadagi belgilash Escape bilan yo'qoladi (keydown baribir yuborildi).
-            let mut st = self.st.borrow_mut();
-            if st.doc_sel.take().is_some() {
-                st.dirty = true;
+            let closed = {
+                let mut st = self.st.borrow_mut();
+                if st.doc_sel.take().is_some() {
+                    st.dirty = true;
+                }
+                // Ochiq `auto` popoverlar ham yopiladi.
+                let mut all = Vec::new();
+                st.dom.walk(st.html, &mut all);
+                let open: Vec<NodeId> = all
+                    .into_iter()
+                    .filter(|n| {
+                        st.dom.is_element(*n)
+                            && st.dom.attr(*n, "popover").is_some_and(|v| v != "manual")
+                            && st.dom.flag(*n, "popover-open")
+                    })
+                    .collect();
+                for p in &open {
+                    st.dom.set_flag(*p, "popover-open", false);
+                    st.dirty = true;
+                }
+                open
+            };
+            for p in closed {
+                self.fire(p, "toggle", Event::default());
             }
         }
         if kind == "date" && key == "ArrowDown" && !ctrl {

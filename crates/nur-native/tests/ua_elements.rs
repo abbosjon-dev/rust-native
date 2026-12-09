@@ -236,4 +236,36 @@ fn popover_toggles_and_light_dismisses() {
     h.click_at(390.0, 290.0);
     h.settle();
     assert!(!b.painted_text().contains("Menyu"));
+    // Escape ham yopadi.
+    h.click(b.find_by_attr("id", "b").unwrap());
+    h.settle();
+    assert!(b.painted_text().contains("Menyu"));
+    b.key("Escape", None, false, false);
+    h.settle();
+    assert!(!b.painted_text().contains("Menyu"));
+}
+
+#[test]
+fn popover_backdrop_covers_viewport() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(200, 100), || {
+        el("div")
+            .child(
+                el("button")
+                    .attr("id", "b")
+                    .attr("popovertarget", "p")
+                    .child("Ochish"),
+            )
+            .child(el("div").attr("id", "p").attr("popover", "").child("Menyu"))
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "body { background: white } [popover]::backdrop { background: rgb(0,0,255) }",
+    );
+    h.settle();
+    let corner = |c: &nur_native::raster::Canvas| c.px[(c.h - 2) * c.w + 2] & 0xffffff;
+    assert_ne!(corner(&h.render()), 0x0000ff);
+    h.click(h.backend.find_by_attr("id", "b").unwrap());
+    h.settle();
+    assert_eq!(corner(&h.render()), 0x0000ff);
 }
