@@ -59,6 +59,7 @@ fn anonymous(parent: &Style) -> Style {
         text_justify: parent.text_justify,
         text_align: parent.text_align,
         wrap_balance: parent.wrap_balance,
+        wrap_pretty: parent.wrap_pretty,
         hyphens: parent.hyphens,
         break_all: parent.break_all,
         tab_size: parent.tab_size,

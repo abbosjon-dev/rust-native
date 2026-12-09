@@ -459,6 +459,45 @@ fn layout_para(
     let (lines, h) = lay(max_w);
     let balance = runs.iter().any(|r| r.style.wrap_balance);
     let n = lines.len();
+    // `text-wrap: pretty`: oxirgi qatorda bitta so'z — biroz torroq en bilan
+    // qayta teriladi (qatorlar soni o'zgarmasa).
+    let lonely = |ls: &[Line]| {
+        ls.last().is_some_and(|l| {
+            l.frags
+                .iter()
+                .map(|f| f.text.split_whitespace().count())
+                .sum::<usize>()
+                == 1
+        })
+    };
+    if !balance
+        && n >= 2
+        && bands.is_empty()
+        && max_w > 0.0
+        && runs.iter().any(|r| r.style.wrap_pretty)
+        && lonely(&lines)
+    {
+        for k in 1..=8 {
+            let w = max_w * (1.0 - 0.03 * k as f32);
+            let (mut ls, h2) = lay(w);
+            if ls.len() != n {
+                break;
+            }
+            if !lonely(&ls) {
+                let extra = match align {
+                    Align::Center => (max_w - w) / 2.0,
+                    Align::End => max_w - w,
+                    _ => 0.0,
+                };
+                if extra > 0.0 {
+                    for f in ls.iter_mut().flat_map(|l| l.frags.iter_mut()) {
+                        f.x += extra;
+                    }
+                }
+                return (ls, h2);
+            }
+        }
+    }
     if !balance || !bands.is_empty() || !(2..=10).contains(&n) || max_w <= 0.0 {
         return (lines, h);
     }

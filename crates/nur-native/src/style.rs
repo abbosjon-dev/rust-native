@@ -1015,6 +1015,8 @@ pub struct Style {
     pub text_justify: bool,
     /// `text-wrap: balance` — qatorlar teng uzunlikda.
     pub wrap_balance: bool,
+    /// `text-wrap: pretty` — oxirgi qatorda yolg'iz so'z qolmaydi (meros).
+    pub wrap_pretty: bool,
     /// `hyphens`: 0 — none, 1 — manual (`&shy;`), 2 — auto (manual kabi).
     pub hyphens: u8,
     /// `word-break: break-all` / `line-break: anywhere`: istalgan harf orasida uziladi.
@@ -1320,6 +1322,7 @@ impl Style {
             clear: 0,
             flow_root: false,
             wrap_balance: false,
+            wrap_pretty: false,
             hyphens: 1,
             break_all: false,
             tab_size: 8,
@@ -1540,6 +1543,7 @@ pub fn compute(
         text_justify: parent.text_justify,
         text_align: parent.text_align,
         wrap_balance: parent.wrap_balance,
+        wrap_pretty: parent.wrap_pretty,
         hyphens: parent.hyphens,
         break_all: parent.break_all,
         tab_size: parent.tab_size,
@@ -2955,8 +2959,18 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 match t {
                     "nowrap" => s.nowrap = true,
                     "wrap" => s.nowrap = false,
-                    "balance" => s.wrap_balance = true,
-                    "pretty" | "stable" | "auto" => s.wrap_balance = false,
+                    "balance" => {
+                        s.wrap_balance = true;
+                        s.wrap_pretty = false;
+                    }
+                    "pretty" => {
+                        s.wrap_pretty = true;
+                        s.wrap_balance = false;
+                    }
+                    "stable" | "auto" => {
+                        s.wrap_balance = false;
+                        s.wrap_pretty = false;
+                    }
                     _ => {}
                 }
             }

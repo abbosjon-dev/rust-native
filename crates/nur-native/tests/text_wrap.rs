@@ -367,3 +367,56 @@ fn first_line_pseudo_styles_only_first_line() {
     assert_eq!(t.matches("Birinchi").count(), 1, "{t}");
     assert!(t.contains("davom"), "{t}");
 }
+
+#[test]
+fn text_wrap_pretty_avoids_orphan() {
+    use nur::backend::Backend as _;
+    let text = "Bugun ertalab bozorga borib olma nok uzum va qovun sotib oldik";
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(500, 400),
+        move || {
+            nur::el("div")
+                .child(nur::el("p").attr("id", "a").child(text))
+                .child(nur::el("p").attr("id", "b").child(text))
+        },
+    ) else {
+        return;
+    };
+    h.backend
+        .add_stylesheet("p { margin: 0 0 20px; font-size: 14px } #b { text-wrap: pretty }");
+    // Oxirgi qatordagi so'zlar soni va qatorlar soni.
+    let last = |id: &str| {
+        let r = h
+            .backend
+            .rect_of(h.backend.find_by_attr("id", id).unwrap())
+            .unwrap();
+        let mine: Vec<_> = h
+            .backend
+            .text_rects()
+            .into_iter()
+            .filter(|t| t.1.y >= r.y && t.1.y < r.y + r.h)
+            .collect();
+        let y = mine.iter().map(|t| t.1.y).fold(f32::MIN, f32::max);
+        let ys: std::collections::BTreeSet<i32> = mine.iter().map(|t| t.1.y as i32).collect();
+        let words: usize = mine
+            .iter()
+            .filter(|t| t.1.y >= y - 0.5)
+            .map(|t| t.0.split_whitespace().count())
+            .sum();
+        (words, ys.len())
+    };
+    let mut checked = 0;
+    for w in (120..400).step_by(7) {
+        h.backend.add_stylesheet(&format!("p {{ width: {w}px }}"));
+        h.settle();
+        h.render();
+        let (wa, na) = last("a");
+        if wa == 1 && na >= 2 {
+            let (wb, nb) = last("b");
+            assert!(wb >= 2, "en {w}: pretty oxirida {wb} so'z");
+            assert_eq!(na, nb, "qatorlar soni o'zgarmaydi");
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "yolg'iz so'zli holat topilmadi");
+}
