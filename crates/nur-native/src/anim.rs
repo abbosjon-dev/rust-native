@@ -104,6 +104,52 @@ pub struct AnimSpec {
     /// `animation-timeline`: 0 vaqt, 1 `scroll()` (eng yaqin), 2 `scroll(root)`,
     /// 3 `scroll(self)`, 4 `view()`.
     pub timeline: u8,
+    /// `animation-range`: (bosqich, ulush) boshi va oxiri — bosqich: 0 cover,
+    /// 1 contain, 2 entry, 3 exit, 4 entry-crossing, 5 exit-crossing.
+    pub range: [(u8, f32); 2],
+}
+
+/// Standart `animation-range: normal` (cover 0% … cover 100%).
+pub const RANGE_NORMAL: [(u8, f32); 2] = [(0, 0.0), (0, 1.0)];
+
+fn range_phase(w: &str) -> Option<u8> {
+    Some(match w {
+        "cover" => 0,
+        "contain" => 1,
+        "entry" => 2,
+        "exit" => 3,
+        "entry-crossing" => 4,
+        "exit-crossing" => 5,
+        _ => return None,
+    })
+}
+
+/// `entry 10%` yoki `entry` (`def` — foizsiz bo'lsa ulush).
+fn range_point(t: &[&str], def: f32) -> Option<(u8, f32)> {
+    let ph = range_phase(t.first()?)?;
+    let pct = t
+        .get(1)
+        .and_then(|p| p.strip_suffix('%'))
+        .and_then(|p| p.parse::<f32>().ok())
+        .map_or(def, |p| p / 100.0);
+    Some((ph, pct))
+}
+
+/// `animation-range: entry 10% exit 90%` / `contain` / `normal`.
+pub fn parse_range(v: &str) -> [(u8, f32); 2] {
+    let t: Vec<&str> = v.split_whitespace().collect();
+    if t.is_empty() || t[0] == "normal" {
+        return RANGE_NORMAL;
+    }
+    let has_pct = t.get(1).is_some_and(|x| x.ends_with('%'));
+    let start = range_point(&t, 0.0).unwrap_or((0, 0.0));
+    let rest = &t[if has_pct { 2 } else { 1 }..];
+    let end = if rest.is_empty() {
+        (start.0, 1.0)
+    } else {
+        range_point(rest, 1.0).unwrap_or((0, 1.0))
+    };
+    [start, end]
 }
 
 impl AnimSpec {
@@ -145,6 +191,7 @@ impl AnimSpec {
             fill: 0,
             paused: false,
             timeline: 0,
+            range: RANGE_NORMAL,
         });
         match k {
             "animation-name" => {
@@ -157,6 +204,15 @@ impl AnimSpec {
             "animation-duration" => s.dur = time(first).unwrap_or(0.0),
             "animation-delay" => s.delay = time(first).unwrap_or(0.0),
             "animation-timing-function" => s.ease = Easing::parse(first).unwrap_or(Easing::EASE),
+            "animation-range" => s.range = parse_range(first),
+            "animation-range-start" => {
+                let t: Vec<&str> = first.split_whitespace().collect();
+                s.range[0] = range_point(&t, 0.0).unwrap_or((0, 0.0));
+            }
+            "animation-range-end" => {
+                let t: Vec<&str> = first.split_whitespace().collect();
+                s.range[1] = range_point(&t, 1.0).unwrap_or((0, 1.0));
+            }
             "animation-timeline" => {
                 let f = first.replace(' ', "");
                 s.timeline = match f.as_str() {
@@ -276,6 +332,7 @@ pub fn parse_animation(v: &str) -> Option<AnimSpec> {
         fill: 0,
         paused: false,
         timeline: 0,
+        range: RANGE_NORMAL,
     };
     for w in &words {
         if *w != spec.name {
@@ -736,7 +793,12 @@ impl Animator {
     }
 
     /// `animation-timeline` ulushi: `ancestors` — elementdan ildizgacha (o'zi birinchi).
-    pub fn timeline_progress(&self, kind: u8, ancestors: &[NodeId]) -> Option<f32> {
+    pub fn timeline_progress(
+        &self,
+        kind: u8,
+        range: [(u8, f32); 2],
+        ancestors: &[NodeId],
+    ) -> Option<f32> {
         let frac = |n: NodeId| {
             let (off, max) = self.scrollers.get(&n).copied().unwrap_or((0.0, 0.0));
             if max > 0.0 { off / max } else { 0.0 }
@@ -756,8 +818,23 @@ impl Animator {
                     .filter(|n| Some(*n) != self.root)
                     .and_then(|n| self.rects.get(&n).copied())
                     .or(self.view)?;
-                let range = port.h + el.h;
-                (range > 0.0).then(|| ((port.y + port.h - el.y) / range).clamp(0.0, 1.0))
+                // `d` — element ko'rinish oynasiga kirgandan beri o'tgan masofa.
+                let (p, e) = (port.h, el.h);
+                let d = port.y + port.h - el.y;
+                let span = |ph: u8| match ph {
+                    1 => (e.min(p), e.max(p)),
+                    2 => (0.0, e.min(p)),
+                    3 => (e.max(p), p + e),
+                    4 => (0.0, e),
+                    5 => (p, p + e),
+                    _ => (0.0, p + e),
+                };
+                let at = |(ph, f): (u8, f32)| {
+                    let (a, b) = span(ph);
+                    a + (b - a) * f
+                };
+                let (a, b) = (at(range[0]), at(range[1]));
+                (b > a).then(|| ((d - a) / (b - a)).clamp(0.0, 1.0))
             }
             _ => Some(nearest().or(self.root).map_or(0.0, frac)),
         }

@@ -301,16 +301,16 @@ impl Builder<'_> {
                 .animation
                 .iter()
                 .chain(style.more_anims.iter().flat_map(|m| m.iter()))
-                .map(|a| a.timeline)
-                .find(|t| *t != 0);
-            let p = tl.and_then(|kind| {
+                .map(|a| (a.timeline, a.range))
+                .find(|t| t.0 != 0);
+            let p = tl.and_then(|(kind, range)| {
                 let mut chain = vec![id];
                 let mut cur = self.dom.node(id).parent;
                 while let Some(a) = cur {
                     chain.push(a);
                     cur = self.dom.node(a).parent;
                 }
-                anim.borrow().timeline_progress(kind, &chain)
+                anim.borrow().timeline_progress(kind, range, &chain)
             });
             anim.borrow_mut().timeline_p = p;
             anim.borrow_mut().apply_from(

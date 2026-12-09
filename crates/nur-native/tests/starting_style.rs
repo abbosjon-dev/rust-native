@@ -203,3 +203,43 @@ fn interpolate_size_height_auto() {
     let mid = y() - y0;
     assert!((mid - 50.0).abs() < 15.0, "qaytishda o'rtada: {mid}");
 }
+
+#[test]
+fn view_timeline_animation_range() {
+    let make = |range: &'static str| {
+        let h = Headless::new(&Options::new("t").ephemeral().size(400, 200), || {
+            el("div")
+                .child(el("div").style("height", "300px"))
+                .child(el("div").attr("id", "c"))
+                .child(el("div").style("height", "600px"))
+        })?;
+        h.backend.add_stylesheet(&format!(
+            "@keyframes grow {{ from {{ width: 0px }} to {{ width: 400px }} }}
+             #c {{ height: 100px; width: 0px; animation: grow linear;
+                   animation-timeline: view(); animation-range: {range} }}"
+        ));
+        h.backend.set_smooth_scroll(false);
+        h.settle();
+        h.backend.wheel(100.0, 100.0, 150.0);
+        h.settle();
+        h.render();
+        h.render();
+        let b = &h.backend;
+        Some(b.rect_of(b.find_by_attr("id", "c").unwrap()).unwrap().w)
+    };
+    let Some(entry) = make("entry") else {
+        return;
+    };
+    // Oyna 200, karta 100: 150 siljishda karta 50 px kirgan — entry yarmi.
+    assert!((entry - 200.0).abs() < 10.0, "entry: {entry}");
+    let cover = make("normal").unwrap();
+    assert!(
+        (cover - 400.0 * 50.0 / 300.0).abs() < 10.0,
+        "cover: {cover}"
+    );
+    let custom = make("entry 0% entry 50%").unwrap();
+    assert!(
+        (custom - 400.0).abs() < 10.0,
+        "entry 50% da tugaydi: {custom}"
+    );
+}

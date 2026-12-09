@@ -700,6 +700,7 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `mask-size`, `mask-position`, `mask-repeat` (va `mask: url() right bottom / 16px repeat-x` qisqa yozuvi) — ikonka niqobi o'lchami, joyi va takrorlanishi.
 `box-decoration-break: clone` — qatorlarga bo'lingan inline element har qatorda to'liq quti (padding va radius bilan); standart `slice` da radius faqat boshi va oxirida.
 `interpolate-size: allow-keywords` — `height: 0` ↔ `height: auto` o'tishi silliq animatsiya bo'ladi (akkordeon); `auto` qiymati oldingi kadr layoutidan olinadi.
+`animation-range: entry 10% exit 90%` (`cover`, `contain`, `entry`, `exit`, `*-crossing`; `-start`/`-end` alohida) — `view()` vaqt chizig'ining qaysi bo'lagida animatsiya o'ynashi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi
