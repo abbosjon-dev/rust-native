@@ -420,3 +420,41 @@ fn text_wrap_pretty_avoids_orphan() {
     }
     assert!(checked > 0, "yolg'iz so'zli holat topilmadi");
 }
+
+#[test]
+fn box_decoration_break_clone() {
+    use nur::backend::Backend as _;
+    let run = |clone: bool| {
+        let h = nur_native::Headless::new(
+            &nur_native::Options::new("t").ephemeral().size(300, 200),
+            move || {
+                nur::el("p").child(
+                    nur::el("span")
+                        .attr("class", if clone { "c" } else { "s" })
+                        .child("Bir ikki uch tort besh olti yetti sakkiz toqqiz on"),
+                )
+            },
+        )?;
+        h.backend.add_stylesheet(
+            "p { margin: 0; width: 150px; line-height: 30px } span { background: rgb(255,0,0); padding: 0 10px } .c { box-decoration-break: clone }",
+        );
+        h.settle();
+        let c = h.render();
+        let rects = h.backend.text_rects();
+        let y1 = rects.iter().map(|r| r.1.y).fold(f32::MAX, f32::min);
+        let x2 = rects
+            .iter()
+            .filter(|r| r.1.y > y1 + 5.0)
+            .map(|r| r.1.x)
+            .fold(f32::MAX, f32::min);
+        let k = c.w as f32 / 300.0;
+        let red = c.px[(45.0 * k) as usize * c.w + (2.0 * k) as usize] & 0xffffff == 0xff0000;
+        Some((x2, red))
+    };
+    let (Some((xs, _)), Some((xc, red))) = (run(false), run(true)) else {
+        return;
+    };
+    assert!(xs < 1.0, "slice: ikkinchi qator chetdan: {xs}");
+    assert!((xc - 10.0).abs() < 1.0, "clone: padding qayta: {xc}");
+    assert!(red, "clone: fon qator boshida ham");
+}

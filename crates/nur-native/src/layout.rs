@@ -575,8 +575,29 @@ fn layout_para_lines(
             last.0 = "-".to_owned();
         }
         cur.retain(|a| !is_break_mark(&a.0));
+        // `box-decoration-break: clone`: bo'lingan inline quti qator chetlarida
+        // ham padding oladi.
+        let clone_pad = |ri: usize, start: bool| -> f32 {
+            let ri = runs[ri].alt_of.unwrap_or(ri);
+            let Some(bs) = runs[ri].boxed.as_ref().filter(|b| b.deco_clone) else {
+                return 0.0;
+            };
+            let same = |r: &Run| r.boxed.as_ref().is_some_and(|o| Rc::ptr_eq(o, bs));
+            let edge = if start {
+                runs.iter().position(same)
+            } else {
+                runs.iter().rposition(same)
+            };
+            if edge == Some(ri) {
+                0.0
+            } else {
+                bs.padding[if start { 3 } else { 1 }].or0(0.0)
+            }
+        };
+        let head = cur.first().map_or(0.0, |a| clone_pad(a.1, true));
+        let tail = cur.last().map_or(0.0, |a| clone_pad(a.1, false));
         let mut frags: Vec<Frag> = Vec::new();
-        let mut x = lead;
+        let mut x = lead + head;
         for (text, run, w) in cur.drain(..) {
             match frags.last_mut() {
                 Some(f) if f.run == run => {
@@ -587,6 +608,7 @@ fn layout_para_lines(
             }
             x += w;
         }
+        x += tail;
         // Har bo'lak: tayanch chiziqdan yuqori va pastki qismi.
         let (mut above, mut below) = (0.0f32, 0.0f32);
         for f in &frags {

@@ -1057,6 +1057,8 @@ pub struct Style {
     pub shape_round: bool,
     /// `corner-shape`: 0 round, 1 bevel, 2 notch, 3 scoop, 4 squircle, 5 square.
     pub corner_shape: u8,
+    /// `box-decoration-break: clone` — qatorlarga bo'lingan inline quti har bo'lakda to'liq.
+    pub deco_clone: bool,
     /// `counter-reset` (0) / `counter-set` (1) / `counter-increment` (2) amallari.
     pub counters: Option<Rc<[CounterOp]>>,
     /// `text-decoration-line` bitlari: [`UNDERLINE`], [`OVERLINE`], [`LINE_THROUGH`].
@@ -1355,6 +1357,7 @@ impl Style {
             text_trim: 0,
             shape_round: false,
             corner_shape: 0,
+            deco_clone: false,
             mask_size: None,
             mask_pos: None,
             mask_repeat: 0,
@@ -1880,7 +1883,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 255] = [
+const PROPERTIES: [&str; 256] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1949,6 +1952,7 @@ const PROPERTIES: [&str; 255] = [
     "border-top-width",
     "border-width",
     "bottom",
+    "box-decoration-break",
     "box-shadow",
     "box-sizing",
     "break-after",
@@ -3107,6 +3111,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 0
             };
         }
+        "box-decoration-break" | "-webkit-box-decoration-break" => s.deco_clone = v == "clone",
         "corner-shape" => {
             s.corner_shape = match tokens(v).first().map(String::as_str) {
                 Some("bevel") => 1,

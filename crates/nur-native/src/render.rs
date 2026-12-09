@@ -2512,12 +2512,40 @@ impl Painter<'_> {
             let (asc, desc) = (face.ascender * bs.font_size, -face.descender * bs.font_size);
             let base = y + line.y + line.baseline - bs.shift;
             // Gorizontal padding — spacer bo'laklari ichida.
-            let left = x + a.x;
+            // Inline quti qatorlarga bo'linsa: `slice` — burchaklar faqat boshi va
+            // oxirida; `clone` — har bo'lak to'liq quti (padding va radius bilan).
+            let same = |r: &Run| r.boxed.as_ref().is_some_and(|o| Rc::ptr_eq(o, &bs));
+            let first = runs.iter().position(same);
+            let last = runs.iter().rposition(same);
+            let opens =
+                first == Some(a.run) || runs[a.run].alt_of.is_some_and(|o| Some(o) == first);
+            let closes = last == Some(z.run) || runs[z.run].alt_of.is_some_and(|o| Some(o) == last);
+            let mut left = x + a.x;
+            let mut w = z.x + z.w - a.x;
+            let mut r = bs.radius;
+            if bs.deco_clone {
+                // Padding joyi layout'da ajratilgan (qator chetida).
+                if !opens {
+                    left -= pad[3];
+                    w += pad[3];
+                }
+                if !closes {
+                    w += pad[1];
+                }
+            } else {
+                if !opens {
+                    r[0] = 0.0;
+                    r[3] = 0.0;
+                }
+                if !closes {
+                    r[1] = 0.0;
+                    r[2] = 0.0;
+                }
+            }
             let top = base - asc - pad[0];
-            let w = z.x + z.w - a.x;
             let h = asc + desc + pad[0] + pad[2];
             let mut p = Path::new();
-            self.rrect(&mut p, left, top, w, h, bs.radius, false);
+            self.rrect(&mut p, left, top, w, h, r, false);
             self.canvas.fill_path(&p, bs.bg.with_alpha(opacity), clip);
             i = j + 1;
         }
