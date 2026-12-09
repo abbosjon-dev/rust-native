@@ -407,6 +407,7 @@ impl Sheet {
                         | "selection"
                         | "marker"
                         | "first-letter"
+                        | "first-line"
                         | "before"
                         | "after"
                         | "-webkit-slider-thumb"

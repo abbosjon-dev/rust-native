@@ -1082,6 +1082,8 @@ pub struct Style {
     pub pixelated: bool,
     /// `hanging-punctuation: first` — ochuvchi tinish belgisi chetdan tashqarida (meros).
     pub hang_first: bool,
+    /// `text-underline-position: under` — tagchiziq pastki osma harflardan pastda (meros).
+    pub underline_under: bool,
     /// `list-style-image: url(...)` — marker o'rnida rasm (meros).
     pub list_image: Option<Image>,
     /// `quotes`: darajalar bo'yicha (ochuvchi, yopuvchi) juftlar; `None` — standart.
@@ -1348,6 +1350,7 @@ impl Style {
             list_image: None,
             pixelated: false,
             hang_first: false,
+            underline_under: false,
             field_content: false,
             break_avoid: false,
             break_before: false,
@@ -1552,6 +1555,7 @@ pub fn compute(
         list_image: parent.list_image.clone(),
         pixelated: parent.pixelated,
         hang_first: parent.hang_first,
+        underline_under: parent.underline_under,
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
@@ -1858,7 +1862,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 249] = [
+const PROPERTIES: [&str; 250] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -2090,6 +2094,7 @@ const PROPERTIES: [&str; 249] = [
     "text-shadow",
     "text-transform",
     "text-underline-offset",
+    "text-underline-position",
     "text-wrap",
     "text-wrap-mode",
     "text-wrap-style",
@@ -2492,6 +2497,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.inset[i] = Len::Auto;
         }
         "field-sizing" => s.field_content = v.trim() == "content",
+        "text-underline-position" => s.underline_under = v.contains("under"),
         "hanging-punctuation" => s.hang_first = tokens(v).iter().any(|t| t == "first"),
         "image-rendering" => s.pixelated = matches!(v, "pixelated" | "crisp-edges"),
         "list-style-image" => s.list_image = parse_image(v.trim()),

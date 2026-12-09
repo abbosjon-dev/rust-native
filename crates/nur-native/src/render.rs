@@ -76,6 +76,7 @@ fn anonymous(parent: &Style) -> Style {
         list_image: parent.list_image.clone(),
         pixelated: parent.pixelated,
         hang_first: parent.hang_first,
+        underline_under: parent.underline_under,
         text_trim: parent.text_trim,
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
@@ -405,6 +406,9 @@ impl Builder<'_> {
             None
         };
         b.children = self.children_with(id, &style, is_flex, prefix);
+        if !is_flex && style.display != Display::Inline && self.sheet.has_pseudo("first-line") {
+            self.first_line(id, &style, &mut b.children);
+        }
         // `order`: flex/grid bolalari shu tartibda joylanadi va chiziladi.
         if is_flex && b.children.iter().any(|c| c.style.order != 0) {
             b.children.sort_by_key(|c| c.style.order);
@@ -753,6 +757,59 @@ impl Builder<'_> {
             parts.push(Item::Text(Run::new(rest[end..].to_owned(), base)));
         }
         out.splice(i..=i, parts);
+    }
+
+    /// `::first-line`: blokning birinchi paragrafidagi har run uchun nusxa —
+    /// birinchi qatorda shu uslub (rang, shrift, harf oralig'i, bezak) ishlatiladi.
+    fn first_line(&self, id: NodeId, style: &Rc<Style>, kids: &mut [LBox]) {
+        let Some(LBox {
+            kind: Kind::Para { runs, .. },
+            ..
+        }) = kids.first_mut()
+        else {
+            return;
+        };
+        let decls = self.sheet.matching(self.state, id, Some("first-line"));
+        if decls.is_empty() {
+            return;
+        }
+        let fl = compute("span", &decls, &[], style, self.env);
+        let n = runs.len();
+        for i in 0..n {
+            if runs[i].atom.is_some() || runs[i].alt_of.is_some() {
+                continue;
+            }
+            let mut st = (*runs[i].style).clone();
+            if fl.color != style.color {
+                st.color = fl.color;
+            }
+            if fl.font_size != style.font_size {
+                st.font_size = fl.font_size;
+                st.line_height = st.line_height.max(fl.line_height);
+            }
+            if fl.weight != style.weight {
+                st.weight = fl.weight;
+            }
+            if fl.italic != style.italic {
+                st.italic = fl.italic;
+            }
+            if fl.letter_spacing != style.letter_spacing {
+                st.letter_spacing = fl.letter_spacing;
+            }
+            if fl.deco != style.deco {
+                st.deco = fl.deco;
+            }
+            let r = &runs[i];
+            let alt = Run {
+                boxed: r.boxed.clone(),
+                spacer: r.spacer,
+                node: r.node,
+                alt_of: Some(i),
+                ..Run::new(String::new(), Rc::new(st))
+            };
+            runs[i].first_line = Some(runs.len());
+            runs.push(alt);
+        }
     }
 
     /// `counter-reset` → `counter-set` → `counter-increment` (CSS tartibi).
@@ -2767,7 +2824,11 @@ impl Painter<'_> {
         let lines = [
             (
                 crate::style::UNDERLINE,
-                base + rs.deco_offset.unwrap_or(fs * 0.1) + t / 2.0,
+                base + rs.deco_offset.unwrap_or(if rs.underline_under {
+                    fs * 0.25
+                } else {
+                    fs * 0.1
+                }) + t / 2.0,
             ),
             (crate::style::OVERLINE, base - fs * 0.85),
             (crate::style::LINE_THROUGH, base - fs * 0.3),

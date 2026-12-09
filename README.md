@@ -689,6 +689,8 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `hanging-punctuation: first` — paragraf boshidagi ochuvchi qo'shtirnoq yoki qavs chetdan tashqariga osiladi.
 `round(up, 101px, 25px)`, `mod()`, `rem()`, `abs()`, `hypot()`, `env(safe-area-inset-*, zaxira)` — CSS matematik funksiyalari.
 `image-set(url(a.png) 1x, url(b.png) 2x)` — eng yuqori zichlikdagi rasm tanlanadi.
+`::first-line` — paragrafning birinchi qatori alohida uslubda (rang, shrift o'lchami, qalinlik, harf oralig'i); qator uzilishi shu uslub bilan hisoblanadi.
+`text-underline-position: under` — tagchiziq pastki osma harflardan pastda.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

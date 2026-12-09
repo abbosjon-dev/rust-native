@@ -323,3 +323,47 @@ fn hanging_punctuation_first() {
     assert!((a - 40.0).abs() < 0.5, "{a}");
     assert!(b < 36.0, "« chetdan tashqarida: {b}");
 }
+
+#[test]
+fn first_line_pseudo_styles_only_first_line() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(300, 300),
+        || {
+            nur::el("p").attr("id", "p").child(
+                "Birinchi qator katta harflar bilan yoziladi keyingilari esa oddiy bo'lib qoladi va davom etadi.",
+            )
+        },
+    ) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "p { margin: 0; width: 200px; font-size: 12px; line-height: 16px } p::first-line { font-size: 20px; color: rgb(255,0,0) }",
+    );
+    h.settle();
+    let rects = h.backend.text_rects();
+    let first_y = rects.iter().map(|r| r.1.y).fold(f32::MAX, f32::min);
+    type Rows = Vec<(usize, f32)>;
+    let (first, rest): (Rows, Rows) = (
+        rects
+            .iter()
+            .filter(|r| r.1.y < first_y + 1.0)
+            .map(|r| (r.0.trim().chars().count(), r.1.w))
+            .collect(),
+        rects
+            .iter()
+            .filter(|r| r.1.y >= first_y + 1.0)
+            .map(|r| (r.0.trim().chars().count(), r.1.w))
+            .collect(),
+    );
+    assert!(!first.is_empty() && !rest.is_empty());
+    // Harf boshiga o'rtacha en: birinchi qatorda ~20/12 marta katta.
+    let per = |v: &[(usize, f32)]| {
+        v.iter().map(|r| r.1).sum::<f32>() / v.iter().map(|r| r.0).sum::<usize>() as f32
+    };
+    let (a, b) = (per(&first), per(&rest));
+    assert!(a > b * 1.4, "{a} / {b}");
+    let t = h.backend.painted_text();
+    assert_eq!(t.matches("Birinchi").count(), 1, "{t}");
+    assert!(t.contains("davom"), "{t}");
+}

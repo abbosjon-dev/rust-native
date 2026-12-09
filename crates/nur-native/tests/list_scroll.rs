@@ -111,3 +111,25 @@ fn scrollbar_colors() {
         .count();
     assert!((cols as f32 / k - 3.0).abs() < 1.5, "{cols}");
 }
+
+#[test]
+fn underline_position_under() {
+    let line = |pos: &'static str| {
+        let h = Headless::new(&Options::new("t").ephemeral().size(200, 100), move || {
+            el("p")
+                .style("text-decoration", "underline red 2px")
+                .style("color", "white")
+                .style("font-size", "20px")
+                .style("text-underline-position", pos)
+                .child("Matn")
+        })?;
+        h.settle();
+        let c = h.render();
+        let k = c.w as f32 / 200.0;
+        Some(*red_rows(&c).last()? as f32 / k)
+    };
+    let (Some(a), Some(b)) = (line("auto"), line("under")) else {
+        return;
+    };
+    assert!(b - a > 2.0, "{a} {b}");
+}

@@ -36,6 +36,10 @@ pub struct Run {
     /// Matnni o'rab turgan eng ichki inline element (`<a>`, `<span onclick>`):
     /// uning bo'laklari bosish maydoni bo'ladi.
     pub node: Option<NodeId>,
+    /// `::first-line`: birinchi qatorda shu run o'rniga ishlatiladigan nusxa indeksi.
+    pub first_line: Option<usize>,
+    /// Bu run — `::first-line` nusxasi (asl run indeksi); atomlarga kirmaydi.
+    pub alt_of: Option<usize>,
 }
 
 impl Run {
@@ -50,6 +54,8 @@ impl Run {
             valign: 0,
             atom_base: None,
             node: None,
+            first_line: None,
+            alt_of: None,
         }
     }
 
@@ -64,15 +70,9 @@ impl Run {
 
     pub fn spacer(w: f32, style: Rc<Style>, boxed: Option<Rc<Style>>) -> Self {
         Self {
-            text: String::new(),
-            style,
             boxed,
             spacer: w,
-            atom: None,
-            atom_h: 0.0,
-            valign: 0,
-            atom_base: None,
-            node: None,
+            ..Self::new(String::new(), style)
         }
     }
 }
@@ -299,6 +299,9 @@ fn is_break_mark(t: &str) -> bool {
 fn atoms(runs: &[Run]) -> Vec<(String, usize, bool)> {
     let mut out: Vec<(String, usize, bool)> = Vec::new();
     for (ri, run) in runs.iter().enumerate() {
+        if run.alt_of.is_some() {
+            continue;
+        }
         if run.spacer > 0.0 || run.atom.is_some() {
             out.push((String::new(), ri, false));
             continue;
@@ -570,6 +573,11 @@ fn layout_para_lines(
         });
     };
     for (text, run, space) in atoms {
+        // `::first-line`: birinchi qator hali to'lmagan — nusxa uslubi.
+        let run = match runs[run].first_line {
+            Some(alt) if lines.is_empty() => alt,
+            _ => run,
+        };
         let s = &runs[run].style;
         if text == "\n" && !space {
             // Qattiq uzilish: bo'sh qator ham strut balandligida qoladi.
@@ -614,9 +622,43 @@ fn layout_para_lines(
                 _ => Vec::new(),
             };
             flush(&mut cur, &mut lines);
+            // Birinchi qatordan ko'chgan bo'laklar asl uslubiga qaytadi.
+            let carry: Vec<(String, usize, f32)> = carry
+                .into_iter()
+                .map(|(t, r, w)| match runs[r].alt_of {
+                    Some(o) => {
+                        let w = if runs[o].spacer > 0.0 {
+                            runs[o].spacer
+                        } else {
+                            measure(ctx, &t, &runs[o].style)
+                                + if t == " " {
+                                    runs[o].style.word_spacing
+                                } else {
+                                    0.0
+                                }
+                        };
+                        (t, o, w)
+                    }
+                    None => (t, r, w),
+                })
+                .collect();
             cur_w = carry.iter().map(|a| a.2).sum();
             cur = carry;
         }
+        let (run, s) = match runs[run].alt_of {
+            Some(o) if !lines.is_empty() => {
+                let s = &runs[o].style;
+                w = if runs[o].spacer > 0.0 {
+                    runs[o].spacer
+                } else if is_break_mark(&text) {
+                    0.0
+                } else {
+                    measure(ctx, &text, s) + if space { s.word_spacing } else { 0.0 }
+                };
+                (o, s)
+            }
+            _ => (run, s),
+        };
         if !nowrap && !space && w > max_w + 0.01 && max_w > 0.0 {
             // Juda uzun so'z — harflar bo'yicha bo'lamiz (overflow-wrap: anywhere).
             let mut piece = String::new();
