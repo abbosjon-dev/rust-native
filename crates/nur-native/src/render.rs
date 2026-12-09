@@ -245,6 +245,23 @@ impl Builder<'_> {
                     .unwrap_or_default();
                 compute(self.dom.tag(id), &decls, &inline, parent, self.env_at(id))
             });
+            // `animation-timeline: scroll() / view()` — aylantirish ulushi.
+            let tl = style
+                .animation
+                .iter()
+                .chain(style.more_anims.iter().flat_map(|m| m.iter()))
+                .map(|a| a.timeline)
+                .find(|t| *t != 0);
+            let p = tl.and_then(|kind| {
+                let mut chain = vec![id];
+                let mut cur = self.dom.node(id).parent;
+                while let Some(a) = cur {
+                    chain.push(a);
+                    cur = self.dom.node(a).parent;
+                }
+                anim.borrow().timeline_progress(kind, &chain)
+            });
+            anim.borrow_mut().timeline_p = p;
             anim.borrow_mut().apply_from(
                 id,
                 &mut style,

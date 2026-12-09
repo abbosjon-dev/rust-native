@@ -101,6 +101,9 @@ pub struct AnimSpec {
     pub fill: u8,
     /// `animation-play-state: paused`.
     pub paused: bool,
+    /// `animation-timeline`: 0 vaqt, 1 `scroll()` (eng yaqin), 2 `scroll(root)`,
+    /// 3 `scroll(self)`, 4 `view()`.
+    pub timeline: u8,
 }
 
 impl AnimSpec {
@@ -141,6 +144,7 @@ impl AnimSpec {
             direction: 0,
             fill: 0,
             paused: false,
+            timeline: 0,
         });
         match k {
             "animation-name" => {
@@ -153,6 +157,16 @@ impl AnimSpec {
             "animation-duration" => s.dur = time(first).unwrap_or(0.0),
             "animation-delay" => s.delay = time(first).unwrap_or(0.0),
             "animation-timing-function" => s.ease = Easing::parse(first).unwrap_or(Easing::EASE),
+            "animation-timeline" => {
+                let f = first.replace(' ', "");
+                s.timeline = match f.as_str() {
+                    "scroll()" | "scroll(nearest)" | "scroll(block)" | "scroll(y)" => 1,
+                    "scroll(root)" => 2,
+                    "scroll(self)" => 3,
+                    v if v.starts_with("view(") => 4,
+                    _ => 0,
+                };
+            }
             _ => {
                 s.keyword(first);
             }
@@ -261,13 +275,15 @@ pub fn parse_animation(v: &str) -> Option<AnimSpec> {
         direction: 0,
         fill: 0,
         paused: false,
+        timeline: 0,
     };
     for w in &words {
         if *w != spec.name {
             spec.keyword(w);
         }
     }
-    (dur > 0.0).then_some(spec)
+    // Davomiyliksiz ham saqlanadi: `animation-timeline: scroll()` bilan ishlatiladi.
+    Some(spec)
 }
 
 pub fn parse_transition(v: &str) -> Vec<TransSpec> {
@@ -510,6 +526,15 @@ pub struct Animator {
     anims: HashMap<(NodeId, usize), Running>,
     seen: HashSet<NodeId>,
     active: bool,
+    /// Aylanuvchi elementlar: tugun → (siljish, eng katta siljish) — `scroll()` uchun.
+    pub scrollers: HashMap<NodeId, (f32, f32)>,
+    /// Oldingi kadrdagi qutilar (ekran koordinatalari) — `view()` uchun.
+    pub rects: HashMap<NodeId, crate::layout::Rect>,
+    /// Hujjat ildizi va ko'rinish oynasi.
+    pub root: Option<NodeId>,
+    pub view: Option<crate::layout::Rect>,
+    /// Joriy element uchun aylantirish vaqt chizig'i ulushi (0..1).
+    pub timeline_p: Option<f32>,
 }
 
 impl Animator {
@@ -602,8 +627,25 @@ impl Animator {
             .collect();
         self.anims.retain(|(n, k), _| *n != id || *k < specs.len());
         for (k, spec) in specs.iter().enumerate() {
-            if !keyframes.contains_key(&spec.name) || spec.dur <= 0.0 {
+            let scrolled = spec.timeline != 0;
+            if !keyframes.contains_key(&spec.name) || (spec.dur <= 0.0 && !scrolled) {
                 self.anims.remove(&(id, k));
+                continue;
+            }
+            // Aylantirish vaqt chizig'i: ulush to'g'ridan-to'g'ri siljishdan.
+            if scrolled {
+                let Some(p) = self.timeline_p else { continue };
+                let mut sp = spec.clone();
+                sp.dur = if spec.dur > 0.0 { spec.dur } else { 1.0 };
+                if !sp.iterations.is_finite() {
+                    sp.iterations = 1.0;
+                }
+                sp.delay = 0.0;
+                let total = sp.dur * sp.iterations;
+                let (p, _) = sp.progress((p.clamp(0.0, 1.0) * total).min(total * 0.99999));
+                if let Some(p) = p {
+                    self.sample(keyframes, &sp, p, s, &mut shown, env);
+                }
                 continue;
             }
             let fresh = || Running {
@@ -634,33 +676,76 @@ impl Animator {
             let (p, done) = spec.progress(el);
             r.done = done;
             if let Some(p) = p {
-                let frames = &keyframes[&spec.name];
-                // Atrofdagi ikki kalit kadr.
-                let next = frames
-                    .iter()
-                    .position(|(o, _)| *o >= p)
-                    .unwrap_or(frames.len() - 1);
-                let prev = next.saturating_sub(1);
-                let (o0, d0) = &frames[prev];
-                let (o1, d1) = &frames[next];
-                let local = if o1 > o0 { (p - o0) / (o1 - o0) } else { 1.0 };
-                let t = spec.ease.at(local.clamp(0.0, 1.0));
-                let mut base = s.clone();
-                shown.write(&mut base);
-                let a = frame_vals(&base, d0, env);
-                let b = frame_vals(&base, d1, env);
-                for i in 0..PROPS {
-                    // Kalit kadrlarda yo'q xossalar — oldingi animatsiya natijasi qoladi.
-                    if !a.same(&shown, i) || !b.same(&shown, i) {
-                        shown.lerp(&a, &b, i, t);
-                    }
-                }
+                self.sample(keyframes, spec, p, s, &mut shown, env);
             }
             if !done && !spec.paused {
                 self.active = true;
             }
         }
         shown.write(s);
+    }
+}
+
+impl Animator {
+    /// Kalit kadrlar bo'ylab `p` ulushdagi qiymatlar `shown` ga yoziladi.
+    fn sample(
+        &self,
+        keyframes: &Keyframes,
+        spec: &AnimSpec,
+        p: f32,
+        s: &Style,
+        shown: &mut Vals,
+        env: Env,
+    ) {
+        let frames = &keyframes[&spec.name];
+        // Atrofdagi ikki kalit kadr.
+        let next = frames
+            .iter()
+            .position(|(o, _)| *o >= p)
+            .unwrap_or(frames.len() - 1);
+        let prev = next.saturating_sub(1);
+        let (o0, d0) = &frames[prev];
+        let (o1, d1) = &frames[next];
+        let local = if o1 > o0 { (p - o0) / (o1 - o0) } else { 1.0 };
+        let t = spec.ease.at(local.clamp(0.0, 1.0));
+        let mut base = s.clone();
+        shown.write(&mut base);
+        let a = frame_vals(&base, d0, env);
+        let b = frame_vals(&base, d1, env);
+        for i in 0..PROPS {
+            // Kalit kadrlarda yo'q xossalar — oldingi animatsiya natijasi qoladi.
+            if !a.same(shown, i) || !b.same(shown, i) {
+                shown.lerp(&a, &b, i, t);
+            }
+        }
+    }
+
+    /// `animation-timeline` ulushi: `ancestors` — elementdan ildizgacha (o'zi birinchi).
+    pub fn timeline_progress(&self, kind: u8, ancestors: &[NodeId]) -> Option<f32> {
+        let frac = |n: NodeId| {
+            let (off, max) = self.scrollers.get(&n).copied().unwrap_or((0.0, 0.0));
+            if max > 0.0 { off / max } else { 0.0 }
+        };
+        let nearest = || {
+            ancestors[1..]
+                .iter()
+                .copied()
+                .find(|a| self.scrollers.contains_key(a))
+        };
+        match kind {
+            2 => self.root.map(frac),
+            3 => ancestors.first().copied().map(frac),
+            4 => {
+                let el = self.rects.get(ancestors.first()?)?;
+                let port = nearest()
+                    .filter(|n| Some(*n) != self.root)
+                    .and_then(|n| self.rects.get(&n).copied())
+                    .or(self.view)?;
+                let range = port.h + el.h;
+                (range > 0.0).then(|| ((port.y + port.h - el.y) / range).clamp(0.0, 1.0))
+            }
+            _ => Some(nearest().or(self.root).map_or(0.0, frac)),
+        }
     }
 }
 

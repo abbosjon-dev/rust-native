@@ -140,3 +140,28 @@ fn multiple_animations() {
         "{m:?}"
     );
 }
+
+#[test]
+fn scroll_timeline() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 200), || {
+        el("div")
+            .child(el("div").attr("id", "bar"))
+            .child(el("div").style("height", "600px"))
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "@keyframes grow { from { width: 0px } to { width: 400px } }
+         #bar { position: fixed; top: 0; left: 0; height: 4px; width: 0px;
+                animation: grow linear; animation-timeline: scroll(root) }",
+    );
+    let b = &h.backend;
+    let w = || b.rect_of(b.find_by_attr("id", "bar").unwrap()).unwrap().w;
+    h.settle();
+    assert!(w() < 2.0, "{}", w());
+    // Hujjat 600 px, oyna 200 px: 200 px siljish — yarmi.
+    b.wheel(100.0, 100.0, 200.0);
+    h.settle();
+    h.render();
+    assert!((w() - 200.0).abs() < 8.0, "{}", w());
+}

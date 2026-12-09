@@ -1816,7 +1816,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 225] = [
+const PROPERTIES: [&str; 226] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1844,6 +1844,7 @@ const PROPERTIES: [&str; 225] = [
     "animation-iteration-count",
     "animation-name",
     "animation-play-state",
+    "animation-timeline",
     "animation-timing-function",
     "appearance",
     "aspect-ratio",
@@ -2982,7 +2983,8 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         | "animation-iteration-count"
         | "animation-direction"
         | "animation-fill-mode"
-        | "animation-play-state" => {
+        | "animation-play-state"
+        | "animation-timeline" => {
             s.animation = crate::anim::AnimSpec::longhand(s.animation.take(), k, v)
                 .filter(|a| !a.name.is_empty() || k != "animation-name");
         }

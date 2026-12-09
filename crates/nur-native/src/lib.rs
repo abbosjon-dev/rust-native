@@ -586,6 +586,24 @@ impl NativeBackend {
         let env = Env { root_font, ..env };
         let t0 = Instant::now();
         st.anim.borrow_mut().begin_frame(st.now);
+        if !st.sheet.keyframes.is_empty() {
+            // `animation-timeline` uchun: aylantirish holati va oldingi kadr qutilari.
+            let mut a = st.anim.borrow_mut();
+            a.scrollers = st
+                .extents
+                .iter()
+                .filter(|(_, (c, v))| *c > *v + 0.5)
+                .map(|(n, (c, v))| (*n, (st.scroll.get(n).copied().unwrap_or(0.0), c - v)))
+                .collect();
+            a.rects = st.hits.iter().map(|h| (h.node, h.rect)).collect();
+            a.root = Some(st.html);
+            a.view = Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: vw,
+                h: vh,
+            });
+        }
         // Kursor siljigan yoki matn o'zgargan — miltillash qaytadan (yonib) boshlanadi.
         let moved = st.focus.map(|f| {
             let len = st.dom.prop(f, "value").map_or(0, |v| v.chars().count());
