@@ -1813,7 +1813,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 217] = [
+const PROPERTIES: [&str; 225] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1834,6 +1834,14 @@ const PROPERTIES: [&str; 217] = [
     "align-self",
     "anchor-name",
     "animation",
+    "animation-delay",
+    "animation-direction",
+    "animation-duration",
+    "animation-fill-mode",
+    "animation-iteration-count",
+    "animation-name",
+    "animation-play-state",
+    "animation-timing-function",
     "appearance",
     "aspect-ratio",
     "backdrop-filter",
@@ -2957,6 +2965,17 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "rotate" => s.rotate = if v == "none" { 0.0 } else { angle(v) },
         "animation" => s.animation = crate::anim::parse_animation(v),
+        "animation-name"
+        | "animation-duration"
+        | "animation-delay"
+        | "animation-timing-function"
+        | "animation-iteration-count"
+        | "animation-direction"
+        | "animation-fill-mode"
+        | "animation-play-state" => {
+            s.animation = crate::anim::AnimSpec::longhand(s.animation.take(), k, v)
+                .filter(|a| !a.name.is_empty() || k != "animation-name");
+        }
         "transition" => s.transitions = crate::anim::parse_transition(v),
         _ => {}
     }

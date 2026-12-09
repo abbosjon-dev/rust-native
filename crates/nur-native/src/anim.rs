@@ -93,6 +93,107 @@ pub struct AnimSpec {
     pub dur: f32,
     pub delay: f32,
     pub ease: Easing,
+    /// `animation-iteration-count` (`infinite` — `f32::INFINITY`).
+    pub iterations: f32,
+    /// `animation-direction`: 0 normal, 1 reverse, 2 alternate, 3 alternate-reverse.
+    pub direction: u8,
+    /// `animation-fill-mode`: 1-bit — forwards, 2-bit — backwards.
+    pub fill: u8,
+    /// `animation-play-state: paused`.
+    pub paused: bool,
+}
+
+impl AnimSpec {
+    /// Bitta kalit so'zni qo'llaydi (qisqa yozuv va alohida xossalar uchun umumiy).
+    fn keyword(&mut self, w: &str) -> bool {
+        match w {
+            "infinite" => self.iterations = f32::INFINITY,
+            "normal" => self.direction = 0,
+            "reverse" => self.direction = 1,
+            "alternate" => self.direction = 2,
+            "alternate-reverse" => self.direction = 3,
+            "forwards" => self.fill = 1,
+            "backwards" => self.fill = 2,
+            "both" => self.fill = 3,
+            "running" => self.paused = false,
+            "paused" => self.paused = true,
+            "none" | "initial" => {}
+            _ => {
+                if let Ok(n) = w.parse::<f32>() {
+                    self.iterations = n.max(0.0);
+                } else {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// `animation-*` alohida xossasi (`animation` qisqa yozuvidan keyin).
+    pub fn longhand(spec: Option<AnimSpec>, k: &str, v: &str) -> Option<AnimSpec> {
+        let first = crate::css::split_top(v, b',').into_iter().next()?.trim();
+        let mut s = spec.unwrap_or(AnimSpec {
+            name: String::new(),
+            dur: 0.0,
+            delay: 0.0,
+            ease: Easing::EASE,
+            iterations: 1.0,
+            direction: 0,
+            fill: 0,
+            paused: false,
+        });
+        match k {
+            "animation-name" => {
+                s.name = if first == "none" {
+                    String::new()
+                } else {
+                    first.to_owned()
+                }
+            }
+            "animation-duration" => s.dur = time(first).unwrap_or(0.0),
+            "animation-delay" => s.delay = time(first).unwrap_or(0.0),
+            "animation-timing-function" => s.ease = Easing::parse(first).unwrap_or(Easing::EASE),
+            _ => {
+                s.keyword(first);
+            }
+        }
+        Some(s)
+    }
+
+    /// Vaqt bo'yicha holat: `el` — kechikishdan keyingi vaqt. Natija: kalit kadrlar
+    /// bo'ylab ulush (0..1) yoki `None` (ta'sir yo'q), va tugadimi.
+    fn progress(&self, el: f32) -> (Option<f32>, bool) {
+        let total = self.dur * self.iterations;
+        let dir = |iter: f32, frac: f32| {
+            let odd = (iter as u64) % 2 == 1;
+            let rev = match self.direction {
+                1 => true,
+                2 => odd,
+                3 => !odd,
+                _ => false,
+            };
+            if rev { 1.0 - frac } else { frac }
+        };
+        if el < 0.0 {
+            return ((self.fill & 2 != 0).then(|| dir(0.0, 0.0)), false);
+        }
+        if el >= total {
+            if self.fill & 1 == 0 {
+                return (None, true);
+            }
+            // Oxirgi takror oxiri (kasr takrorda — shu nuqta).
+            let frac = self.iterations.fract();
+            let (iter, frac) = if frac == 0.0 {
+                ((self.iterations - 1.0).max(0.0), 1.0)
+            } else {
+                (self.iterations.floor(), frac)
+            };
+            return (Some(dir(iter, frac)), true);
+        }
+        let iter = (el / self.dur).floor();
+        let frac = (el - iter * self.dur) / self.dur;
+        (Some(dir(iter, frac)), false)
+    }
 }
 
 /// `transition` ro'yxatining bitta bandi.
@@ -147,15 +248,26 @@ pub fn parse_animation(v: &str) -> Option<AnimSpec> {
         "initial",
     ];
     let name = words
-        .into_iter()
-        .find(|w| !KEYWORDS.contains(&w.as_str()) && w.parse::<f32>().is_err())?;
+        .iter()
+        .find(|w| !KEYWORDS.contains(&w.as_str()) && w.parse::<f32>().is_err())?
+        .clone();
     let dur = times.first().copied().unwrap_or(0.0);
-    (dur > 0.0).then(|| AnimSpec {
+    let mut spec = AnimSpec {
         name,
         dur,
         delay: times.get(1).copied().unwrap_or(0.0),
         ease,
-    })
+        iterations: 1.0,
+        direction: 0,
+        fill: 0,
+        paused: false,
+    };
+    for w in &words {
+        if *w != spec.name {
+            spec.keyword(w);
+        }
+    }
+    (dur > 0.0).then_some(spec)
 }
 
 pub fn parse_transition(v: &str) -> Vec<TransSpec> {
@@ -344,6 +456,8 @@ struct Running {
     name: String,
     start: f32,
     done: bool,
+    /// To'xtatilgan (`paused`) paytdagi o'tgan vaqt.
+    held: Option<f32>,
 }
 
 /// Barcha elementlarning animatsiya holati (kadrdan kadrga saqlanadi).
@@ -438,26 +552,36 @@ impl Animator {
         }
         // ── @keyframes ──
         match &s.animation {
-            Some(spec) if keyframes.contains_key(&spec.name) => {
-                let r = self.anims.entry(id).or_insert_with(|| Running {
+            Some(spec) if keyframes.contains_key(&spec.name) && spec.dur > 0.0 => {
+                let fresh = || Running {
                     name: spec.name.clone(),
                     start: now,
                     done: false,
-                });
+                    held: None,
+                };
+                let r = self.anims.entry(id).or_insert_with(fresh);
                 if r.name != spec.name {
-                    *r = Running {
-                        name: spec.name.clone(),
-                        start: now,
-                        done: false,
-                    };
+                    *r = fresh();
                 }
-                let el = now - r.start - spec.delay;
-                if !r.done && el >= spec.dur {
-                    r.done = true;
-                }
-                if !r.done && el >= 0.0 {
+                // `animation-play-state: paused` — vaqt to'xtaydi, davomida qaytadan.
+                let el = match (spec.paused, r.held) {
+                    (true, Some(h)) => h,
+                    (true, None) => {
+                        let h = now - r.start - spec.delay;
+                        r.held = Some(h);
+                        h
+                    }
+                    (false, Some(h)) => {
+                        r.start = now - h - spec.delay;
+                        r.held = None;
+                        h
+                    }
+                    (false, None) => now - r.start - spec.delay,
+                };
+                let (p, done) = spec.progress(el);
+                r.done = done;
+                if let Some(p) = p {
                     let frames = &keyframes[&spec.name];
-                    let p = el / spec.dur;
                     // Atrofdagi ikki kalit kadr.
                     let next = frames
                         .iter()
@@ -467,7 +591,7 @@ impl Animator {
                     let (o0, d0) = &frames[prev];
                     let (o1, d1) = &frames[next];
                     let local = if o1 > o0 { (p - o0) / (o1 - o0) } else { 1.0 };
-                    let t = spec.ease.at(local);
+                    let t = spec.ease.at(local.clamp(0.0, 1.0));
                     let mut base = s.clone();
                     shown.write(&mut base);
                     let a = frame_vals(&base, d0, env);
@@ -475,6 +599,8 @@ impl Animator {
                     for i in 0..PROPS {
                         shown.lerp(&a, &b, i, t);
                     }
+                }
+                if !done && !spec.paused {
                     self.active = true;
                 }
             }

@@ -670,6 +670,7 @@ Bir nechta fon qatlami: `background: gradient1, gradient2, rang` / `background-i
 `zoom: 2` / `zoom: 50%` — element va avlodlarining mutlaq uzunliklari (px, rem, shrift o'lchami) kattalashadi, ichma-ich ko'paytiriladi.
 CSS anchor positioning: `anchor-name: --a`, `position-anchor: --a`, `top: anchor(bottom)` / `calc(anchor(--a right) + 4px)`, `position-area: top | bottom center | right span-bottom…` — tooltip va menyular langar element yonida.
 `position-try-fallbacks: flip-block, flip-inline` — oynaga sig'masa qarama-qarshi tomonga o'tadi; `width: anchor-size(width)` — langar o'lchami.
+`animation`: `infinite` / takrorlar soni, `alternate` / `reverse`, `forwards` / `backwards` / `both`, `paused`, shuningdek alohida `animation-name`, `-duration`, `-delay`, `-timing-function`, `-iteration-count`, `-direction`, `-fill-mode`, `-play-state`.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi
