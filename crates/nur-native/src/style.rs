@@ -948,6 +948,11 @@ pub struct Style {
     pub bg_clip_box: u8,
     /// `background-origin`: 0 border-box (standart), 1 padding-box, 2 content-box.
     pub bg_origin: u8,
+    /// Qo'shimcha gradient qatlamlari (`background-image: a, b, c`): `gradient` — eng
+    /// ustidagisi, bular — uning ostida (yuqoridan pastga tartibda).
+    pub bg_layers: Option<Rc<[Rc<Gradient>]>>,
+    /// Ko'p qatlamli `background`: rang gradientlar ostida chiziladi.
+    pub bg_under: bool,
     /// `background-attachment: fixed` — fon ko'rinish oynasiga bog'langan.
     pub bg_fixed: bool,
     /// `-webkit-text-fill-color` (meros): harflar shu rang bilan to'ldiriladi.
@@ -1217,6 +1222,8 @@ impl Style {
             border_image: None,
             bg_origin: 0,
             bg_fixed: false,
+            bg_layers: None,
+            bg_under: false,
             text_fill: None,
             bg_pos: (
                 Len::Val { px: 0.0, pct: 50.0 },
@@ -2486,7 +2493,22 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 s.bg = c;
             }
         }
+        "background-image" if crate::css::split_top(v, b',').len() > 1 => {
+            let list: Vec<Rc<Gradient>> = crate::css::split_top(v, b',')
+                .iter()
+                .filter_map(|l| parse_any_gradient(l.trim(), s.color, fs, env))
+                .map(Rc::new)
+                .collect();
+            s.gradient = list.first().cloned();
+            s.bg_layers = (list.len() > 1).then(|| list[1..].into());
+            if s.gradient.is_none() {
+                s.bg_image = crate::css::split_top(v, b',')
+                    .iter()
+                    .find_map(|l| parse_image(l.trim()));
+            }
+        }
         "background-image" => {
+            s.bg_layers = None;
             if v.contains("gradient(") && !is_dot(v) {
                 s.gradient = parse_any_gradient(v, s.color, fs, env).map(std::rc::Rc::new);
             } else {
@@ -3310,6 +3332,28 @@ fn box_code(v: &str) -> Option<u8> {
 }
 
 fn background(s: &mut Style, v: &str, env: Env) {
+    // Bir nechta qatlam: oxirgisi to'liq (rang ham), oldingilaridan — gradientlar.
+    let layers = crate::css::split_top(v, b',');
+    if layers.len() > 1 {
+        background(s, layers[layers.len() - 1].trim(), env);
+        let mut list: Vec<Rc<Gradient>> = layers[..layers.len() - 1]
+            .iter()
+            .filter_map(|l| {
+                tokens(l)
+                    .into_iter()
+                    .find(|t| t.contains("gradient("))
+                    .and_then(|t| parse_any_gradient(&t, s.color, s.font_size, env))
+            })
+            .map(Rc::new)
+            .collect();
+        list.extend(s.gradient.take());
+        s.gradient = list.first().cloned();
+        s.bg_layers = (list.len() > 1).then(|| list[1..].into());
+        s.bg_under = s.bg.is_visible();
+        return;
+    }
+    s.bg_layers = None;
+    s.bg_under = false;
     s.bg = Color::TRANSPARENT;
     s.bg_clip_box = 0;
     s.bg_origin = 0;

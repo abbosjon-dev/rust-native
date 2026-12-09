@@ -91,3 +91,28 @@ fn background_fixed() {
     assert!((a >> 16) & 255 > 200 && a & 255 < 60, "{a:06x}");
     assert!(b & 255 > (b >> 16) & 255, "{b:06x}");
 }
+
+#[test]
+fn layered_backgrounds() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(200, 100), || {
+        el("div").child(
+            el("div")
+                .style("width", "100px")
+                .style("height", "50px")
+                .style(
+                    "background",
+                    "linear-gradient(to right, rgb(255,0,0) 50%, transparent 50%), \
+                     linear-gradient(rgb(0,0,255), rgb(0,0,255)), white",
+                ),
+        )
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    let k = c.w / 200;
+    let px = |x: usize, y: usize| c.px[(y * k) * c.w + x * k] & 0xffffff;
+    // Chap yarmi — ustki qatlam (qizil), o'ng yarmi — pastki qatlam (ko'k).
+    assert_eq!(px(20, 25), 0xff0000);
+    assert_eq!(px(80, 25), 0x0000ff);
+}

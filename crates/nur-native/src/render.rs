@@ -2027,6 +2027,14 @@ impl Painter<'_> {
             let (gx, gy, gw, gh) = self.bg_origin_rect(s, (x, y, w, h));
             let mut p = Path::new();
             self.rrect(&mut p, cx, cy, cw, ch, cr, false);
+            if s.bg_under {
+                self.canvas.fill_path(&p, s.bg.with_alpha(opacity), clip);
+            }
+            // Pastki qatlamlar avval (oxirgisidan boshlab).
+            for lg in s.bg_layers.iter().flat_map(|l| l.iter().rev()) {
+                let shader = self.shader(lg, gx, gy, gw, gh);
+                self.canvas.fill_path_shader(&p, shader, opacity, clip);
+            }
             let shader = self.shader(g, gx, gy, gw, gh);
             self.canvas.fill_path_shader(&p, shader, opacity, clip);
         } else if s.bg.is_visible() {

@@ -665,6 +665,7 @@ Konteyner birliklari: `cqw`/`cqi`, `cqh`/`cqb`, `cqmin`/`cqmax` (eng yaqin konte
 `@property --nom { inherits; initial-value }` — ro'yxatdan o'tgan maxsus xossalar: boshlang'ich qiymat va `inherits: false` (bolalarga o'tmaydi).
 `text-emphasis: filled circle rang` (`-style`, `-color`, `-position: under`; `"*"` kabi matnli belgi) — har bir harf ustida/ostida belgi.
 `background-attachment: fixed` (va `background` qisqa yozuvida `fixed`) — gradient/rasm ko'rinish oynasiga bog'langan, aylantirganda qimirlamaydi.
+Bir nechta fon qatlami: `background: gradient1, gradient2, rang` / `background-image: a, b` — birinchisi eng ustida, rang eng ostida.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi
