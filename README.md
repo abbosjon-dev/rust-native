@@ -685,6 +685,8 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `white-space-collapse: preserve | preserve-breaks` — bo'shliq va qator uzilishlarini saqlash.
 `overscroll-behavior: contain` — ichki aylanuvchi chetiga yetganda g'ildirak otaga o'tadi (zanjir); `contain` buni to'xtatadi.
 `text-box: trim-both cap alphabetic` (`text-box-trim`) — birinchi qator tepasi bosh harfgacha, oxirgisi tayanch chiziqqacha qisqaradi.
+`shape-outside: circle() | ellipse()` — float atrofida matn aylana/ellips bo'ylab oqadi.
+`hanging-punctuation: first` — paragraf boshidagi ochuvchi qo'shtirnoq yoki qavs chetdan tashqariga osiladi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

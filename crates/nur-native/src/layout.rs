@@ -245,6 +245,8 @@ pub struct Float {
     pub w: f32,
     pub h: f32,
     pub left: bool,
+    /// `shape-outside: circle()/ellipse()` — matn ellips bo'ylab oqadi.
+    pub round: bool,
 }
 
 /// `[y, y+h)` oralig'ida floatlardan qolgan joy: (chap chet, o'ng chet).
@@ -252,6 +254,21 @@ fn float_edges(floats: &[Float], y: f32, h: f32, l0: f32, r0: f32) -> (f32, f32)
     let (mut l, mut r) = (l0, r0);
     for f in floats {
         if f.y < y + h - 0.01 && f.y + f.h > y + 0.01 {
+            if f.round {
+                // Ellips: qator oralig'iga eng yaqin nuqtadagi yarim kenglik.
+                let (rx, ry) = (f.w / 2.0, f.h / 2.0);
+                let cy = f.y + ry;
+                let d = (cy.clamp(y, y + h) - cy) / ry.max(0.01);
+                let e = rx * (1.0 - d * d).max(0.0).sqrt();
+                if e > 0.01 {
+                    if f.left {
+                        l = l.max(f.x + rx + e);
+                    } else {
+                        r = r.min(f.x + rx - e);
+                    }
+                }
+                continue;
+            }
             if f.left {
                 l = l.max(f.x + f.w);
             } else {
@@ -1059,6 +1076,19 @@ pub fn layout(
                 h -= (last.h - last.baseline).max(0.0);
             }
             let h = h.max(0.0);
+            // `hanging-punctuation: first`: ochuvchi qo'shtirnoq/qavs chetdan chiqadi.
+            if s.hang_first
+                && let Some(first) = lines.first_mut()
+                && let Some(f0) = first.frags.first()
+                && let Some(ch) = f0.text.chars().next()
+                && "\"'«“‘„([{".contains(ch)
+            {
+                let st = &runs[f0.run].style;
+                let w = measure(ctx, &ch.to_string(), st) + st.letter_spacing;
+                for f in &mut first.frags {
+                    f.x -= w;
+                }
+            }
             for line in lines.iter_mut() {
                 line.y += oy;
                 for f in &mut line.frags {
@@ -1456,6 +1486,7 @@ fn layout_block_flow(
                 w: ow,
                 h: oh,
                 left,
+                round: c.style.shape_round,
             });
             continue;
         }

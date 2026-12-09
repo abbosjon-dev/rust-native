@@ -257,3 +257,69 @@ fn text_box_trim_shrinks_block() {
         .unwrap();
     assert!(t.1.y < b.y, "glif tepasi qutidan chiqadi: {t:?} {b:?}");
 }
+
+#[test]
+fn shape_outside_circle_wraps_text_around() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(400, 300),
+        || {
+            nur::el("div")
+                .attr("id", "w")
+                .child(nur::el("div").attr("class", "f"))
+                .child("so'z ".repeat(150))
+        },
+    ) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "#w { width: 300px; font-size: 10px; line-height: 10px } \
+         .f { float: left; width: 100px; height: 100px; border-radius: 50%; shape-outside: circle(50%) }",
+    );
+    h.settle();
+    let rects = h.backend.text_rects();
+    let start = |y0: f32| {
+        rects
+            .iter()
+            .filter(|r| r.1.y >= y0 && r.1.y < y0 + 9.0)
+            .map(|r| r.1.x)
+            .fold(f32::MAX, f32::min)
+    };
+    let (top, mid, below) = (start(0.0), start(45.0), start(110.0));
+    assert!(mid >= 99.0, "o'rtada aylana to'liq eni: {mid}");
+    assert!(top < mid - 15.0, "tepada aylana tor: {top} {mid}");
+    assert!(below < 1.0, "floatdan keyin chapdan: {below}");
+}
+
+#[test]
+fn hanging_punctuation_first() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(300, 200),
+        || {
+            nur::el("div")
+                .child(nur::el("p").attr("id", "a").child("«Salom» dedi u"))
+                .child(nur::el("p").attr("id", "b").child("«Salom» dedi u"))
+        },
+    ) else {
+        return;
+    };
+    h.backend
+        .add_stylesheet("p { margin: 0 0 0 40px } #b { hanging-punctuation: first }");
+    h.settle();
+    let px = |id| {
+        let r = h
+            .backend
+            .rect_of(h.backend.find_by_attr("id", id).unwrap())
+            .unwrap();
+        h.backend
+            .text_rects()
+            .into_iter()
+            .filter(|t| t.1.y >= r.y && t.1.y < r.y + r.h - 1.0)
+            .map(|t| t.1.x)
+            .fold(f32::MAX, f32::min)
+    };
+    let (a, b) = (px("a"), px("b"));
+    assert!((a - 40.0).abs() < 0.5, "{a}");
+    assert!(b < 36.0, "« chetdan tashqarida: {b}");
+}

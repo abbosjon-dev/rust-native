@@ -75,6 +75,7 @@ fn anonymous(parent: &Style) -> Style {
         quotes: parent.quotes.clone(),
         list_image: parent.list_image.clone(),
         pixelated: parent.pixelated,
+        hang_first: parent.hang_first,
         text_trim: parent.text_trim,
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),

@@ -1044,6 +1044,8 @@ pub struct Style {
     pub overscroll_contain: bool,
     /// `text-box-trim`: 1 — tepa (cap), 2 — past (alphabetic), 3 — ikkalasi.
     pub text_trim: u8,
+    /// `shape-outside: circle() | ellipse()` (float uchun).
+    pub shape_round: bool,
     /// `counter-reset` (0) / `counter-set` (1) / `counter-increment` (2) amallari.
     pub counters: Option<Rc<[CounterOp]>>,
     /// `text-decoration-line` bitlari: [`UNDERLINE`], [`OVERLINE`], [`LINE_THROUGH`].
@@ -1078,6 +1080,8 @@ pub struct Style {
     pub zoom: f32,
     /// `image-rendering: pixelated | crisp-edges` — eng yaqin piksel (meros).
     pub pixelated: bool,
+    /// `hanging-punctuation: first` — ochuvchi tinish belgisi chetdan tashqarida (meros).
+    pub hang_first: bool,
     /// `list-style-image: url(...)` — marker o'rnida rasm (meros).
     pub list_image: Option<Image>,
     /// `quotes`: darajalar bo'yicha (ochuvchi, yopuvchi) juftlar; `None` — standart.
@@ -1334,6 +1338,7 @@ impl Style {
             content_hidden: false,
             overscroll_contain: false,
             text_trim: 0,
+            shape_round: false,
             counters: None,
             deco: 0,
             deco_thick: 0.0,
@@ -1342,6 +1347,7 @@ impl Style {
             quotes: None,
             list_image: None,
             pixelated: false,
+            hang_first: false,
             field_content: false,
             break_avoid: false,
             break_before: false,
@@ -1545,6 +1551,7 @@ pub fn compute(
         quotes: parent.quotes.clone(),
         list_image: parent.list_image.clone(),
         pixelated: parent.pixelated,
+        hang_first: parent.hang_first,
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
@@ -1851,7 +1858,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 247] = [
+const PROPERTIES: [&str; 249] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1975,6 +1982,7 @@ const PROPERTIES: [&str; 247] = [
     "grid-template-areas",
     "grid-template-columns",
     "grid-template-rows",
+    "hanging-punctuation",
     "height",
     "hyphens",
     "image-rendering",
@@ -2061,6 +2069,7 @@ const PROPERTIES: [&str; 247] = [
     "scroll-snap-type",
     "scrollbar-color",
     "scrollbar-width",
+    "shape-outside",
     "tab-size",
     "table-layout",
     "text-align",
@@ -2483,6 +2492,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.inset[i] = Len::Auto;
         }
         "field-sizing" => s.field_content = v.trim() == "content",
+        "hanging-punctuation" => s.hang_first = tokens(v).iter().any(|t| t == "first"),
         "image-rendering" => s.pixelated = matches!(v, "pixelated" | "crisp-edges"),
         "list-style-image" => s.list_image = parse_image(v.trim()),
         "quotes" => {
@@ -3020,6 +3030,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 0
             };
         }
+        "shape-outside" => s.shape_round = v.starts_with("circle(") || v.starts_with("ellipse("),
         "content-visibility" => s.content_hidden = v == "hidden",
         "initial-letter" => {
             s.initial_letter = tokens(v)
