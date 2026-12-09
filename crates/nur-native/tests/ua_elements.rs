@@ -139,6 +139,14 @@ fn content_visibility_hidden_skips_contents() {
         .rect_of(h.backend.find_by_attr("id", "s").unwrap())
         .unwrap();
     assert!(s.h <= 10.5, "faqat padding qoladi: {s:?}");
+    h.backend
+        .add_stylesheet("#s { contain-intrinsic-size: auto 120px }");
+    h.settle();
+    let s = h
+        .backend
+        .rect_of(h.backend.find_by_attr("id", "s").unwrap())
+        .unwrap();
+    assert!((s.h - 120.0).abs() < 0.5, "o'rinbosar bo'y: {s:?}");
 }
 
 #[test]

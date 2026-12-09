@@ -1042,12 +1042,16 @@ pub struct Style {
     pub initial_letter: f32,
     /// `content-visibility: hidden` — ichki tarkib chizilmaydi va joy olmaydi.
     pub content_hidden: bool,
+    /// `contain-intrinsic-size`: tarkibi yashirin elementning (en, bo'y) o'rinbosari.
+    pub intrinsic: Option<(Len, Len)>,
     /// `overscroll-behavior: contain | none` — aylantirish otaga o'tmaydi.
     pub overscroll_contain: bool,
     /// `text-box-trim`: 1 — tepa (cap), 2 — past (alphabetic), 3 — ikkalasi.
     pub text_trim: u8,
     /// `shape-outside: circle() | ellipse()` (float uchun).
     pub shape_round: bool,
+    /// `corner-shape`: 0 round, 1 bevel, 2 notch, 3 scoop, 4 squircle, 5 square.
+    pub corner_shape: u8,
     /// `counter-reset` (0) / `counter-set` (1) / `counter-increment` (2) amallari.
     pub counters: Option<Rc<[CounterOp]>>,
     /// `text-decoration-line` bitlari: [`UNDERLINE`], [`OVERLINE`], [`LINE_THROUGH`].
@@ -1341,9 +1345,11 @@ impl Style {
             line_clamp: 0,
             initial_letter: 0.0,
             content_hidden: false,
+            intrinsic: None,
             overscroll_contain: false,
             text_trim: 0,
             shape_round: false,
+            corner_shape: 0,
             counters: None,
             deco: 0,
             deco_thick: 0.0,
@@ -1866,7 +1872,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 250] = [
+const PROPERTIES: [&str; 252] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1951,10 +1957,12 @@ const PROPERTIES: [&str; 250] = [
     "column-span",
     "column-width",
     "columns",
+    "contain-intrinsic-size",
     "container",
     "container-name",
     "container-type",
     "content-visibility",
+    "corner-shape",
     "cursor",
     "direction",
     "display",
@@ -3051,7 +3059,29 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 0
             };
         }
+        "corner-shape" => {
+            s.corner_shape = match tokens(v).first().map(String::as_str) {
+                Some("bevel") => 1,
+                Some("notch") => 2,
+                Some("scoop") => 3,
+                Some("squircle") => 4,
+                Some("square") => 5,
+                _ => 0,
+            }
+        }
         "shape-outside" => s.shape_round = v.starts_with("circle(") || v.starts_with("ellipse("),
+        "contain-intrinsic-size" => {
+            let t: Vec<Len> = tokens(v)
+                .iter()
+                .filter(|t| *t != "auto")
+                .map(|t| parse_len(t, fs, env))
+                .collect();
+            s.intrinsic = match t.as_slice() {
+                [a] => Some((*a, *a)),
+                [a, b, ..] => Some((*a, *b)),
+                _ => None,
+            };
+        }
         "content-visibility" => s.content_hidden = v == "hidden",
         "initial-letter" => {
             s.initial_letter = tokens(v)

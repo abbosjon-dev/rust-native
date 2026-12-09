@@ -140,3 +140,37 @@ fn background_blend_multiply() {
     // Sariq × pushti = qizil.
     assert_eq!(c.px[(25 * k) * c.w + 50 * k] & 0xffffff, 0xff0000);
 }
+
+#[test]
+fn corner_shape_variants() {
+    let red_at = |shape: &'static str, x: f32, y: f32| {
+        let h = nur_native::Headless::new(
+            &nur_native::Options::new("t").ephemeral().size(200, 150),
+            move || {
+                nur::el("div")
+                    .style("width", "100px")
+                    .style("height", "100px")
+                    .style("background", "rgb(255,0,0)")
+                    .style("border-radius", "30px")
+                    .style("corner-shape", shape)
+            },
+        )?;
+        h.settle();
+        let c = h.render();
+        let k = c.w as f32 / 200.0;
+        let p = c.px[(y * k) as usize * c.w + (x * k) as usize] & 0xffffff;
+        Some(p == 0xff0000)
+    };
+    let Some(true) = red_at("round", 12.0, 12.0) else {
+        return;
+    };
+    assert_eq!(red_at("bevel", 12.0, 12.0), Some(false));
+    assert_eq!(red_at("bevel", 20.0, 20.0), Some(true));
+    assert_eq!(red_at("notch", 25.0, 25.0), Some(false));
+    assert_eq!(red_at("round", 20.0, 20.0), Some(true));
+    assert_eq!(red_at("scoop", 20.0, 20.0), Some(false));
+    assert_eq!(red_at("scoop", 28.0, 28.0), Some(true));
+    assert_eq!(red_at("round", 8.0, 8.0), Some(false));
+    assert_eq!(red_at("squircle", 8.0, 8.0), Some(true));
+    assert_eq!(red_at("square", 2.0, 2.0), Some(true));
+}

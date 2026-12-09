@@ -695,6 +695,8 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `popover` atributi, `popovertarget` tugmasi va `:popover-open` — o'rtada ochiladigan oyna, tashqariga bosilsa yopiladi.
 `[popover]::backdrop` — ochiq popover orqasida butun oynani qoplovchi fon; `Escape` ochiq popoverlarni yopadi.
 `text-wrap: pretty` — paragraf oxirgi qatorida yolg'iz so'z qolmasligi uchun qatorlar biroz torroq teriladi.
+`corner-shape: bevel | notch | scoop | squircle | square` — `border-radius` burchaklari kesik, botiq yoki superellips shaklida (fon, chegara va soyada).
+`contain-intrinsic-size` — `content-visibility: hidden` elementining o'lcham o'rinbosari.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

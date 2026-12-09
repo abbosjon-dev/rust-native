@@ -234,9 +234,31 @@ impl Path {
     /// Yumaloq burchakli to'rtburchak (`r` — har bir burchak: chap-yuqori,
     /// o'ng-yuqori, o'ng-past, chap-past). `ccw` — teskari yo'nalish (teshik uchun).
     pub fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: [f32; 4], ccw: bool) {
+        self.shaped_rect(x, y, w, h, r, ccw, 0);
+    }
+
+    /// `corner-shape`: 0 round, 1 bevel, 2 notch, 3 scoop, 4 squircle, 5 square.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shaped_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: [f32; 4],
+        ccw: bool,
+        shape: u8,
+    ) {
         let max = (w.min(h) / 2.0).max(0.0);
-        let r = r.map(|v| v.clamp(0.0, max));
-        self.shapes.push((RRect { x, y, w, h, r }, ccw));
+        let r = if shape == 5 {
+            [0.0; 4]
+        } else {
+            r.map(|v| v.clamp(0.0, max))
+        };
+        let shape = if shape == 5 { 0 } else { shape };
+        if shape == 0 || r.iter().all(|v| *v <= 0.01) {
+            self.shapes.push((RRect { x, y, w, h, r }, ccw));
+        }
         let mut pts = Vec::with_capacity(48);
         // Burchak markazlari va boshlang'ich burchaklar (soat yo'nalishida, y pastga).
         let corners = [
@@ -257,9 +279,46 @@ impl Path {
                 continue;
             }
             let n = segments(rad * 1.6).max(2);
-            for i in 0..=n {
-                let a = (start + 90.0 * i as f32 / n as f32).to_radians();
-                pts.push(pt(cx + rad * a.cos(), cy + rad * a.sin()));
+            let arc = |deg: f32| {
+                let a = deg.to_radians();
+                (cx + rad * a.cos(), cy + rad * a.sin())
+            };
+            let (ps, pe) = (arc(start), arc(start + 90.0));
+            match shape {
+                1 => {
+                    pts.push(pt(ps.0, ps.1));
+                    pts.push(pt(pe.0, pe.1));
+                }
+                2 => {
+                    // Notch: ichkariga to'g'ri burchakli kesik.
+                    pts.push(pt(ps.0, ps.1));
+                    pts.push(pt(cx, cy));
+                    pts.push(pt(pe.0, pe.1));
+                }
+                3 => {
+                    // Scoop: yoyning vatar o'rtasiga nisbatan aksi — botiq yoy.
+                    for i in 0..=n {
+                        let p = arc(start + 90.0 - 90.0 * i as f32 / n as f32);
+                        pts.push(pt(ps.0 + pe.0 - p.0, ps.1 + pe.1 - p.1));
+                    }
+                }
+                4 => {
+                    // Squircle: superellips (n = 4).
+                    for i in 0..=n {
+                        let a = (start + 90.0 * i as f32 / n as f32).to_radians();
+                        let (c, s) = (a.cos(), a.sin());
+                        pts.push(pt(
+                            cx + rad * c.signum() * c.abs().sqrt(),
+                            cy + rad * s.signum() * s.abs().sqrt(),
+                        ));
+                    }
+                }
+                _ => {
+                    for i in 0..=n {
+                        let p = arc(start + 90.0 * i as f32 / n as f32);
+                        pts.push(pt(p.0, p.1));
+                    }
+                }
             }
         }
         if ccw {

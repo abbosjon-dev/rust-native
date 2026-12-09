@@ -188,6 +188,17 @@ impl Builder<'_> {
         if let Some(rtl) = dir {
             s.rtl = rtl;
         }
+        // `content-visibility: hidden` + `contain-intrinsic-size`: o'lcham o'rinbosari.
+        if s.content_hidden
+            && let Some((iw, ih)) = s.intrinsic
+        {
+            if s.height == crate::style::Len::Auto {
+                s.height = ih;
+            }
+            if s.width == crate::style::Len::Auto && s.width_fit != 0 {
+                s.width = iw;
+            }
+        }
         // UA: `a:any-link { color: -webkit-link; text-decoration: underline; cursor: pointer }`.
         if dom.tag(id) == "a" && dom.attr(id, "href").is_some() {
             let set = |name: &str| {
@@ -1355,6 +1366,8 @@ pub struct Painter<'a> {
     /// Joriy transformatsiya (`scale`): piksel = css · k · s + o.
     pub xf: Xf,
     pub text_stops: Vec<TextStops>,
+    /// Joriy qutining `corner-shape` i (`rrect` uchun).
+    pub corner: u8,
     /// Slayderlar: tugun, tutqich markazining eng chap o'rni va yo'l uzunligi (CSS px).
     pub ranges: Vec<(NodeId, f32, f32)>,
     /// Keyingi `paint_stack` chaqiruvida `rotate` e'tiborsiz (yashirin kanvasga
@@ -1562,6 +1575,7 @@ impl Painter<'_> {
                 scroll_x: self.scroll_x,
                 xf: self.xf,
                 text_stops: Vec::new(),
+                corner: 0,
                 ranges: Vec::new(),
                 no_rotate: true,
                 port: self.port,
@@ -2147,17 +2161,24 @@ impl Painter<'_> {
     #[allow(clippy::too_many_arguments)]
     fn rrect(&self, p: &mut Path, x: f32, y: f32, w: f32, h: f32, r: [f32; 4], ccw: bool) {
         let (kx, ky, km) = (self.k * self.xf.sx, self.k * self.xf.sy, self.km());
-        p.rounded_rect(
+        p.shaped_rect(
             self.dx(x),
             self.dy(y),
             w * kx,
             h * ky,
             r.map(|v| v * km),
             ccw,
+            self.corner,
         );
     }
 
     fn paint_box(&mut self, b: &LBox, x: f32, y: f32, clip: Clip, opacity: f32) {
+        self.corner = b.style.corner_shape;
+        self.paint_box_inner(b, x, y, clip, opacity);
+        self.corner = 0;
+    }
+
+    fn paint_box_inner(&mut self, b: &LBox, x: f32, y: f32, clip: Clip, opacity: f32) {
         let s = &b.style;
         let (w, h) = (b.w, b.h);
         // `backdrop-filter: blur()`: oldin chizilgan (orqadagi) tasvir xiralashadi.
@@ -2306,11 +2327,18 @@ impl Painter<'_> {
         } else if bw.iter().any(|v| *v > 0.0) && s.border_color.is_visible() {
             let mut p = Path::new();
             self.rrect(&mut p, x, y, w, h, s.radius, false);
+            // Ichki burchak: yumaloq — radius chegaraga kichrayadi; botiq
+            // (notch, scoop) — o'zgarmaydi; bevel — 45° chiziq siljishi.
+            let k = match s.corner_shape {
+                2 | 3 => 0.0,
+                1 => 2.0 - std::f32::consts::SQRT_2,
+                _ => 1.0,
+            };
             let inner_r = [
-                (s.radius[0] - bw[3].max(bw[0])).max(0.0),
-                (s.radius[1] - bw[1].max(bw[0])).max(0.0),
-                (s.radius[2] - bw[1].max(bw[2])).max(0.0),
-                (s.radius[3] - bw[3].max(bw[2])).max(0.0),
+                (s.radius[0] - k * bw[3].max(bw[0])).max(0.0),
+                (s.radius[1] - k * bw[1].max(bw[0])).max(0.0),
+                (s.radius[2] - k * bw[1].max(bw[2])).max(0.0),
+                (s.radius[3] - k * bw[3].max(bw[2])).max(0.0),
             ];
             self.rrect(
                 &mut p,
@@ -3768,6 +3796,7 @@ pub fn paint(
         scroll_x,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
+        corner: 0,
         ranges: Vec::new(),
         no_rotate: false,
         port: 0.0,
@@ -3828,6 +3857,7 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         scroll_x: &empty,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
+        corner: 0,
         ranges: Vec::new(),
         no_rotate: false,
         port: 0.0,
@@ -4094,6 +4124,7 @@ pub fn paint_tooltip(
         scroll_x: &empty,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
+        corner: 0,
         ranges: Vec::new(),
         no_rotate: false,
         port: 0.0,
@@ -4175,6 +4206,7 @@ pub fn paint_calendar(
         scroll_x: &empty,
         xf: Xf::IDENTITY,
         text_stops: Vec::new(),
+        corner: 0,
         ranges: Vec::new(),
         no_rotate: false,
         port: 0.0,
