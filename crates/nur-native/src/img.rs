@@ -12,9 +12,12 @@ use std::rc::Rc;
 use crate::png::Image;
 use crate::raster::Bitmap;
 
+/// Kesh kaliti: (rasm manzili, kenglik, balandlik, eng yaqin piksel).
+type ScaleKey = (usize, usize, usize, bool);
+
 thread_local! {
     static SOURCES: RefCell<HashMap<String, Option<Rc<Image>>>> = RefCell::new(HashMap::new());
-    static SCALED: RefCell<HashMap<(usize, usize, usize), Rc<Bitmap>>> = RefCell::new(HashMap::new());
+    static SCALED: RefCell<HashMap<ScaleKey, Rc<Bitmap>>> = RefCell::new(HashMap::new());
 }
 
 /// Manbani o'qiydi (keshdan). O'qib bo'lmasa — `None` (alt matn yo'q, bo'sh joy).
@@ -73,8 +76,8 @@ pub fn base64(s: &str) -> Option<Vec<u8>> {
 }
 
 /// `w × h` piksellik nusxa (keshdan). Kesh juda kattalashsa tozalanadi.
-pub fn scaled(img: &Rc<Image>, w: usize, h: usize) -> Rc<Bitmap> {
-    let key = (Rc::as_ptr(img) as usize, w, h);
+pub fn scaled(img: &Rc<Image>, w: usize, h: usize, nearest: bool) -> Rc<Bitmap> {
+    let key = (Rc::as_ptr(img) as usize, w, h, nearest);
     SCALED.with(|c| {
         let mut c = c.borrow_mut();
         if let Some(b) = c.get(&key) {
@@ -83,7 +86,11 @@ pub fn scaled(img: &Rc<Image>, w: usize, h: usize) -> Rc<Bitmap> {
         if c.len() > 64 {
             c.clear();
         }
-        let b = Rc::new(Bitmap::scaled(img.w, img.h, &img.rgba, w, h));
+        let b = Rc::new(if nearest {
+            Bitmap::nearest(img.w, img.h, &img.rgba, w, h)
+        } else {
+            Bitmap::scaled(img.w, img.h, &img.rgba, w, h)
+        });
         c.insert(key, b.clone());
         b
     })

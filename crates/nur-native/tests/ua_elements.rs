@@ -114,3 +114,53 @@ fn list_style_image_paints_marker_image() {
     assert!(red > 10, "marker rasm chizilmadi: {red}");
     assert!(!h.backend.painted_text().contains('•'));
 }
+
+#[test]
+fn content_visibility_hidden_skips_contents() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 200), || {
+        el("div")
+            .child(
+                el("section")
+                    .attr("id", "s")
+                    .child(el("p").child("Yashirin matn")),
+            )
+            .child(el("p").attr("id", "after").child("Keyin"))
+    }) else {
+        return;
+    };
+    h.backend
+        .add_stylesheet("p { margin: 0 } #s { content-visibility: hidden; padding: 5px }");
+    h.settle();
+    let t = h.backend.painted_text();
+    assert!(!t.contains("Yashirin"), "{t}");
+    assert!(t.contains("Keyin"));
+    let s = h
+        .backend
+        .rect_of(h.backend.find_by_attr("id", "s").unwrap())
+        .unwrap();
+    assert!(s.h <= 10.5, "faqat padding qoladi: {s:?}");
+}
+
+#[test]
+fn white_space_collapse_preserve() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(300, 200), || {
+        el("p").attr("id", "p").child("a\nb")
+    }) else {
+        return;
+    };
+    h.settle();
+    let one = h
+        .backend
+        .rect_of(h.backend.find_by_attr("id", "p").unwrap())
+        .unwrap()
+        .h;
+    h.backend
+        .add_stylesheet("#p { white-space-collapse: preserve-breaks }");
+    h.settle();
+    let two = h
+        .backend
+        .rect_of(h.backend.find_by_attr("id", "p").unwrap())
+        .unwrap()
+        .h;
+    assert!(two > one * 1.5, "{one} {two}");
+}

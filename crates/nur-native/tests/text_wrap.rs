@@ -185,3 +185,35 @@ fn text_emphasis_marks() {
     assert!(reds.iter().any(|&(x, _)| (x as f32) < mid));
     assert!(reds.iter().any(|&(x, _)| (x as f32) > mid));
 }
+
+#[test]
+fn initial_letter_drop_cap_spans_lines() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(300, 300),
+        || {
+            nur::el("p").attr("id", "p").child(
+                "Bir vaqtlar uzoq yurtda bir dono podshoh yashagan ekan va u har kuni bog'ida sayr qilar ekan.",
+            )
+        },
+    ) else {
+        return;
+    };
+    h.backend
+        .add_stylesheet("p { margin: 0; width: 200px; line-height: 20px; font-size: 15px } p::first-letter { initial-letter: 3 }");
+    h.settle();
+    let rects = h.backend.text_rects();
+    let cap = rects.iter().find(|r| r.0 == "B").expect("bosh harf");
+    assert!(cap.1.h > 50.0, "3 qatorlik balandlik: {:?}", cap.1);
+    // Keyingi uch qator harf o'ngidan boshlanadi.
+    let next = rects
+        .iter()
+        .filter(|r| r.0 != "B" && r.1.y < 55.0)
+        .map(|r| r.1.x)
+        .fold(f32::MAX, f32::min);
+    assert!(
+        next > cap.1.x + cap.1.w - 1.0,
+        "matn harfga yopishmadi: {next} {:?}",
+        cap.1
+    );
+}

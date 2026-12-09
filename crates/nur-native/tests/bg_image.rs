@@ -159,3 +159,30 @@ fn raster_backgrounds() {
         px(&c, 370.0, 25.0)
     );
 }
+
+#[test]
+fn image_rendering_pixelated_keeps_hard_edges() {
+    let mk = |pix: bool| {
+        let u = url();
+        Headless::new(&Options::new("t").ephemeral().size(400, 200), move || {
+            let d = el("div")
+                .style("width", "100px")
+                .style("height", "100px")
+                .style("background", format!("{u} 0 0 / 100px 100px"));
+            if pix {
+                d.style("image-rendering", "pixelated")
+            } else {
+                d
+            }
+        })
+    };
+    let (Some(smooth), Some(sharp)) = (mk(false), mk(true)) else {
+        return;
+    };
+    smooth.settle();
+    sharp.settle();
+    let (a, b) = (smooth.render(), sharp.render());
+    assert_eq!(px(&b, 45.0, 50.0), 0xff0000);
+    assert_eq!(px(&b, 55.0, 50.0), 0x0000ff);
+    assert_ne!(px(&a, 45.0, 50.0), 0xff0000, "silliq rejimda aralash rang");
+}

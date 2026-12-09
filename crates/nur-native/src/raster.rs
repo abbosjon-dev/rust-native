@@ -475,6 +475,30 @@ pub struct Bitmap {
 impl Bitmap {
     /// Oddiy RGBA rasmni `dw × dh` ga kichraytiradi (maydon bo'yicha o'rtacha —
     /// katta emoji kichik o'lchamda ham silliq chiqadi).
+    /// Eng yaqin piksel bo'yicha o'lchamlash (`image-rendering: pixelated`).
+    pub fn nearest(sw: usize, sh: usize, rgba: &[u8], dw: usize, dh: usize) -> Bitmap {
+        let (dw, dh) = (dw.max(1), dh.max(1));
+        if sw == 0 || sh == 0 {
+            return Self::scaled(sw, sh, rgba, dw, dh);
+        }
+        let src = Self::scaled(sw, sh, rgba, sw, sh);
+        let mut px = Vec::with_capacity(dw * dh);
+        for y in 0..dh {
+            let sy = (y * sh / dh).min(sh - 1);
+            for x in 0..dw {
+                let sx = (x * sw / dw).min(sw - 1);
+                px.push(src.px[sy * sw + sx]);
+            }
+        }
+        Bitmap {
+            x: 0,
+            y: 0,
+            w: dw,
+            h: dh,
+            px,
+        }
+    }
+
     pub fn scaled(sw: usize, sh: usize, rgba: &[u8], dw: usize, dh: usize) -> Bitmap {
         let (dw, dh) = (dw.max(1), dh.max(1));
         if (dw > sw || dh > sh) && sw > 0 && sh > 0 {

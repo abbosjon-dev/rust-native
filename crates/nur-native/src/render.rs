@@ -74,6 +74,7 @@ fn anonymous(parent: &Style) -> Style {
         small_caps: parent.small_caps,
         quotes: parent.quotes.clone(),
         list_image: parent.list_image.clone(),
+        pixelated: parent.pixelated,
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
@@ -624,6 +625,9 @@ impl Builder<'_> {
     fn items(&self, id: NodeId, style: &Rc<Style>) -> Vec<Item> {
         let dom = self.dom;
         let mut out: Vec<Item> = Vec::new();
+        if style.content_hidden {
+            return out;
+        }
         // `<summary>`: ochish uchburchagi (`list-style: none` bo'lmasa).
         if dom.tag(id) == "summary"
             && style.list_style != 0
@@ -716,7 +720,33 @@ impl Builder<'_> {
         if lead > 0 {
             parts.push(Item::Text(Run::new(text[..lead].to_owned(), base.clone())));
         }
-        parts.push(Item::Text(Run::new(rest[..end].to_owned(), fl)));
+        if fl.initial_letter >= 1.0 {
+            // Drop cap: harf chapga suzuvchi blok, N qator balandligida.
+            let n = fl.initial_letter;
+            let lh = base.line_height;
+            let mut ds = (*fl).clone();
+            ds.display = Display::Block;
+            ds.float = 1 + u8::from(base.rtl);
+            ds.line_height = n * lh;
+            ds.lh_factor = None;
+            ds.font_size = ((n - 1.0) * lh + base.font_size * 0.72) / 0.72;
+            ds.margin[1] = crate::style::Len::px(base.font_size * 0.15);
+            ds.margin[3] = crate::style::Len::px(0.0);
+            let ds = Rc::new(ds);
+            let para = LBox::new(
+                None,
+                Rc::new(anonymous(&ds)),
+                Kind::Para {
+                    runs: vec![Run::new(rest[..end].to_owned(), ds.clone())],
+                    lines: Vec::new(),
+                },
+            );
+            let mut cap = LBox::new(None, ds, Kind::Block);
+            cap.children.push(para);
+            parts.push(Item::Box(cap));
+        } else {
+            parts.push(Item::Text(Run::new(rest[..end].to_owned(), fl)));
+        }
         if end < rest.len() {
             parts.push(Item::Text(Run::new(rest[end..].to_owned(), base)));
         }
@@ -2930,7 +2960,7 @@ impl Painter<'_> {
                 let (px0, py0) = (self.dx(tx).round(), self.dy(ty).round());
                 let (px1, py1) = (self.dx(tx + iw).round(), self.dy(ty + ih).round());
                 let (bw, bh) = ((px1 - px0).max(1.0) as usize, (py1 - py0).max(1.0) as usize);
-                let bitmap = crate::img::scaled(img, bw, bh);
+                let bitmap = crate::img::scaled(img, bw, bh, s.pixelated);
                 self.canvas
                     .draw_bitmap(&bitmap, px0 as i32, py0 as i32, opacity, inner);
             }
@@ -2970,7 +3000,7 @@ impl Painter<'_> {
         let (px0, py0) = (self.dx(ix).round(), self.dy(iy).round());
         let (px1, py1) = (self.dx(ix + dw).round(), self.dy(iy + dh).round());
         let (bw, bh) = ((px1 - px0).max(1.0) as usize, (py1 - py0).max(1.0) as usize);
-        let bitmap = crate::img::scaled(img, bw, bh);
+        let bitmap = crate::img::scaled(img, bw, bh, s.pixelated);
         let inner = clip.intersect(self.clip_of(cx, cy, cw, ch));
         // Yumaloq burchaklar: rasm ham burchakdan chiqmaydi.
         let saved = self.canvas.clip_mask.clone();
@@ -3457,7 +3487,7 @@ impl Painter<'_> {
                 let (px0, py0) = (self.dx(x).round(), self.dy(y).round());
                 let (px1, py1) = (self.dx(x + w).round(), self.dy(y + h).round());
                 let (bw, bh) = ((px1 - px0).max(1.0) as usize, (py1 - py0).max(1.0) as usize);
-                let bitmap = crate::img::scaled(&r.0, bw, bh);
+                let bitmap = crate::img::scaled(&r.0, bw, bh, false);
                 self.canvas
                     .draw_bitmap(&bitmap, px0 as i32, py0 as i32, opacity, clip);
             }

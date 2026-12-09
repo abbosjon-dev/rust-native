@@ -679,6 +679,10 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `field-sizing: content` — `input`/`textarea` qiymatiga qarab kengayadi (textarea qatorlar soni bo'yicha o'sadi).
 `quotes: '«' '»' '„' '“'` — `<q>` va `open-quote`/`close-quote` qo'shtirnoqlari, ichma-ich darajalar bo'yicha.
 `list-style-image` — `li` markeri o'rnida rasm yoki gradient.
+`::first-letter { initial-letter: 3 }` — bosh harf (drop cap) N qatorga cho'kadi, matn uning yonidan oqadi.
+`image-rendering: pixelated | crisp-edges` — rasm eng yaqin piksel bo'yicha kattalashadi.
+`content-visibility: hidden` — element ichidagi tarkib chizilmaydi va joy olmaydi.
+`white-space-collapse: preserve | preserve-breaks` — bo'shliq va qator uzilishlarini saqlash.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

@@ -1036,6 +1036,10 @@ pub struct Style {
     pub ellipsis: bool,
     /// `-webkit-line-clamp`: shuncha qatordan keyin `…` bilan kesiladi (0 — yo'q).
     pub line_clamp: u16,
+    /// `initial-letter: N` (`::first-letter` da): harf N qatorga cho'kadi.
+    pub initial_letter: f32,
+    /// `content-visibility: hidden` — ichki tarkib chizilmaydi va joy olmaydi.
+    pub content_hidden: bool,
     /// `counter-reset` (0) / `counter-set` (1) / `counter-increment` (2) amallari.
     pub counters: Option<Rc<[CounterOp]>>,
     /// `text-decoration-line` bitlari: [`UNDERLINE`], [`OVERLINE`], [`LINE_THROUGH`].
@@ -1068,6 +1072,8 @@ pub struct Style {
     pub anchor_size: Option<Rc<[AnchorSize; 2]>>,
     /// Samarali `zoom` (meros, ko'paytiriladi).
     pub zoom: f32,
+    /// `image-rendering: pixelated | crisp-edges` — eng yaqin piksel (meros).
+    pub pixelated: bool,
     /// `list-style-image: url(...)` — marker o'rnida rasm (meros).
     pub list_image: Option<Image>,
     /// `quotes`: darajalar bo'yicha (ochuvchi, yopuvchi) juftlar; `None` — standart.
@@ -1320,6 +1326,8 @@ impl Style {
             container_type: 0,
             container_names: Rc::default(),
             line_clamp: 0,
+            initial_letter: 0.0,
+            content_hidden: false,
             counters: None,
             deco: 0,
             deco_thick: 0.0,
@@ -1327,6 +1335,7 @@ impl Style {
             small_caps: 0,
             quotes: None,
             list_image: None,
+            pixelated: false,
             field_content: false,
             break_avoid: false,
             break_before: false,
@@ -1529,6 +1538,7 @@ pub fn compute(
         small_caps: parent.small_caps,
         quotes: parent.quotes.clone(),
         list_image: parent.list_image.clone(),
+        pixelated: parent.pixelated,
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
@@ -1835,7 +1845,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 232] = [
+const PROPERTIES: [&str; 242] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1923,6 +1933,7 @@ const PROPERTIES: [&str; 232] = [
     "container",
     "container-name",
     "container-type",
+    "content-visibility",
     "cursor",
     "direction",
     "display",
@@ -1960,8 +1971,16 @@ const PROPERTIES: [&str; 232] = [
     "grid-template-rows",
     "height",
     "hyphens",
+    "image-rendering",
+    "initial-letter",
     "inline-size",
     "inset",
+    "inset-block",
+    "inset-block-end",
+    "inset-block-start",
+    "inset-inline",
+    "inset-inline-end",
+    "inset-inline-start",
     "justify-content",
     "justify-items",
     "justify-self",
@@ -2063,6 +2082,7 @@ const PROPERTIES: [&str; 232] = [
     "vertical-align",
     "visibility",
     "white-space",
+    "white-space-collapse",
     "width",
     "word-break",
     "word-spacing",
@@ -2452,6 +2472,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.inset[i] = Len::Auto;
         }
         "field-sizing" => s.field_content = v.trim() == "content",
+        "image-rendering" => s.pixelated = matches!(v, "pixelated" | "crisp-edges"),
         "list-style-image" => s.list_image = parse_image(v.trim()),
         "quotes" => {
             let strs: Vec<String> = tokens(v)
@@ -2947,6 +2968,19 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             }
         }
         "direction" => s.rtl = v == "rtl",
+        "white-space-collapse" => {
+            s.ws = match v {
+                "preserve-breaks" => 1,
+                "preserve" | "break-spaces" => {
+                    if s.nowrap {
+                        3
+                    } else {
+                        2
+                    }
+                }
+                _ => 0,
+            };
+        }
         "white-space" => {
             s.nowrap = v == "nowrap" || v == "pre";
             s.ws = match v {
@@ -2955,6 +2989,13 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 "pre" => 3,
                 _ => 0,
             };
+        }
+        "content-visibility" => s.content_hidden = v == "hidden",
+        "initial-letter" => {
+            s.initial_letter = tokens(v)
+                .first()
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0.0)
         }
         "-webkit-line-clamp" | "line-clamp" => s.line_clamp = v.parse().unwrap_or(0),
         "text-overflow" => s.ellipsis = v == "ellipsis",
