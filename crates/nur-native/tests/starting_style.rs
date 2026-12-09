@@ -109,3 +109,34 @@ fn more_animatable_properties() {
         "{p:?}"
     );
 }
+
+#[test]
+fn multiple_animations() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 300), || {
+        el("div").child(el("div").attr("id", "m"))
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "@keyframes w { from { width: 0px } to { width: 100px } }
+         @keyframes hh { from { height: 0px } to { height: 200px } }
+         #m { width: 10px; height: 10px; animation: w 1s linear, hh 2s linear }",
+    );
+    let b = &h.backend;
+    let r = || b.rect_of(b.find_by_attr("id", "m").unwrap()).unwrap();
+    h.render();
+    h.advance(500);
+    h.render();
+    let m = r();
+    assert!(
+        (m.w - 50.0).abs() < 3.0 && (m.h - 50.0).abs() < 3.0,
+        "{m:?}"
+    );
+    h.advance(1000);
+    h.render();
+    let m = r();
+    assert!(
+        (m.w - 10.0).abs() < 0.5 && (m.h - 150.0).abs() < 3.0,
+        "{m:?}"
+    );
+}

@@ -1172,6 +1172,8 @@ pub struct Style {
     /// `transform-origin` (standart — markaz).
     pub origin: (Len, Len),
     pub animation: Option<crate::anim::AnimSpec>,
+    /// Ro'yxatdagi keyingi animatsiyalar (`animation: a 1s, b 2s`).
+    pub more_anims: Option<Rc<[crate::anim::AnimSpec]>>,
     pub transitions: Vec<crate::anim::TransSpec>,
 }
 
@@ -1370,6 +1372,7 @@ impl Style {
                 Len::Val { px: 0.0, pct: 50.0 },
             ),
             animation: None,
+            more_anims: None,
             transitions: Vec::new(),
         }
     }
@@ -2964,7 +2967,14 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.scale = (x, t.get(1).and_then(|y| number_or_pct(y)).unwrap_or(x));
         }
         "rotate" => s.rotate = if v == "none" { 0.0 } else { angle(v) },
-        "animation" => s.animation = crate::anim::parse_animation(v),
+        "animation" => {
+            let mut list = crate::css::split_top(v, b',')
+                .into_iter()
+                .filter_map(|a| crate::anim::parse_animation(a.trim()));
+            s.animation = list.next();
+            let rest: Vec<_> = list.collect();
+            s.more_anims = (!rest.is_empty()).then(|| rest.into());
+        }
         "animation-name"
         | "animation-duration"
         | "animation-delay"

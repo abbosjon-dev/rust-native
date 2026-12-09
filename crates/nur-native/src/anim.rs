@@ -507,7 +507,7 @@ struct Running {
 pub struct Animator {
     now: f32,
     trans: HashMap<NodeId, NodeTrans>,
-    anims: HashMap<NodeId, Running>,
+    anims: HashMap<(NodeId, usize), Running>,
     seen: HashSet<NodeId>,
     active: bool,
 }
@@ -524,7 +524,7 @@ impl Animator {
     pub fn end_frame(&mut self) {
         let seen = &self.seen;
         self.trans.retain(|id, _| seen.contains(id));
-        self.anims.retain(|id, _| seen.contains(id));
+        self.anims.retain(|(id, _), _| seen.contains(id));
     }
 
     /// Kamida bitta animatsiya davom etyaptimi (keyingi kadr kerak).
@@ -593,61 +593,71 @@ impl Animator {
             }
         }
         // ── @keyframes ──
-        match &s.animation {
-            Some(spec) if keyframes.contains_key(&spec.name) && spec.dur > 0.0 => {
-                let fresh = || Running {
-                    name: spec.name.clone(),
-                    start: now,
-                    done: false,
-                    held: None,
-                };
-                let r = self.anims.entry(id).or_insert_with(fresh);
-                if r.name != spec.name {
-                    *r = fresh();
+        // Bir nechta animatsiya (`animation: a 1s, b 2s`): ketma-ket, keyingisi ustidan.
+        let specs: Vec<AnimSpec> = s
+            .animation
+            .iter()
+            .chain(s.more_anims.iter().flat_map(|m| m.iter()))
+            .cloned()
+            .collect();
+        self.anims.retain(|(n, k), _| *n != id || *k < specs.len());
+        for (k, spec) in specs.iter().enumerate() {
+            if !keyframes.contains_key(&spec.name) || spec.dur <= 0.0 {
+                self.anims.remove(&(id, k));
+                continue;
+            }
+            let fresh = || Running {
+                name: spec.name.clone(),
+                start: now,
+                done: false,
+                held: None,
+            };
+            let r = self.anims.entry((id, k)).or_insert_with(fresh);
+            if r.name != spec.name {
+                *r = fresh();
+            }
+            // `animation-play-state: paused` — vaqt to'xtaydi, davomida qaytadan.
+            let el = match (spec.paused, r.held) {
+                (true, Some(h)) => h,
+                (true, None) => {
+                    let h = now - r.start - spec.delay;
+                    r.held = Some(h);
+                    h
                 }
-                // `animation-play-state: paused` — vaqt to'xtaydi, davomida qaytadan.
-                let el = match (spec.paused, r.held) {
-                    (true, Some(h)) => h,
-                    (true, None) => {
-                        let h = now - r.start - spec.delay;
-                        r.held = Some(h);
-                        h
-                    }
-                    (false, Some(h)) => {
-                        r.start = now - h - spec.delay;
-                        r.held = None;
-                        h
-                    }
-                    (false, None) => now - r.start - spec.delay,
-                };
-                let (p, done) = spec.progress(el);
-                r.done = done;
-                if let Some(p) = p {
-                    let frames = &keyframes[&spec.name];
-                    // Atrofdagi ikki kalit kadr.
-                    let next = frames
-                        .iter()
-                        .position(|(o, _)| *o >= p)
-                        .unwrap_or(frames.len() - 1);
-                    let prev = next.saturating_sub(1);
-                    let (o0, d0) = &frames[prev];
-                    let (o1, d1) = &frames[next];
-                    let local = if o1 > o0 { (p - o0) / (o1 - o0) } else { 1.0 };
-                    let t = spec.ease.at(local.clamp(0.0, 1.0));
-                    let mut base = s.clone();
-                    shown.write(&mut base);
-                    let a = frame_vals(&base, d0, env);
-                    let b = frame_vals(&base, d1, env);
-                    for i in 0..PROPS {
+                (false, Some(h)) => {
+                    r.start = now - h - spec.delay;
+                    r.held = None;
+                    h
+                }
+                (false, None) => now - r.start - spec.delay,
+            };
+            let (p, done) = spec.progress(el);
+            r.done = done;
+            if let Some(p) = p {
+                let frames = &keyframes[&spec.name];
+                // Atrofdagi ikki kalit kadr.
+                let next = frames
+                    .iter()
+                    .position(|(o, _)| *o >= p)
+                    .unwrap_or(frames.len() - 1);
+                let prev = next.saturating_sub(1);
+                let (o0, d0) = &frames[prev];
+                let (o1, d1) = &frames[next];
+                let local = if o1 > o0 { (p - o0) / (o1 - o0) } else { 1.0 };
+                let t = spec.ease.at(local.clamp(0.0, 1.0));
+                let mut base = s.clone();
+                shown.write(&mut base);
+                let a = frame_vals(&base, d0, env);
+                let b = frame_vals(&base, d1, env);
+                for i in 0..PROPS {
+                    // Kalit kadrlarda yo'q xossalar — oldingi animatsiya natijasi qoladi.
+                    if !a.same(&shown, i) || !b.same(&shown, i) {
                         shown.lerp(&a, &b, i, t);
                     }
                 }
-                if !done && !spec.paused {
-                    self.active = true;
-                }
             }
-            _ => {
-                self.anims.remove(&id);
+            if !done && !spec.paused {
+                self.active = true;
             }
         }
         shown.write(s);

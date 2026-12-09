@@ -672,6 +672,7 @@ CSS anchor positioning: `anchor-name: --a`, `position-anchor: --a`, `top: anchor
 `position-try-fallbacks: flip-block, flip-inline` — oynaga sig'masa qarama-qarshi tomonga o'tadi; `width: anchor-size(width)` — langar o'lchami.
 `animation`: `infinite` / takrorlar soni, `alternate` / `reverse`, `forwards` / `backwards` / `both`, `paused`, shuningdek alohida `animation-name`, `-duration`, `-delay`, `-timing-function`, `-iteration-count`, `-direction`, `-fill-mode`, `-play-state`.
 Animatsiya/`transition` qilinadigan xossalar kengaydi: `top/right/bottom/left`, `border-radius`, `max-width/height`, `margin*`, `padding*`, alohida `scale`/`rotate`.
+Bir nechta animatsiya: `animation: a 1s, b 2s infinite` — har biri o'z vaqti bilan, keyingisi oldingisi ustidan.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi
