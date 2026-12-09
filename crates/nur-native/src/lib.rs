@@ -533,6 +533,7 @@ impl NativeBackend {
         Self::step_scroll(st);
         let (vw, vh) = st.viewport;
         let media = (st.dark, vw as u32, vh as u32, st.reduced_motion);
+        style::set_dark(st.dark);
         if st.sheet_media != Some(media) {
             let mut sheet = Sheet::default();
             for css in &st.css {

@@ -674,6 +674,7 @@ CSS anchor positioning: `anchor-name: --a`, `position-anchor: --a`, `top: anchor
 Animatsiya/`transition` qilinadigan xossalar kengaydi: `top/right/bottom/left`, `border-radius`, `max-width/height`, `margin*`, `padding*`, alohida `scale`/`rotate`.
 Bir nechta animatsiya: `animation: a 1s, b 2s infinite` — har biri o'z vaqti bilan, keyingisi oldingisi ustidan.
 Scroll-driven animatsiyalar: `animation-timeline: scroll() | scroll(root) | scroll(self) | view()` — kalit kadrlar vaqt o'rniga aylantirish ulushi bo'yicha (o'qish progress chizig'i, paydo bo'lish effektlari).
+Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from var(--c) r g b / 50%)`, `hsl(from red h s calc(l - 20))`.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

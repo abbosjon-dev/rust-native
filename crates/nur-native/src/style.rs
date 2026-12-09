@@ -3790,9 +3790,172 @@ pub(crate) fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// CSS rangi: `#rgb`, `#rrggbb(aa)`, `rgb()/rgba()`, `color-mix()`, nomlar.
+thread_local! {
+    /// Joriy mavzu qorong'imi — `light-dark()` uchun (har kadr boshida o'rnatiladi).
+    static DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `light-dark()` qaysi rangni tanlashini belgilaydi.
+pub fn set_dark(dark: bool) {
+    DARK.with(|d| d.set(dark));
+}
+
+/// Nisbiy rang: `rgb(from <rang> r g b / alfa)`, `hsl(from <rang> h s calc(l - 10))`.
+fn relative_color(name: &str, inner: &str, current: Color) -> Option<Color> {
+    let rest = inner.trim_start().strip_prefix("from ")?;
+    let toks = tokens(rest);
+    let origin = parse_color(toks.first()?, current)?;
+    let chans: Vec<String> = toks[1..]
+        .iter()
+        .flat_map(|t| {
+            // `b/50%` kabi yopishgan yozuv ham.
+            let parts: Vec<String> = t.split('/').map(str::to_owned).collect();
+            let n = parts.len();
+            parts.into_iter().enumerate().flat_map(move |(i, p)| {
+                let mut v = Vec::new();
+                if !p.is_empty() {
+                    v.push(p);
+                }
+                if i + 1 < n {
+                    v.push("/".to_owned());
+                }
+                v
+            })
+        })
+        .collect();
+    let (r, g, b) = (
+        f32::from(origin.r),
+        f32::from(origin.g),
+        f32::from(origin.b),
+    );
+    let hsl = matches!(name, "hsl" | "hsla");
+    let vars: Vec<(&str, f32)> = if hsl {
+        let (h, s, l) = rgb_hsl(r / 255.0, g / 255.0, b / 255.0);
+        vec![
+            ("h", h),
+            ("s", s * 100.0),
+            ("l", l * 100.0),
+            ("alpha", origin.a),
+        ]
+    } else {
+        vec![("r", r), ("g", g), ("b", b), ("alpha", origin.a)]
+    };
+    // Kanal ifodasi: kalit so'z, son, foiz yoki `calc()` (+ − × ÷, chapdan o'ngga).
+    let eval = |e: &str, full: f32| -> Option<f32> {
+        let e = e.trim();
+        let e = e
+            .strip_prefix("calc(")
+            .and_then(|x| x.strip_suffix(')'))
+            .unwrap_or(e);
+        let term = |t: &str| -> Option<f32> {
+            if let Some((_, v)) = vars.iter().find(|(k, _)| *k == t) {
+                return Some(*v);
+            }
+            if let Some(p) = t.strip_suffix('%') {
+                return p.parse::<f32>().ok().map(|x| x / 100.0 * full);
+            }
+            t.trim_end_matches("deg").parse::<f32>().ok()
+        };
+        let mut acc: Option<f32> = None;
+        let mut op = '+';
+        for t in e.split_whitespace() {
+            match t {
+                "+" | "-" | "*" | "/" => op = t.chars().next().unwrap_or('+'),
+                _ => {
+                    let x = term(t)?;
+                    acc = Some(match (acc, op) {
+                        (None, _) => x,
+                        (Some(a), '+') => a + x,
+                        (Some(a), '-') => a - x,
+                        (Some(a), '*') => a * x,
+                        (Some(a), _) => {
+                            if x == 0.0 {
+                                a
+                            } else {
+                                a / x
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        acc
+    };
+    let slash = chans.iter().position(|c| c == "/");
+    let main: Vec<&String> = chans.iter().take(slash.unwrap_or(chans.len())).collect();
+    if main.len() < 3 {
+        return None;
+    }
+    let alpha = slash
+        .and_then(|i| chans.get(i + 1))
+        .and_then(|a| eval(a, 1.0))
+        .unwrap_or(origin.a)
+        .clamp(0.0, 1.0);
+    let (r, g, b) = if hsl {
+        let (h, s, l) = (
+            eval(main[0], 360.0)?,
+            eval(main[1], 100.0)?,
+            eval(main[2], 100.0)?,
+        );
+        let (r, g, b) = hsl_rgb(
+            h.rem_euclid(360.0),
+            (s / 100.0).clamp(0.0, 1.0),
+            (l / 100.0).clamp(0.0, 1.0),
+        );
+        (r * 255.0, g * 255.0, b * 255.0)
+    } else {
+        (
+            eval(main[0], 255.0)?,
+            eval(main[1], 255.0)?,
+            eval(main[2], 255.0)?,
+        )
+    };
+    let c = |x: f32| x.clamp(0.0, 255.0).round() as u8;
+    Some(Color {
+        r: c(r),
+        g: c(g),
+        b: c(b),
+        a: alpha,
+    })
+}
+
+/// sRGB (0..1) → HSL (daraja, 0..1, 0..1).
+fn rgb_hsl(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r {
+        60.0 * ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    (h, s, l)
+}
+
+/// CSS rangi: `#rgb`, `#rrggbb(aa)`, `rgb()/rgba()`, `color-mix()`, `light-dark()`,
+/// nisbiy ranglar (`rgb(from …)`), nomlar.
 pub fn parse_color(v: &str, current: Color) -> Option<Color> {
     let v = v.trim();
+    if let Some(inner) = v
+        .strip_prefix("light-dark(")
+        .and_then(|x| x.strip_suffix(')'))
+    {
+        let parts = split_top(inner, b',');
+        let pick = usize::from(DARK.with(std::cell::Cell::get));
+        return parse_color(parts.get(pick)?.trim(), current);
+    }
+    if let Some((name, rest)) = v.split_once('(')
+        && rest.trim_start().starts_with("from ")
+        && let Some(inner) = rest.strip_suffix(')')
+    {
+        return relative_color(&name.trim().to_ascii_lowercase(), inner, current);
+    }
     if let Some(hex) = v.strip_prefix('#') {
         let n = |s: &str| u8::from_str_radix(s, 16).ok();
         return match hex.len() {
@@ -4304,6 +4467,24 @@ mod tests {
         cq: (400.0, 800.0),
         zoom: 1.0,
     };
+
+    #[test]
+    fn relative_and_light_dark_colors() {
+        let red = Color::rgb(255, 0, 0);
+        let c = parse_color("rgb(from #336699 r g b / 50%)", red).unwrap();
+        assert_eq!((c.r, c.g, c.b), (0x33, 0x66, 0x99));
+        assert!((c.a - 0.5).abs() < 1e-3);
+        let c = parse_color("rgb(from #102030 calc(r * 2) g calc(b + 16))", red).unwrap();
+        assert_eq!((c.r, c.g, c.b), (0x20, 0x20, 0x40));
+        // hsl: 50% yorug'likdagi qizil → l − 25 = to'q qizil.
+        let c = parse_color("hsl(from red h s calc(l - 25))", red).unwrap();
+        assert_eq!((c.r, c.g, c.b), (128, 0, 0));
+        set_dark(false);
+        assert_eq!(parse_color("light-dark(white, black)", red).unwrap().r, 255);
+        set_dark(true);
+        assert_eq!(parse_color("light-dark(white, black)", red).unwrap().r, 0);
+        set_dark(false);
+    }
 
     #[test]
     fn colors() {
