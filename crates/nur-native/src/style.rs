@@ -948,6 +948,8 @@ pub struct Style {
     pub bg_clip_box: u8,
     /// `background-origin`: 0 border-box (standart), 1 padding-box, 2 content-box.
     pub bg_origin: u8,
+    /// `background-attachment: fixed` — fon ko'rinish oynasiga bog'langan.
+    pub bg_fixed: bool,
     /// `-webkit-text-fill-color` (meros): harflar shu rang bilan to'ldiriladi.
     pub text_fill: Option<Color>,
     pub bg_pos: (Len, Len),
@@ -1214,6 +1216,7 @@ impl Style {
             bg_clip_box: 0,
             border_image: None,
             bg_origin: 0,
+            bg_fixed: false,
             text_fill: None,
             bg_pos: (
                 Len::Val { px: 0.0, pct: 50.0 },
@@ -1753,7 +1756,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 210] = [
+const PROPERTIES: [&str; 211] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1777,6 +1780,7 @@ const PROPERTIES: [&str; 210] = [
     "aspect-ratio",
     "backdrop-filter",
     "background",
+    "background-attachment",
     "background-clip",
     "background-color",
     "background-image",
@@ -2384,6 +2388,7 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.bg_clip_box = box_code(v).unwrap_or(0);
         }
         "background-origin" => s.bg_origin = box_code(v).unwrap_or(0),
+        "background-attachment" => s.bg_fixed = v.trim() == "fixed",
         "border-image" | "border-image-source" => {
             // `border-image: linear-gradient(...) 1` — kesish (slice) gradient uchun ahamiyatsiz.
             s.border_image = tokens(v)
@@ -3308,6 +3313,7 @@ fn background(s: &mut Style, v: &str, env: Env) {
     s.bg = Color::TRANSPARENT;
     s.bg_clip_box = 0;
     s.bg_origin = 0;
+    s.bg_fixed = false;
     let mut boxes = 0;
     s.bg_image = None;
     s.gradient = None;
@@ -3329,7 +3335,10 @@ fn background(s: &mut Style, v: &str, env: Env) {
             s.gradient = Some(std::rc::Rc::new(g));
             continue;
         }
-        if let Some(b) = box_code(t) {
+        if t == "fixed" {
+            s.bg_fixed = true;
+        } else if t == "scroll" || t == "local" {
+        } else if let Some(b) = box_code(t) {
             // Birinchisi — origin va clip, ikkinchisi — faqat clip.
             if boxes == 0 {
                 s.bg_origin = b;

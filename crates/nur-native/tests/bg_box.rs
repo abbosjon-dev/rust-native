@@ -65,3 +65,29 @@ fn border_image_gradient() {
     assert_ne!(px(50, 30), 0x000000, "ichi qora emas");
     assert!(px(50, 30) & 0xffff > 0x8080, "ichi fon rangi");
 }
+
+#[test]
+fn background_fixed() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(200, 400), || {
+        let bx = |id: &str| {
+            el("div").attr("id", id).style("height", "50px").style(
+                "background",
+                "linear-gradient(rgb(255,0,0), rgb(0,0,255)) fixed",
+            )
+        };
+        el("div")
+            .child(bx("a"))
+            .child(el("div").style("height", "250px"))
+            .child(bx("b"))
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    let k = c.w / 200;
+    let px = |y: usize| c.px[(y * k) * c.w + 100 * k];
+    let (a, b) = (px(5), px(305));
+    // Gradient ko'rinish oynasi bo'ylab: yuqoridagi quti qizil, pastdagi ko'k.
+    assert!((a >> 16) & 255 > 200 && a & 255 < 60, "{a:06x}");
+    assert!(b & 255 > (b >> 16) & 255, "{b:06x}");
+}

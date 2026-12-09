@@ -1162,6 +1162,8 @@ pub struct Painter<'a> {
     /// Eng yaqin aylanuvchi konteynerning ko'rinadigan yuqori cheti (CSS px,
     /// chizish koordinatalarida) — `position: sticky` uchun.
     pub port: f32,
+    /// Ko'rinish oynasi (`background-attachment: fixed` uchun).
+    pub view: Rect,
     /// Shu matn maydonida kursor siljigan: aylantirish uni ko'rinishga olib keladi.
     pub follow: Option<NodeId>,
     /// Ko'p qatorli maydonlar: tugun, siljish, kontent va ko'rinish balandligi.
@@ -1267,6 +1269,7 @@ impl Painter<'_> {
     }
 
     pub fn paint_root(&mut self, root: &LBox, viewport: Rect) {
+        self.view = viewport;
         let clip = self.clip_of(0.0, 0.0, viewport.w, viewport.h);
         self.paint_stack(root, 0.0, 0.0, 0.0, 0.0, clip, 1.0);
     }
@@ -1361,6 +1364,7 @@ impl Painter<'_> {
                 ranges: Vec::new(),
                 no_rotate: true,
                 port: self.port,
+                view: self.view,
                 follow: self.follow,
                 text_scroll: Vec::new(),
                 grips: Vec::new(),
@@ -2020,7 +2024,7 @@ impl Painter<'_> {
             // Fon matn ichida chiziladi (`text`).
         } else if let Some(g) = &s.gradient {
             let (cx, cy, cw, ch, cr) = bg_box(s, (x, y, w, h), s.bg_clip_box);
-            let (gx, gy, gw, gh, _) = bg_box(s, (x, y, w, h), s.bg_origin);
+            let (gx, gy, gw, gh) = self.bg_origin_rect(s, (x, y, w, h));
             let mut p = Path::new();
             self.rrect(&mut p, cx, cy, cw, ch, cr, false);
             let shader = self.shader(g, gx, gy, gw, gh);
@@ -2032,9 +2036,9 @@ impl Painter<'_> {
             self.canvas.fill_path(&p, s.bg.with_alpha(opacity), clip);
         }
         if s.bg_image.is_some() {
-            let (ox_, oy_, ow, oh, _) = bg_box(s, (x, y, w, h), s.bg_origin);
+            let (ox_, oy_, ow, oh) = self.bg_origin_rect(s, (x, y, w, h));
             let (cx, cy, cw, ch, _) = bg_box(s, (x, y, w, h), s.bg_clip_box);
-            let bclip = if s.bg_clip_box != 0 {
+            let bclip = if s.bg_clip_box != 0 || s.bg_fixed {
                 clip.intersect(self.clip_of(cx, cy, cw, ch))
             } else {
                 clip
@@ -2578,6 +2582,17 @@ impl Painter<'_> {
             );
             self.canvas.fill_path(&inner, white, clip);
         }
+    }
+
+    /// Fon joylashuvi qutisi: `background-attachment: fixed` — ko'rinish oynasi,
+    /// aks holda `background-origin`.
+    fn bg_origin_rect(&self, s: &Style, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+        if s.bg_fixed {
+            let v = self.view;
+            return (v.x, v.y, v.w, v.h);
+        }
+        let (x, y, w, h, _) = bg_box(s, r, s.bg_origin);
+        (x, y, w, h)
     }
 
     /// `text-emphasis`: har bir ko'rinadigan belgi ustida (yoki ostida) kichik belgi.
@@ -3514,6 +3529,12 @@ pub fn paint(
         ranges: Vec::new(),
         no_rotate: false,
         port: 0.0,
+        view: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
         follow,
         text_scroll: Vec::new(),
         grips: Vec::new(),
@@ -3568,6 +3589,12 @@ pub fn paint_popup(canvas: &mut Canvas, fonts: &Fonts, k: f32, pop: &Popup) {
         ranges: Vec::new(),
         no_rotate: false,
         port: 0.0,
+        view: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
         follow: None,
         text_scroll: Vec::new(),
         grips: Vec::new(),
@@ -3823,6 +3850,12 @@ pub fn paint_tooltip(
         ranges: Vec::new(),
         no_rotate: false,
         port: 0.0,
+        view: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
         follow: None,
         text_scroll: Vec::new(),
         grips: Vec::new(),
@@ -3898,6 +3931,12 @@ pub fn paint_calendar(
         ranges: Vec::new(),
         no_rotate: false,
         port: 0.0,
+        view: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
         follow: None,
         text_scroll: Vec::new(),
         grips: Vec::new(),
