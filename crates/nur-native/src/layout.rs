@@ -215,6 +215,8 @@ pub struct Ctx<'a> {
     pub floats: std::cell::RefCell<Vec<Float>>,
     /// Ota blok shu bolaga floatlarini uzatyapti (`layout` boshida o'qiladi).
     pub share: std::cell::Cell<bool>,
+    /// `anchor-name` langarlari: nom → hujjat koordinatalaridagi chegara qutisi.
+    pub anchors: std::cell::RefCell<std::collections::HashMap<Rc<str>, Rect>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -223,6 +225,7 @@ impl<'a> Ctx<'a> {
             fonts,
             floats: Default::default(),
             share: Default::default(),
+            anchors: Default::default(),
         }
     }
 
@@ -2708,7 +2711,74 @@ pub fn place_out_of_flow(ctx: &Ctx, b: &mut LBox, ax: f32, ay: f32, cb: Rect, vi
                 (None, Some(t), Some(bt)) => Some((area.h - t - bt - m[0] - m[2]).max(0.0)),
                 _ => None,
             };
+            // CSS anchor positioning: `top: anchor(bottom)` va h.k. — langar qutisidan.
+            let default_anchor = c.style.position_anchor.clone();
+            let anchor_of = |name: Option<&Rc<str>>| {
+                let name = name.or(default_anchor.as_ref())?;
+                ctx.anchors.borrow().get(name).copied()
+            };
+            let (mut l, mut r, mut t, mut bt) = (l, r, t, bt);
+            if let Some(ai) = c.style.anchor_insets.clone() {
+                for (i, a) in ai.iter().enumerate() {
+                    let Some(a) = a else { continue };
+                    let Some(ar) = anchor_of(a.name.as_ref()) else {
+                        continue;
+                    };
+                    let px = ar.x + ar.w * a.frac + a.offset;
+                    let py = ar.y + ar.h * a.frac + a.offset;
+                    match i {
+                        0 => t = Some(py - area.y),
+                        1 => r = Some(area.x + area.w - px),
+                        2 => bt = Some(area.y + area.h - py),
+                        _ => l = Some(px - area.x),
+                    }
+                }
+            }
+            let height = match (height, t, bt) {
+                (Some(h), ..) => Some(h),
+                (None, Some(t), Some(bt)) if c.style.anchor_insets.is_some() => {
+                    Some((area.h - t - bt - m[0] - m[2]).max(0.0))
+                }
+                (h, ..) => h,
+            };
+            let width = match (l, r) {
+                (Some(l), Some(r))
+                    if c.style.anchor_insets.is_some() && c.style.width.is_auto() =>
+                {
+                    (area.w - l - r - m[1] - m[3]).max(0.0)
+                }
+                _ => width,
+            };
             layout(ctx, c, area.w, Some(width), height, Some(area.h));
+            // `position-area`: langar atrofidagi 3×3 to'rning katagi.
+            let area_pos = (c.style.position_area != (0, 0))
+                .then(|| anchor_of(None))
+                .flatten()
+                .map(|ar| {
+                    let (row, col) = c.style.position_area;
+                    let x = match col {
+                        1 => ar.x - c.w - m[1],
+                        3 => ar.x + ar.w + m[3],
+                        4 => ar.x + m[3],
+                        5 => ar.x + ar.w - c.w - m[1],
+                        _ => ar.x + (ar.w - c.w) / 2.0,
+                    };
+                    let y = match row {
+                        1 => ar.y - c.h - m[2],
+                        3 => ar.y + ar.h + m[0],
+                        4 => ar.y + m[0],
+                        5 => ar.y + ar.h - c.h - m[2],
+                        _ => ar.y + (ar.h - c.h) / 2.0,
+                    };
+                    (x, y)
+                });
+            if let Some((x, y)) = area_pos {
+                c.x = x - ax;
+                c.y = y - ay;
+                let (cx, cy) = (ax + c.x, ay + c.y);
+                place_out_of_flow(ctx, c, cx, cy, own_cb, viewport);
+                continue;
+            }
             let x = match (l, r) {
                 (Some(l), Some(r))
                     if c.style.margin[1].is_auto() && c.style.margin[3].is_auto() =>
@@ -2769,6 +2839,30 @@ pub fn place_out_of_flow(ctx: &Ctx, b: &mut LBox, ax: f32, ay: f32, cb: Rect, vi
         }
         let (cx, cy) = (ax + c.x, ay + c.y);
         place_out_of_flow(ctx, c, cx, cy, own_cb, viewport);
+    }
+}
+
+/// `anchor-name` berilgan qutilarning hujjatdagi o'rni (`ax`, `ay` — ota boshi).
+pub fn collect_anchors(
+    b: &LBox,
+    ax: f32,
+    ay: f32,
+    out: &mut std::collections::HashMap<Rc<str>, Rect>,
+) {
+    let (x, y) = (ax + b.x, ay + b.y);
+    if let Some(n) = &b.style.anchor_name {
+        out.insert(
+            n.clone(),
+            Rect {
+                x,
+                y,
+                w: b.w,
+                h: b.h,
+            },
+        );
+    }
+    for c in &b.children {
+        collect_anchors(c, x, y, out);
     }
 }
 

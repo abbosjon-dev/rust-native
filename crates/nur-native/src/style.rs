@@ -1046,6 +1046,15 @@ pub struct Style {
     pub text_stroke: (f32, Option<Color>),
     /// `text-emphasis`: belgi, rang (`None` — matn rangi), pastda (`under`).
     pub emphasis: Option<Rc<(String, Option<Color>, bool)>>,
+    /// `anchor-name: --nom` — shu element langar (anchor) sifatida.
+    pub anchor_name: Option<Rc<str>>,
+    /// `position-anchor: --nom` — `anchor()` / `position-area` uchun standart langar.
+    pub position_anchor: Option<Rc<str>>,
+    /// `top: anchor(bottom)` kabi chekinishlar (yuqori, o'ng, past, chap).
+    pub anchor_insets: Option<Rc<[Option<AnchorRef>; 4]>>,
+    /// `position-area`: (qator: 0 yo'q, 1 top, 2 center, 3 bottom;
+    /// ustun: 0 yo'q, 1 left, 2 center, 3 right, 4 span-right, 5 span-left).
+    pub position_area: (u8, u8),
     /// Samarali `zoom` (meros, ko'paytiriladi).
     pub zoom: f32,
     /// `font-variant-caps`: 1 — small-caps, 2 — all-small-caps.
@@ -1299,6 +1308,10 @@ impl Style {
             deco_thick: 0.0,
             deco_offset: None,
             small_caps: 0,
+            anchor_name: None,
+            position_anchor: None,
+            anchor_insets: None,
+            position_area: (0, 0),
             zoom: 1.0,
             emphasis: None,
             text_stroke: (0.0, None),
@@ -1794,7 +1807,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 213] = [
+const PROPERTIES: [&str; 216] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1813,6 +1826,7 @@ const PROPERTIES: [&str; 213] = [
     "align-content",
     "align-items",
     "align-self",
+    "anchor-name",
     "animation",
     "appearance",
     "aspect-ratio",
@@ -1956,6 +1970,8 @@ const PROPERTIES: [&str; 213] = [
     "place-self",
     "pointer-events",
     "position",
+    "position-anchor",
+    "position-area",
     "resize",
     "right",
     "rotate",
@@ -2356,6 +2372,28 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.padding[2] = m[1];
         }
         "inset" => s.inset = sides(v, |x| len(x)),
+        "top" | "right" | "bottom" | "left" if v.contains("anchor(") => {
+            let i = ["top", "right", "bottom", "left"]
+                .iter()
+                .position(|n| *n == k)
+                .unwrap_or(0);
+            let mut list = s.anchor_insets.as_deref().cloned().unwrap_or_default();
+            list[i] = anchor_ref(v, fs, env);
+            s.anchor_insets = Some(Rc::new(list));
+            s.inset[i] = Len::Auto;
+        }
+        "anchor-name" => {
+            s.anchor_name = v
+                .split(',')
+                .next()
+                .map(str::trim)
+                .filter(|n| n.starts_with("--"))
+                .map(Rc::from);
+        }
+        "position-anchor" => {
+            s.position_anchor = Some(v.trim()).filter(|n| n.starts_with("--")).map(Rc::from);
+        }
+        "position-area" | "inset-area" => s.position_area = position_area(v),
         "top" => s.inset[0] = len(v),
         "right" => s.inset[1] = len(v),
         "bottom" => s.inset[2] = len(v),
@@ -3344,6 +3382,80 @@ fn border(v: &str, current: Color, fs: f32, env: Env) -> (f32, Color) {
         }
     }
     (w, c)
+}
+
+/// `anchor(--nom tomon)` havolasi: `frac` — langar qutisining ulushi (0 — chap/yuqori,
+/// 1 — o'ng/past), `offset` — `calc(anchor(...) + 4px)` dagi qo'shimcha.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnchorRef {
+    pub name: Option<Rc<str>>,
+    pub frac: f32,
+    pub offset: f32,
+}
+
+/// `anchor(bottom)`, `anchor(--a right)`, `anchor(50%)`, `calc(anchor(top) - 8px)`.
+fn anchor_ref(v: &str, fs: f32, env: Env) -> Option<AnchorRef> {
+    let start = v.find("anchor(")?;
+    let inner_start = start + "anchor(".len();
+    let end = inner_start + v[inner_start..].find(')')?;
+    let inner = &v[inner_start..end];
+    let mut name = None;
+    let mut frac = 0.0;
+    for t in inner.split(|c: char| c.is_whitespace() || c == ',') {
+        match t {
+            "" => {}
+            n if n.starts_with("--") => name = Some(Rc::from(n)),
+            "left" | "top" | "start" | "self-start" => frac = 0.0,
+            "right" | "bottom" | "end" | "self-end" => frac = 1.0,
+            "center" => frac = 0.5,
+            p => {
+                if let Some(p) = p.strip_suffix('%').and_then(|p| p.parse::<f32>().ok()) {
+                    frac = p / 100.0;
+                }
+            }
+        }
+    }
+    // `calc(anchor(...) ± N)`: qolgan qismdagi uzunlik.
+    let rest = v[end + 1..].trim().trim_end_matches(')').trim();
+    let offset = match rest.split_once(char::is_whitespace) {
+        Some(("+", n)) => parse_len(n.trim(), fs, env).or0(0.0),
+        Some(("-", n)) => -parse_len(n.trim(), fs, env).or0(0.0),
+        _ => 0.0,
+    };
+    Some(AnchorRef { name, frac, offset })
+}
+
+/// `position-area: bottom`, `top center`, `right span-bottom`, `bottom span-right`…
+fn position_area(v: &str) -> (u8, u8) {
+    let (mut row, mut col) = (0, 0);
+    for t in v.split_whitespace() {
+        match t {
+            "top" | "block-start" | "y-start" => row = 1,
+            "bottom" | "block-end" | "y-end" => row = 3,
+            "left" | "inline-start" | "x-start" => col = 1,
+            "right" | "inline-end" | "x-end" => col = 3,
+            "span-right" | "span-inline-end" | "span-x-end" => col = 4,
+            "span-left" | "span-inline-start" | "span-x-start" => col = 5,
+            "span-bottom" | "span-block-end" => row = 4,
+            "span-top" | "span-block-start" => row = 5,
+            "center" => {
+                if row == 0 {
+                    row = 2;
+                } else {
+                    col = 2;
+                }
+            }
+            "span-all" => {}
+            _ => {}
+        }
+    }
+    if row == 0 && col != 0 {
+        row = 2;
+    }
+    if col == 0 && row != 0 {
+        col = 2;
+    }
+    (row, col)
 }
 
 /// Aralashtirish rejimi kodi (`Canvas::blend_mode` uchun); 0 — normal.

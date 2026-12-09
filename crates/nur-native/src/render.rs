@@ -3793,6 +3793,11 @@ pub fn layout_root(root: &mut LBox, fonts: &Fonts, viewport: Rect) {
     if root.h < viewport.h {
         root.h = viewport.h;
     }
+    if root.style.anchor_name.is_some() || has_anchors(root) {
+        let mut m = std::collections::HashMap::new();
+        crate::layout::collect_anchors(root, -root.x, -root.y, &mut m);
+        *ctx.anchors.borrow_mut() = m;
+    }
     crate::layout::place_out_of_flow(&ctx, root, 0.0, 0.0, viewport, viewport);
 }
 
@@ -4168,6 +4173,10 @@ fn bg_box(
         (h - e[0] - e[2]).max(0.0),
         s.radius.map(|r| (r - shrink).max(0.0)),
     )
+}
+
+fn has_anchors(b: &LBox) -> bool {
+    b.style.anchor_name.is_some() || b.children.iter().any(has_anchors)
 }
 
 #[cfg(test)]
