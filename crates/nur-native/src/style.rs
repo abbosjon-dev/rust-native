@@ -2759,7 +2759,8 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.clip_path = clip_shape(v, fs, env).map(std::rc::Rc::new);
         }
         "list-style" | "list-style-type" => {
-            for t in v.split_whitespace() {
+            for t in tokens(v) {
+                let t = t.as_str();
                 if let Some(img) = parse_image(t) {
                     s.list_image = Some(img);
                     continue;
@@ -3371,6 +3372,9 @@ pub fn parse_len(v: &str, fs: f32, env: Env) -> Len {
     if let Some(inner) = v.strip_prefix("calc(").and_then(|x| x.strip_suffix(')')) {
         return calc(inner, fs, env);
     }
+    if let Some(l) = math_len(v, fs, env) {
+        return l;
+    }
     for (f, pick_max) in [("min(", false), ("max(", true), ("clamp(", false)] {
         if let Some(inner) = v.strip_prefix(f).and_then(|x| x.strip_suffix(')')) {
             // Argument ichida `calc` siz ifoda ham bo'lishi mumkin: `2vw + 1rem`.
@@ -3473,6 +3477,72 @@ pub fn parse_len(v: &str, fs: f32, env: Env) -> Len {
 }
 
 /// `calc()`: faqat `+`, `-` (va son bilan `*`, `/`) — UI uchun yetarli.
+/// Argument: `calc` siz ifoda (`2px + 1rem`) yoki oddiy uzunlik.
+fn len_arg(p: &str, fs: f32, env: Env) -> Len {
+    let p = p.trim();
+    let expr = [" + ", " - ", "*", " / "].iter().any(|op| p.contains(op)) && !p.contains('(');
+    if expr {
+        calc(p, fs, env)
+    } else {
+        parse_len(p, fs, env)
+    }
+}
+
+/// CSS matematik funksiyalari (faqat px ga keltiriladigan argumentlar bilan):
+/// `round([nearest|up|down|to-zero,] a, b)`, `mod(a, b)`, `rem(a, b)`, `abs(a)`,
+/// `hypot(a, b…)`, `env(nom, zaxira)`.
+fn math_len(v: &str, fs: f32, env: Env) -> Option<Len> {
+    let (name, inner) = v.split_once('(')?;
+    let inner = inner.strip_suffix(')')?;
+    let args = split_top(inner, b',');
+    let px = |p: &str| match len_arg(p, fs, env) {
+        Len::Val { px, pct: 0.0 } => Some(px),
+        _ => None,
+    };
+    Some(match name {
+        // Xavfsiz hudud chekinishlari ish stolida 0; zaxira qiymat bo'lsa — u.
+        "env" => args.get(1).map_or(Len::px(0.0), |f| len_arg(f, fs, env)),
+        "abs" => Len::px(px(args.first()?)?.abs()),
+        "hypot" => Len::px(
+            args.iter()
+                .map(|a| px(a).map(|x| x * x))
+                .sum::<Option<f32>>()?
+                .sqrt(),
+        ),
+        "mod" | "rem" => {
+            let (a, b) = (px(args.first()?)?, px(args.get(1)?)?);
+            if b == 0.0 {
+                return None;
+            }
+            Len::px(if name == "mod" {
+                a - b * (a / b).floor()
+            } else {
+                a % b
+            })
+        }
+        "round" => {
+            let (mode, rest) = match args.first().map(|s| s.trim()) {
+                Some(m @ ("nearest" | "up" | "down" | "to-zero")) => (m, &args[1..]),
+                _ => ("nearest", &args[..]),
+            };
+            let a = px(rest.first()?)?;
+            let b = rest.get(1).and_then(|b| px(b)).unwrap_or(1.0);
+            if b == 0.0 {
+                return None;
+            }
+            let q = a / b;
+            let r = match mode {
+                "up" => q.ceil(),
+                "down" => q.floor(),
+                "to-zero" => q.trunc(),
+                _ => (q + 0.5).floor(),
+            };
+            Len::px(r * b)
+        }
+        _ => return None,
+    })
+}
+
 fn calc(expr: &str, fs: f32, env: Env) -> Len {
     let (mut px, mut pct) = (0.0, 0.0);
     let mut sign = 1.0;
@@ -3865,6 +3935,37 @@ fn shadows(v: &str, current: Color, fs: f32, env: Env) -> Vec<Shadow> {
 /// `url("data:image/svg+xml,...")` yoki `radial-gradient(circle, #fff 9px, ...)`.
 fn parse_image(v: &str) -> Option<Image> {
     let v = v.trim();
+    // `image-set(url(a.png) 1x, "b.png" 2x)`: eng yuqori zichlikdagi nomzod
+    // (kichraytirish sifatni saqlaydi).
+    if let Some(inner) = v
+        .strip_prefix("image-set(")
+        .or_else(|| v.strip_prefix("-webkit-image-set("))
+        .and_then(|x| x.strip_suffix(')'))
+    {
+        let best = split_top(inner, b',')
+            .into_iter()
+            .filter_map(|c| {
+                let t = tokens(c.trim());
+                let src = t.first()?.clone();
+                let dpr = t
+                    .iter()
+                    .skip(1)
+                    .find_map(|x| {
+                        x.strip_suffix("dppx")
+                            .or_else(|| x.strip_suffix('x'))
+                            .and_then(|n| n.parse::<f32>().ok())
+                    })
+                    .unwrap_or(1.0);
+                let src = if src.starts_with('"') || src.starts_with('\'') {
+                    format!("url({src})")
+                } else {
+                    src
+                };
+                Some((dpr, src))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))?;
+        return parse_image(&best.1);
+    }
     if let Some(inner) = v.strip_prefix("radial-gradient(") {
         let parts = split_top(inner.strip_suffix(')')?, b',');
         let stop = parts.get(1)?;

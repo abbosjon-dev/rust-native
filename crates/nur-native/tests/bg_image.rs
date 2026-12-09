@@ -186,3 +186,24 @@ fn image_rendering_pixelated_keeps_hard_edges() {
     assert_eq!(px(&b, 55.0, 50.0), 0x0000ff);
     assert_ne!(px(&a, 45.0, 50.0), 0xff0000, "silliq rejimda aralash rang");
 }
+
+#[test]
+fn image_set_picks_highest_density() {
+    let green = format!(
+        "url(data:image/png;base64,{})",
+        b64(&nur_native::png::encode_rgba(1, 1, &[0, 255, 0, 255]))
+    );
+    let u = url();
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 100), move || {
+        el("div")
+            .style("width", "100px")
+            .style("height", "100px")
+            .style("background-image", format!("image-set({green} 1x, {u} 2x)"))
+            .style("background-size", "100px 100px")
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    assert_eq!(px(&c, 10.0, 50.0), 0xff0000);
+}

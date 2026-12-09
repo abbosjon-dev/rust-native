@@ -129,3 +129,44 @@ fn css_zoom() {
     let hi = b.text_rects().into_iter().find(|t| t.0 == "Hi").unwrap().1;
     assert!(hi.h > 18.0, "{hi:?}");
 }
+
+#[test]
+fn css_math_functions() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(400, 300),
+        || {
+            nur::el("div")
+                .child(nur::el("div").attr("id", "a"))
+                .child(nur::el("div").attr("id", "b"))
+                .child(nur::el("div").attr("id", "c"))
+                .child(nur::el("div").attr("id", "d"))
+                .child(nur::el("div").attr("id", "e"))
+                .child(nur::el("div").attr("id", "f"))
+        },
+    ) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "div div { height: 5px } \
+         #a { width: round(up, 101px, 25px) } \
+         #b { width: mod(130px, 50px) } \
+         #c { width: abs(calc(10px - 50px)) } \
+         #d { width: hypot(30px, 40px) } \
+         #e { width: env(safe-area-inset-left, 77px) } \
+         #f { width: round(2.6rem) }",
+    );
+    h.settle();
+    let w = |id| {
+        h.backend
+            .rect_of(h.backend.find_by_attr("id", id).unwrap())
+            .unwrap()
+            .w
+    };
+    assert_eq!(w("a"), 125.0);
+    assert_eq!(w("b"), 30.0);
+    assert_eq!(w("c"), 40.0);
+    assert_eq!(w("d"), 50.0);
+    assert_eq!(w("e"), 77.0);
+    assert_eq!(w("f"), 39.0);
+}
