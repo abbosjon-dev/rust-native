@@ -657,6 +657,7 @@ Konteyner birliklari: `cqw`/`cqi`, `cqh`/`cqb`, `cqmin`/`cqmax` (eng yaqin konte
 `font-variant: small-caps` / `font-variant-caps: all-small-caps` — kichik harflar kichraytirilgan bosh harflar bilan.
 `-webkit-text-stroke: 2px rang` (`-width`, `-color`) — harf chegaralari bo'ylab chiziq; `color: transparent` bilan ichi bo'sh matn.
 `column-span: all` — ko'p ustunli konteynerda to'liq enli element (ustunlar undan oldin va keyin alohida muvozanatlanadi, `column-rule` bo'laklarda).
+`break-inside: avoid` (ustunlar orasida bo'linmaydi), `break-before/after: column` — majburiy ustun uzilishi; bo'sh bloklar ham to'g'ri ko'chiriladi.
 `background-clip: padding-box | content-box` va `background-origin` (shuningdek `background` qisqa yozuvida: birinchi quti — origin, ikkinchisi — clip).
 `border-image: linear-gradient(...) 1` — chegara maydoni gradient bilan (`border-image-source`).
 `@scope (ildiz) to (chegara) { ... }` — qoidalar faqat ildiz ichida (chegara va uning ichidan tashqari); `:scope` — ildizning o'zi.

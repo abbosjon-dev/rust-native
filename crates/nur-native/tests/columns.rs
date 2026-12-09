@@ -124,3 +124,55 @@ fn column_span_all() {
     let end = last.y + last.h - m.y;
     assert!(m.h >= end && m.h <= end + 10.5, "{m:?} {last:?}");
 }
+
+#[test]
+fn column_breaks() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(500, 500), || {
+        el("div")
+            .attr("id", "m")
+            .child(el("div").attr("id", "a").style("height", "40px"))
+            .child(el("div").attr("id", "b").style("height", "40px"))
+            .child(el("div").attr("id", "c").style("height", "40px"))
+            .child(el("div").attr("id", "d").style("height", "40px"))
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "#m { width: 400px; column-count: 2; column-gap: 0 } #b { break-after: column }",
+    );
+    h.settle();
+    let b = &h.backend;
+    let r = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+    let m = r("m");
+    // a, b — birinchi ustunda; c, d — ikkinchisida (b dan keyin majburiy uzilish).
+    assert_eq!((r("a").x, r("b").x), (m.x, m.x));
+    assert_eq!((r("c").x, r("d").x), (m.x + 200.0, m.x + 200.0));
+    assert_eq!(r("c").y, m.y);
+}
+
+#[test]
+fn break_inside_avoid() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(500, 500), || {
+        el("div")
+            .attr("id", "m")
+            .child(el("div").style("height", "50px"))
+            .child(
+                el("div")
+                    .attr("id", "card")
+                    .child(el("div").style("height", "30px"))
+                    .child(el("div").attr("id", "inner2").style("height", "30px")),
+            )
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "#m { width: 400px; column-count: 2; column-gap: 0 } #card { break-inside: avoid }",
+    );
+    h.settle();
+    let b = &h.backend;
+    let r = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+    let (m, card) = (r("m"), r("card"));
+    // Karta bo'linmaydi: butunligicha ikkinchi ustunda.
+    assert_eq!((card.x, card.y), (m.x + 200.0, m.y));
+    assert_eq!(r("inner2").x, card.x);
+}

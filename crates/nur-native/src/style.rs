@@ -1046,6 +1046,11 @@ pub struct Style {
     pub text_stroke: (f32, Option<Color>),
     /// `text-emphasis`: belgi, rang (`None` — matn rangi), pastda (`under`).
     pub emphasis: Option<Rc<(String, Option<Color>, bool)>>,
+    /// `break-inside: avoid` — ustunlar orasida bo'linmaydi.
+    pub break_avoid: bool,
+    /// `break-before: column` / `break-after: column` — majburiy ustun uzilishi.
+    pub break_before: bool,
+    pub break_after: bool,
     /// `field-sizing: content` — matn maydoni kontentiga qarab o'lchanadi.
     pub field_content: bool,
     /// `anchor-name: --nom` — shu element langar (anchor) sifatida.
@@ -1317,6 +1322,9 @@ impl Style {
             deco_offset: None,
             small_caps: 0,
             field_content: false,
+            break_avoid: false,
+            break_before: false,
+            break_after: false,
             anchor_name: None,
             position_anchor: None,
             anchor_insets: None,
@@ -1819,7 +1827,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 227] = [
+const PROPERTIES: [&str; 230] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1890,6 +1898,9 @@ const PROPERTIES: [&str; 227] = [
     "bottom",
     "box-shadow",
     "box-sizing",
+    "break-after",
+    "break-before",
+    "break-inside",
     "caption-side",
     "caret-color",
     "clear",
@@ -2431,6 +2442,15 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.inset[i] = Len::Auto;
         }
         "field-sizing" => s.field_content = v.trim() == "content",
+        "break-inside" | "page-break-inside" | "-webkit-column-break-inside" => {
+            s.break_avoid = v.trim().starts_with("avoid");
+        }
+        "break-before" | "page-break-before" | "-webkit-column-break-before" => {
+            s.break_before = matches!(v.trim(), "column" | "page" | "always" | "all");
+        }
+        "break-after" | "page-break-after" | "-webkit-column-break-after" => {
+            s.break_after = matches!(v.trim(), "column" | "page" | "always" | "all");
+        }
         "anchor-name" => {
             s.anchor_name = v
                 .split(',')

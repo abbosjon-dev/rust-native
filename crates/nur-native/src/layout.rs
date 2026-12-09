@@ -1122,12 +1122,15 @@ struct ColFill {
     start: f32,
     used: f32,
     step: f32,
+    /// `break-before/after: column` — keyingi bo'lak yangi ustundan.
+    force: bool,
 }
 
 impl ColFill {
     /// `[top, top+h)` bo'lagini joylaydi: sig'masa — keyingi ustun. (dx, dy) qaytaradi.
     fn place(&mut self, top: f32, h: f32) -> (f32, f32) {
-        if top + h - self.start > self.hc + 0.01 && top > self.start + 0.01 {
+        let forced = std::mem::take(&mut self.force);
+        if (forced || top + h - self.start > self.hc + 0.01) && top > self.start + 0.01 {
             self.col += 1;
             self.start = top;
         }
@@ -1143,7 +1146,13 @@ fn splittable(b: &LBox) -> bool {
         && b.style.float == 0
         && !b.style.inline_block
         && b.style.table == 0
-        && matches!(b.kind, Kind::Block | Kind::Para { .. })
+        && !b.style.break_avoid
+        && match b.kind {
+            Kind::Para { .. } => true,
+            // Bolasiz blok bo'linmaydi — butunligicha joylanadi.
+            Kind::Block => b.children.iter().any(|c| !c.style.out_of_flow()),
+            _ => false,
+        }
 }
 
 /// `b` (yuqorisi `top` da) ni ustunlarga joylaydi; `apply` — koordinatalarni suradi.
@@ -1177,7 +1186,13 @@ fn fill_columns(b: &mut LBox, top: f32, st: &mut ColFill, apply: bool, outer: bo
             continue;
         }
         let t = top + c.y;
+        if c.style.break_before {
+            st.force = true;
+        }
         fill_columns(c, t, st, apply, false);
+        if c.style.break_after {
+            st.force = true;
+        }
     }
 }
 
@@ -1251,6 +1266,7 @@ fn layout_columns_seg(
             start: oy,
             used: 0.0,
             step: cw + gap,
+            force: false,
         };
         fill_columns(b, oy, &mut st, false, true);
         st.col < n
@@ -1279,6 +1295,7 @@ fn layout_columns_seg(
         start: oy,
         used: 0.0,
         step: cw + gap,
+        force: false,
     };
     fill_columns(b, oy, &mut st, true, true);
     st.used.max(0.0)
