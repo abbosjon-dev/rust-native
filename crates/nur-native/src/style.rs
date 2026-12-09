@@ -4660,7 +4660,149 @@ fn logical(k: &str, rtl: bool) -> Option<Vec<String>> {
 pub type CounterOp = (u8, Rc<str>, i64);
 
 /// `list-style-type` kalit so'zi → ichki kod (0 — none, 1..3 belgi, 4.. raqam).
+/// `@counter-style` yozuvi.
+#[derive(Clone, Debug, Default)]
+pub struct CounterStyle {
+    pub name: String,
+    /// `cyclic`, `numeric`, `alphabetic`, `symbolic`, `fixed` yoki `string`.
+    pub system: String,
+    pub symbols: Vec<String>,
+    pub prefix: String,
+    pub suffix: String,
+    /// `fixed` uchun birinchi qiymat.
+    pub first: i64,
+}
+
+thread_local! {
+    /// `@counter-style` lar (kod = 100 + indeks).
+    static COUNTER_STYLES: std::cell::RefCell<Vec<CounterStyle>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Qo'shtirnoqli yoki oddiy belgilar ro'yxati: `"a" "b" c` → [a, b, c].
+fn symbol_list(v: &str) -> Vec<String> {
+    tokens(v)
+        .into_iter()
+        .map(|t| unquote(&t))
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+fn unquote(t: &str) -> String {
+    let t = t.trim();
+    if t.len() >= 2
+        && (t.starts_with('"') && t.ends_with('"') || t.starts_with('\'') && t.ends_with('\''))
+    {
+        t[1..t.len() - 1].to_owned()
+    } else {
+        t.to_owned()
+    }
+}
+
+/// `@counter-style nom { system; symbols; prefix; suffix }` ni ro'yxatga oladi.
+pub fn register_counter_style(name: &str, get: &dyn Fn(&str) -> Option<String>) {
+    let system = get("system").unwrap_or_else(|| "symbolic".into());
+    let mut words = system.split_whitespace();
+    let sys = words.next().unwrap_or("symbolic").to_owned();
+    let first = words.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let cs = CounterStyle {
+        name: name.to_owned(),
+        system: sys.clone(),
+        symbols: get("symbols").map(|s| symbol_list(&s)).unwrap_or_default(),
+        prefix: get("prefix").map(|s| unquote(&s)).unwrap_or_default(),
+        suffix: get("suffix").map(|s| unquote(&s)).unwrap_or_else(|| {
+            if sys == "cyclic" {
+                " ".into()
+            } else {
+                ". ".into()
+            }
+        }),
+        first,
+    };
+    if cs.symbols.is_empty() {
+        return;
+    }
+    COUNTER_STYLES.with_borrow_mut(|v| match v.iter_mut().find(|c| c.name == name) {
+        Some(c) => *c = cs,
+        None => v.push(cs),
+    });
+}
+
+/// Maxsus hisoblagich uslubi (kod ≥ 100).
+pub fn counter_style(kind: u8) -> Option<CounterStyle> {
+    let i = usize::from(kind.checked_sub(100)?);
+    COUNTER_STYLES.with_borrow(|v| v.get(i).cloned())
+}
+
+/// Maxsus uslubdagi raqam matni (prefiks/suffikssiz).
+pub fn custom_counter_text(n: i64, cs: &CounterStyle) -> String {
+    let s = &cs.symbols;
+    let k = s.len() as i64;
+    match cs.system.as_str() {
+        "string" => s[0].clone(),
+        "cyclic" => s[(n - 1).rem_euclid(k) as usize].clone(),
+        "fixed" => {
+            let i = n - cs.first;
+            if (0..k).contains(&i) {
+                s[i as usize].clone()
+            } else {
+                n.to_string()
+            }
+        }
+        "numeric" if k >= 2 => {
+            let mut m = n.abs();
+            let mut out = Vec::new();
+            loop {
+                out.push(s[(m % k) as usize].as_str());
+                m /= k;
+                if m == 0 {
+                    break;
+                }
+            }
+            out.reverse();
+            format!("{}{}", if n < 0 { "-" } else { "" }, out.concat())
+        }
+        "alphabetic" if k >= 2 && n > 0 => {
+            let mut m = n;
+            let mut out = Vec::new();
+            while m > 0 {
+                m -= 1;
+                out.push(s[(m % k) as usize].as_str());
+                m /= k;
+            }
+            out.reverse();
+            out.concat()
+        }
+        // symbolic: belgi har aylanishda takrorlanadi (*, **, ***).
+        _ if n > 0 => s[((n - 1) % k) as usize].repeat(((n - 1) / k + 1) as usize),
+        _ => n.to_string(),
+    }
+}
+
 pub fn list_kind(t: &str) -> Option<u8> {
+    // `list-style-type: "→ "` — satr belgi.
+    if t.starts_with('"') || t.starts_with('\'') {
+        let name = t.to_owned();
+        let sym = unquote(t);
+        return COUNTER_STYLES.with_borrow_mut(|v| {
+            let i = match v.iter().position(|c| c.name == name) {
+                Some(i) => i,
+                None => {
+                    v.push(CounterStyle {
+                        name,
+                        system: "string".into(),
+                        symbols: vec![sym],
+                        ..Default::default()
+                    });
+                    v.len() - 1
+                }
+            };
+            u8::try_from(100 + i).ok()
+        });
+    }
+    if let Some(i) = COUNTER_STYLES.with_borrow(|v| v.iter().position(|c| c.name == t)) {
+        return u8::try_from(100 + i).ok();
+    }
     Some(match t {
         "none" => 0,
         "disc" => 1,

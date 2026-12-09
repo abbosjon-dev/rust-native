@@ -120,7 +120,39 @@ impl Builder<'_> {
 
     pub fn style_of(&self, id: NodeId, parent: &Style) -> Style {
         let dom = self.dom;
-        let decls = self.sheet.matching(self.state, id, None);
+        let mut decls = self.sheet.matching(self.state, id, None);
+        // `[popover]`: UA uslubi — oyna o'rtasida, chegarali oq quti; yopiq bo'lsa yashirin.
+        if dom.attr(id, "popover").is_some() {
+            let open = dom.flag(id, "popover-open");
+            let ua = [
+                ("position", "fixed"),
+                ("inset", "0"),
+                ("margin", "auto"),
+                ("width", "fit-content"),
+                ("height", "fit-content"),
+                ("border", "1px solid black"),
+                ("padding", "0.25em"),
+                ("background", "white"),
+                ("color", "black"),
+                ("overflow", "auto"),
+                ("display", if open { "block" } else { "none" }),
+            ];
+            let ua = ua.into_iter().map(|(k, v)| crate::css::Decl {
+                name: k.into(),
+                value: v.into(),
+                important: false,
+            });
+            decls.splice(0..0, ua);
+            if !open {
+                // Yopiq popover — muallif `display` i ham uni ko'rsatmaydi.
+                decls.retain(|d| d.name != "display");
+                decls.push(crate::css::Decl {
+                    name: "display".into(),
+                    value: "none".into(),
+                    important: false,
+                });
+            }
+        }
         let inline: Vec<(String, String)> = dom
             .inline_styles(id)
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
@@ -422,7 +454,7 @@ impl Builder<'_> {
             1 => "•".into(),
             2 => "◦".into(),
             3 => "▪".into(),
-            4..=10 => {
+            4..=10 | 100.. => {
                 let dom = self.dom;
                 let parent = dom.node(id).parent?;
                 let items: Vec<NodeId> = dom
@@ -447,7 +479,13 @@ impl Builder<'_> {
                     } else {
                         start + before
                     });
-                format!("{}.", counter_text(n, style.list_style))
+                match crate::style::counter_style(style.list_style) {
+                    Some(cs) => {
+                        let t = crate::style::custom_counter_text(n, &cs);
+                        format!("{}{t}{}", cs.prefix, cs.suffix.trim_end())
+                    }
+                    None => format!("{}.", counter_text(n, style.list_style)),
+                }
             }
             _ => return None,
         })
@@ -1028,6 +1066,10 @@ fn counter_text(n: i64, kind: u8) -> String {
             if kind == 9 { s.to_uppercase() } else { s }
         }
         10 => alpha(n, &"αβγδεζηθικλμνξοπρστυφχψω".chars().collect::<Vec<_>>()),
+        100.. => crate::style::counter_style(kind).map_or_else(
+            || n.to_string(),
+            |cs| crate::style::custom_counter_text(n, &cs),
+        ),
         _ => n.to_string(),
     }
 }

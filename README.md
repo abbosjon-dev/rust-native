@@ -691,6 +691,8 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `image-set(url(a.png) 1x, url(b.png) 2x)` — eng yuqori zichlikdagi rasm tanlanadi.
 `::first-line` — paragrafning birinchi qatori alohida uslubda (rang, shrift o'lchami, qalinlik, harf oralig'i); qator uzilishi shu uslub bilan hisoblanadi.
 `text-underline-position: under` — tagchiziq pastki osma harflardan pastda.
+`@counter-style nom { system; symbols; prefix; suffix }` va `list-style: '→ '` — maxsus ro'yxat markerlari (cyclic, numeric, alphabetic, symbolic, fixed).
+`popover` atributi, `popovertarget` tugmasi va `:popover-open` — o'rtada ochiladigan oyna, tashqariga bosilsa yopiladi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

@@ -164,3 +164,76 @@ fn white_space_collapse_preserve() {
         .h;
     assert!(two > one * 1.5, "{one} {two}");
 }
+
+#[test]
+fn counter_style_and_string_markers() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 300), || {
+        el("div")
+            .child(
+                el("ol")
+                    .attr("class", "c")
+                    .child(el("li").child("bir"))
+                    .child(el("li").child("ikki"))
+                    .child(el("li").child("uch")),
+            )
+            .child(el("ul").attr("class", "s").child(el("li").child("strelka")))
+            .child(
+                el("ol")
+                    .attr("class", "f")
+                    .child(el("li").child("a"))
+                    .child(el("li").child("b")),
+            )
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "@counter-style yulduz { system: cyclic; symbols: '★' '☆'; suffix: ' ' } \
+         @counter-style harf { system: alphabetic; symbols: A B; prefix: '('; suffix: ') ' } \
+         li { list-style-position: inside } .c { list-style-type: yulduz } .s { list-style: '→ ' } .f { list-style-type: harf }",
+    );
+    h.settle();
+    let t = h.backend.painted_text();
+    assert!(t.contains("★") && t.contains("☆"), "{t}");
+    assert!(t.contains("→"), "{t}");
+    assert!(t.contains("(A)") && t.contains("(B)"), "{t}");
+}
+
+#[test]
+fn popover_toggles_and_light_dismisses() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 300), || {
+        el("div")
+            .child(
+                el("button")
+                    .attr("id", "b")
+                    .attr("popovertarget", "p")
+                    .child("Ochish"),
+            )
+            .child(
+                el("div")
+                    .attr("id", "p")
+                    .attr("popover", "")
+                    .child("Menyu matni"),
+            )
+    }) else {
+        return;
+    };
+    h.backend
+        .add_stylesheet(":popover-open { outline: 2px solid red }");
+    h.settle();
+    let b = &h.backend;
+    assert!(!b.painted_text().contains("Menyu"));
+    h.click(b.find_by_attr("id", "b").unwrap());
+    h.settle();
+    assert!(b.painted_text().contains("Menyu"), "{}", b.painted_text());
+    // O'rtada joylashgan.
+    let p = b.find_by_attr("id", "p").unwrap();
+    let r = b.rect_of(p).unwrap();
+    assert!((r.x + r.w / 2.0 - 200.0).abs() < 2.0, "{r:?}");
+    // Ichiga bosish yopmaydi, tashqariga — yopadi.
+    h.click(p);
+    h.settle();
+    assert!(b.painted_text().contains("Menyu"));
+    h.click_at(390.0, 290.0);
+    h.settle();
+    assert!(!b.painted_text().contains("Menyu"));
+}

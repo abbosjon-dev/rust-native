@@ -1521,6 +1521,7 @@ impl NativeBackend {
         }
         self.follow_link(target);
         self.toggle_details(target);
+        self.toggle_popover(target);
         let Some(control) = control else { return };
         let (ty, tag, disabled) = {
             let st = self.st.borrow();
@@ -2236,6 +2237,70 @@ impl NativeBackend {
             .any(|p| href.to_ascii_lowercase().starts_with(p))
         {
             self.st.borrow_mut().open_urls.push(href);
+        }
+    }
+
+    /// `popovertarget` tugmasi popoverni ochadi/yopadi; tashqariga bosish
+    /// ochiq `auto` popoverlarni yopadi (light dismiss).
+    fn toggle_popover(&self, target: NodeId) {
+        let mut fired = Vec::new();
+        {
+            let mut st = self.st.borrow_mut();
+            let dom = &st.dom;
+            let invoker = dom.closest(target, |n| dom.attr(n, "popovertarget").is_some());
+            let pop = invoker.and_then(|b| {
+                let id = dom.attr(b, "popovertarget")?.to_owned();
+                let action = dom
+                    .attr(b, "popovertargetaction")
+                    .unwrap_or("toggle")
+                    .to_owned();
+                let mut all = Vec::new();
+                dom.walk(st.html, &mut all);
+                let p = all
+                    .into_iter()
+                    .find(|n| dom.is_element(*n) && dom.attr(*n, "id") == Some(id.as_str()))
+                    .filter(|n| dom.attr(*n, "popover").is_some())?;
+                Some((p, action))
+            });
+            // Light dismiss: bosilgan joy popover ichida emas.
+            let mut all = Vec::new();
+            dom.walk(st.html, &mut all);
+            let open: Vec<NodeId> = all
+                .into_iter()
+                .filter(|n| {
+                    dom.is_element(*n)
+                        && dom.attr(*n, "popover").is_some_and(|v| v != "manual")
+                        && dom.flag(*n, "popover-open")
+                })
+                .collect();
+            let mut changes: Vec<(NodeId, bool)> = Vec::new();
+            for p in open {
+                let inside = dom.closest(target, |n| n == p).is_some();
+                if !inside && pop.as_ref().is_none_or(|(q, _)| *q != p) {
+                    changes.push((p, false));
+                }
+            }
+            if let Some((p, action)) = pop {
+                let now = dom.flag(p, "popover-open");
+                let next = match action.as_str() {
+                    "show" => true,
+                    "hide" => false,
+                    _ => !now,
+                };
+                if next != now {
+                    changes.push((p, next));
+                }
+            }
+            for (p, on) in changes {
+                st.dom.set_flag(p, "popover-open", on);
+                fired.push(p);
+            }
+            if !fired.is_empty() {
+                st.dirty = true;
+            }
+        }
+        for p in fired {
+            self.fire(p, "toggle", Event::default());
         }
     }
 

@@ -92,6 +92,8 @@ enum Pseudo {
     Dir(bool),
     /// `:open` — ochiq `<details>`/`<dialog>`.
     Open,
+    /// `:popover-open`.
+    PopoverOpen,
     Target,
     Never,
 }
@@ -312,6 +314,16 @@ impl Sheet {
                 }
                 if at.trim() == "font-face" {
                     font_face(body);
+                } else if let Some(name) = at.strip_prefix("counter-style") {
+                    let decls = parse_decls(body);
+                    let get = |n: &str| {
+                        decls
+                            .iter()
+                            .rev()
+                            .find(|d| d.name == n)
+                            .map(|d| d.value.trim().to_owned())
+                    };
+                    crate::style::register_counter_style(name.trim(), &get);
                 } else if let Some(name) = at.strip_prefix("property") {
                     let name = name.trim();
                     let decls = parse_decls(body);
@@ -1176,6 +1188,7 @@ fn parse_selector(s: &str) -> Option<Selector> {
                     }
                     "dir" => Pseudo::Dir(arg.trim() == "rtl"),
                     "open" => Pseudo::Open,
+                    "popover-open" => Pseudo::PopoverOpen,
                     "target" => Pseudo::Target,
                     // :visited va boshqalar — mos kelmaydi.
                     _ => Pseudo::Never,
@@ -1650,6 +1663,7 @@ fn match_compound(st: &State, id: NodeId, c: &Compound) -> bool {
         }
         Pseudo::Target => st.target == Some(id),
         Pseudo::Open => matches!(dom.tag(id), "details" | "dialog") && dom.flag(id, "open"),
+        Pseudo::PopoverOpen => dom.attr(id, "popover").is_some() && dom.flag(id, "popover-open"),
         Pseudo::Never => false,
     })
 }
