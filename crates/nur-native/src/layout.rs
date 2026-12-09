@@ -1037,6 +1037,28 @@ pub fn layout(
                 &bands,
             );
             *lines = l;
+            let mut h = h;
+            // `text-box-trim`: birinchi qator tepasi bosh harf balandligiga,
+            // oxirgisi pasti tayanch chiziqqa qisqaradi.
+            if s.text_trim & 1 != 0
+                && let Some(first) = lines.first()
+            {
+                let fs = first
+                    .frags
+                    .first()
+                    .map_or(s.font_size, |f| runs[f.run].style.font_size);
+                let t = (first.baseline - fs * 0.7).max(0.0);
+                for line in lines.iter_mut() {
+                    line.y -= t;
+                }
+                h -= t;
+            }
+            if s.text_trim & 2 != 0
+                && let Some(last) = lines.last()
+            {
+                h -= (last.h - last.baseline).max(0.0);
+            }
+            let h = h.max(0.0);
             for line in lines.iter_mut() {
                 line.y += oy;
                 for f in &mut line.frags {

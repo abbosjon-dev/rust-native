@@ -217,3 +217,43 @@ fn initial_letter_drop_cap_spans_lines() {
         cap.1
     );
 }
+
+#[test]
+fn text_box_trim_shrinks_block() {
+    use nur::backend::Backend as _;
+    let Some(h) = nur_native::Headless::new(
+        &nur_native::Options::new("t").ephemeral().size(300, 200),
+        || {
+            nur::el("div")
+                .child(nur::el("h1").attr("id", "a").child("Sarlavha"))
+                .child(
+                    nur::el("h1")
+                        .attr("id", "b")
+                        .attr("class", "t")
+                        .child("Sarlavha"),
+                )
+        },
+    ) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "h1 { margin: 0; font-size: 30px; line-height: 50px } .t { text-box: trim-both cap alphabetic }",
+    );
+    h.settle();
+    let r = |id| {
+        h.backend
+            .rect_of(h.backend.find_by_attr("id", id).unwrap())
+            .unwrap()
+    };
+    let (a, b) = (r("a"), r("b"));
+    assert!((a.h - 50.0).abs() < 0.5);
+    // Faqat bosh harf balandligi (~0.7em) qoladi.
+    assert!((b.h - 21.0).abs() < 2.0, "{b:?}");
+    let t = h
+        .backend
+        .text_rects()
+        .into_iter()
+        .rfind(|t| t.1.y >= b.y - 20.0)
+        .unwrap();
+    assert!(t.1.y < b.y, "glif tepasi qutidan chiqadi: {t:?} {b:?}");
+}

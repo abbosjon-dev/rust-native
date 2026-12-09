@@ -225,6 +225,8 @@ struct St {
     no_bars: std::collections::HashSet<NodeId>,
     /// `scrollbar-color` / `scrollbar-width: thin` berilgan aylanuvchilar.
     bar_styles: HashMap<NodeId, BarStyle>,
+    /// `overscroll-behavior: contain` — aylantirish zanjiri shu yerda to'xtaydi.
+    overscroll_stop: std::collections::HashSet<NodeId>,
     /// Maslahat yorlig'i (`title`): element, ustiga kelingan vaqt, ko'rinadimi.
     tooltip: Option<(NodeId, u64, bool)>,
     /// Ochilishi kerak bo'lgan tashqi havolalar (`<a href="https://…">`).
@@ -406,6 +408,7 @@ impl NativeBackend {
                 scrollbar_drag: None,
                 no_bars: Default::default(),
                 bar_styles: HashMap::new(),
+                overscroll_stop: Default::default(),
                 tooltip: None,
                 open_urls: Vec::new(),
                 tip_suppressed: None,
@@ -669,6 +672,8 @@ impl NativeBackend {
         collect_no_bars(&root, &mut st.no_bars);
         st.bar_styles.clear();
         collect_bar_styles(&root, &mut st.bar_styles);
+        st.overscroll_stop.clear();
+        collect_overscroll(&root, &mut st.overscroll_stop);
         for (node, off) in st.scroll_x.iter_mut() {
             let max = extents_x.get(node).map_or(0.0, |(c, v)| (c - v).max(0.0));
             *off = off.clamp(0.0, max);
@@ -1251,14 +1256,33 @@ impl NativeBackend {
             st.dirty = true;
             return;
         }
-        let scrollable = target.and_then(|t| {
-            ancestors(&st.dom, t).into_iter().find(|n| {
+        // Aylantirish zanjiri: chetiga yetgan aylanuvchi siljishni otasiga
+        // uzatadi (`overscroll-behavior: contain` bo'lsa — to'xtaydi).
+        let chain: Vec<NodeId> = target
+            .map(|t| ancestors(&st.dom, t))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|n| {
                 st.extents
                     .get(n)
                     .is_some_and(|(c, v)| *c > *v + 0.5 && *n != st.html)
             })
-        });
-        let node = scrollable.unwrap_or(st.html);
+            .collect();
+        let mut node = st.html;
+        for n in chain {
+            let max = st.extents.get(&n).map_or(0.0, |(c, v)| (c - v).max(0.0));
+            let pos = st
+                .scroll_goal
+                .get(&n)
+                .or(st.scroll.get(&n))
+                .copied()
+                .unwrap_or(0.0);
+            let room = if dy > 0.0 { pos < max - 0.5 } else { pos > 0.5 };
+            if room || st.overscroll_stop.contains(&n) {
+                node = n;
+                break;
+            }
+        }
         drop(st);
         self.scroll_node(node, dy, None);
     }
@@ -3522,6 +3546,17 @@ struct Scrollbar {
 struct BarStyle {
     colors: Option<(Color, Color)>,
     thin: bool,
+}
+
+fn collect_overscroll(b: &layout::LBox, out: &mut std::collections::HashSet<NodeId>) {
+    if b.style.overscroll_contain
+        && let Some(n) = b.node
+    {
+        out.insert(n);
+    }
+    for c in &b.children {
+        collect_overscroll(c, out);
+    }
 }
 
 fn collect_bar_styles(b: &layout::LBox, out: &mut HashMap<NodeId, BarStyle>) {

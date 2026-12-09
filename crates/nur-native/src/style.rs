@@ -1040,6 +1040,10 @@ pub struct Style {
     pub initial_letter: f32,
     /// `content-visibility: hidden` — ichki tarkib chizilmaydi va joy olmaydi.
     pub content_hidden: bool,
+    /// `overscroll-behavior: contain | none` — aylantirish otaga o'tmaydi.
+    pub overscroll_contain: bool,
+    /// `text-box-trim`: 1 — tepa (cap), 2 — past (alphabetic), 3 — ikkalasi.
+    pub text_trim: u8,
     /// `counter-reset` (0) / `counter-set` (1) / `counter-increment` (2) amallari.
     pub counters: Option<Rc<[CounterOp]>>,
     /// `text-decoration-line` bitlari: [`UNDERLINE`], [`OVERLINE`], [`LINE_THROUGH`].
@@ -1328,6 +1332,8 @@ impl Style {
             line_clamp: 0,
             initial_letter: 0.0,
             content_hidden: false,
+            overscroll_contain: false,
+            text_trim: 0,
             counters: None,
             deco: 0,
             deco_thick: 0.0,
@@ -1845,7 +1851,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 242] = [
+const PROPERTIES: [&str; 247] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -2019,6 +2025,9 @@ const PROPERTIES: [&str; 242] = [
     "overflow",
     "overflow-x",
     "overflow-y",
+    "overscroll-behavior",
+    "overscroll-behavior-block",
+    "overscroll-behavior-y",
     "padding",
     "padding-block",
     "padding-bottom",
@@ -2056,6 +2065,8 @@ const PROPERTIES: [&str; 242] = [
     "table-layout",
     "text-align",
     "text-align-last",
+    "text-box",
+    "text-box-trim",
     "text-decoration",
     "text-decoration-color",
     "text-decoration-line",
@@ -2988,6 +2999,25 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 "pre-wrap" | "break-spaces" => 2,
                 "pre" => 3,
                 _ => 0,
+            };
+        }
+        "overscroll-behavior" | "overscroll-behavior-y" | "overscroll-behavior-block" => {
+            s.overscroll_contain = tokens(v)
+                .last()
+                .is_some_and(|t| t == "contain" || t == "none")
+        }
+        "text-box-trim" | "text-box" => {
+            let t = tokens(v);
+            s.text_trim = if t.iter().any(|x| x == "trim-both") {
+                3
+            } else if t.iter().any(|x| x == "trim-start") {
+                1
+            } else if t.iter().any(|x| x == "trim-end") {
+                2
+            } else if k == "text-box" && !t.is_empty() && t[0] != "normal" && t[0] != "none" {
+                3
+            } else {
+                0
             };
         }
         "content-visibility" => s.content_hidden = v == "hidden",

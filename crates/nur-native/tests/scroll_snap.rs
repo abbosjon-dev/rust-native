@@ -73,3 +73,59 @@ fn horizontal_snap() {
     h.settle();
     assert_eq!(b.scroll_x_of(list), 400.0);
 }
+
+fn nested(contain: bool) -> Option<nur_native::Headless> {
+    let h = Headless::new(&Options::new("t").ephemeral().size(300, 200), move || {
+        let inner = el("div")
+            .attr("id", "inner")
+            .style("height", "60px")
+            .style("overflow", "auto")
+            .child(el("div").style("height", "120px"));
+        let inner = if contain {
+            inner.style("overscroll-behavior", "contain")
+        } else {
+            inner
+        };
+        el("div")
+            .attr("id", "outer")
+            .style("height", "150px")
+            .style("overflow", "auto")
+            .child(inner)
+            .child(el("div").style("height", "400px"))
+    })?;
+    h.backend.set_smooth_scroll(false);
+    h.settle();
+    Some(h)
+}
+
+#[test]
+fn scroll_chains_to_parent_unless_contained() {
+    for contain in [false, true] {
+        let Some(h) = nested(contain) else {
+            return;
+        };
+        let b = &h.backend;
+        let (inner, outer) = (
+            b.find_by_attr("id", "inner").unwrap(),
+            b.find_by_attr("id", "outer").unwrap(),
+        );
+        let r = b.rect_of(inner).unwrap();
+        b.wheel(r.x + 10.0, r.y + 10.0, 100.0);
+        h.settle();
+        assert!(
+            (b.scroll_of(inner) - 60.0).abs() < 0.5,
+            "{}",
+            b.scroll_of(inner)
+        );
+        assert!(b.scroll_of(outer) < 0.5);
+        let r = b.rect_of(inner).unwrap();
+        b.wheel(r.x + 10.0, r.y + 10.0, 50.0);
+        h.settle();
+        let o = b.scroll_of(outer);
+        if contain {
+            assert!(o < 0.5, "contain — ota aylanmaydi: {o}");
+        } else {
+            assert!(o > 40.0, "zanjir — ota aylanadi: {o}");
+        }
+    }
+}

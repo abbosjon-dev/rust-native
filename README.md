@@ -683,6 +683,8 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `image-rendering: pixelated | crisp-edges` — rasm eng yaqin piksel bo'yicha kattalashadi.
 `content-visibility: hidden` — element ichidagi tarkib chizilmaydi va joy olmaydi.
 `white-space-collapse: preserve | preserve-breaks` — bo'shliq va qator uzilishlarini saqlash.
+`overscroll-behavior: contain` — ichki aylanuvchi chetiga yetganda g'ildirak otaga o'tadi (zanjir); `contain` buni to'xtatadi.
+`text-box: trim-both cap alphabetic` (`text-box-trim`) — birinchi qator tepasi bosh harfgacha, oxirgisi tayanch chiziqqacha qisqaradi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi
