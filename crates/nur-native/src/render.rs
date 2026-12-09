@@ -72,6 +72,8 @@ fn anonymous(parent: &Style) -> Style {
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
         small_caps: parent.small_caps,
+        quotes: parent.quotes.clone(),
+        list_image: parent.list_image.clone(),
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
@@ -362,6 +364,9 @@ impl Builder<'_> {
         let mut b = LBox::new(Some(id), style.clone(), kind_for(&style));
         if tag == "li" && style.display == Display::Block {
             b.marker = self.list_marker(id, &style);
+            if style.list_image.is_some() && b.marker.is_none() {
+                b.marker = Some(String::new());
+            }
             // `li::marker`: rang, shrift, `content` (o'z matni).
             if self.sheet.has_pseudo("marker") {
                 let decls = self.sheet.matching(self.state, id, Some("marker"));
@@ -371,7 +376,11 @@ impl Builder<'_> {
                         b.marker = match c {
                             "normal" => b.marker.take(),
                             "none" => None,
-                            _ => Some(content_text(self.dom, id, c, &self.counters.borrow())),
+                            _ => Some(
+                                content_text(self.dom, id, c, &self.counters.borrow())
+                                    .replace('\u{E000}', "“")
+                                    .replace('\u{E001}', "”"),
+                            ),
                         };
                     }
                     b.marker_style = Some(Rc::new(compute("span", &decls, &[], &style, self.env)));
@@ -568,7 +577,26 @@ impl Builder<'_> {
         if let Some(ops) = &style.counters {
             self.counter_ops(ops, id);
         }
-        let text = content_text(self.dom, id, content, &self.counters.borrow());
+        // Ichma-ich `<q>` darajasi: tashqisi “…”, ichkisi ‘…’ (yoki `quotes` juftlari).
+        let depth = {
+            let mut d = 0;
+            let mut cur = self.dom.node(id).parent;
+            while let Some(a) = cur {
+                if self.dom.is_element(a) && self.dom.tag(a) == "q" {
+                    d += 1;
+                }
+                cur = self.dom.node(a).parent;
+            }
+            d
+        };
+        let pair = match &style.quotes {
+            Some(q) if !q.is_empty() => q[depth.min(q.len() - 1)].clone(),
+            _ if depth % 2 == 1 => ("‘".to_owned(), "’".to_owned()),
+            _ => ("“".to_owned(), "”".to_owned()),
+        };
+        let text = content_text(self.dom, id, content, &self.counters.borrow())
+            .replace('\u{E000}', &pair.0)
+            .replace('\u{E001}', &pair.1);
         if let Some(anim) = self.anim {
             // Psevdo-elementning DOM tuguni yo'q — animatsiya uchun barqaror kalit.
             let key = NodeId(0x8000_0000 | (id.0 << 1) | u32::from(which == "after"));
@@ -1011,8 +1039,9 @@ fn content_text(dom: &Dom, id: NodeId, v: &str, counters: &[(Rc<str>, i64, NodeI
                     None => out.push_str(&fmt(vals.last().copied().unwrap_or(0))),
                 }
             }
-            "open-quote" => out.push('“'),
-            "close-quote" => out.push('”'),
+            // Haqiqiy belgilar chaqiruvchida (`quotes` va daraja bo'yicha) qo'yiladi.
+            "open-quote" => out.push('\u{E000}'),
+            "close-quote" => out.push('\u{E001}'),
             _ => {}
         }
     }
@@ -2396,6 +2425,23 @@ impl Painter<'_> {
                 b.style.clone(),
             )
         });
+        // `list-style-image`: matn o'rniga rasm (birinchi qator o'rtasida).
+        if let Some(img) = &s.list_image {
+            let fs = ts.font_size;
+            let (iw, ih) = match img {
+                Image::Raster(r) => (r.0.w as f32, r.0.h as f32),
+                _ => (fs * 0.6, fs * 0.6),
+            };
+            let (iw, ih) = if ih > fs * 1.2 {
+                (iw * fs * 1.2 / ih, fs * 1.2)
+            } else {
+                (iw, ih)
+            };
+            let ix = left - iw - fs * 0.5;
+            let iy = base - fs * 0.35 - ih / 2.0;
+            self.paint_image(img, ix, iy, iw, ih, None, opacity, clip);
+            return;
+        }
         let ms = match &b.marker_style {
             Some(m) => {
                 let mut ms = (**m).clone();

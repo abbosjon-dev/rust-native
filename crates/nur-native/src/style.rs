@@ -1068,6 +1068,10 @@ pub struct Style {
     pub anchor_size: Option<Rc<[AnchorSize; 2]>>,
     /// Samarali `zoom` (meros, ko'paytiriladi).
     pub zoom: f32,
+    /// `list-style-image: url(...)` — marker o'rnida rasm (meros).
+    pub list_image: Option<Image>,
+    /// `quotes`: darajalar bo'yicha (ochuvchi, yopuvchi) juftlar; `None` — standart.
+    pub quotes: Option<Rc<[(String, String)]>>,
     /// `font-variant-caps`: 1 — small-caps, 2 — all-small-caps.
     pub small_caps: u8,
     /// `text-underline-offset` (`None` — avtomatik).
@@ -1321,6 +1325,8 @@ impl Style {
             deco_thick: 0.0,
             deco_offset: None,
             small_caps: 0,
+            quotes: None,
+            list_image: None,
             field_content: false,
             break_avoid: false,
             break_before: false,
@@ -1521,6 +1527,8 @@ pub fn compute(
         deco_thick: parent.deco_thick,
         deco_offset: parent.deco_offset,
         small_caps: parent.small_caps,
+        quotes: parent.quotes.clone(),
+        list_image: parent.list_image.clone(),
         zoom: parent.zoom,
         emphasis: parent.emphasis.clone(),
         text_stroke: parent.text_stroke,
@@ -1827,7 +1835,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 230] = [
+const PROPERTIES: [&str; 232] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1963,6 +1971,7 @@ const PROPERTIES: [&str; 230] = [
     "line-clamp",
     "line-height",
     "list-style",
+    "list-style-image",
     "list-style-position",
     "list-style-type",
     "margin",
@@ -2006,6 +2015,7 @@ const PROPERTIES: [&str; 230] = [
     "position-anchor",
     "position-area",
     "position-try-fallbacks",
+    "quotes",
     "resize",
     "right",
     "rotate",
@@ -2442,6 +2452,28 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.inset[i] = Len::Auto;
         }
         "field-sizing" => s.field_content = v.trim() == "content",
+        "list-style-image" => s.list_image = parse_image(v.trim()),
+        "quotes" => {
+            let strs: Vec<String> = tokens(v)
+                .iter()
+                .filter_map(|t| {
+                    let t = t.trim();
+                    let q = t.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+                    Some(t.trim_start_matches(q).trim_end_matches(q).to_owned())
+                })
+                .collect();
+            s.quotes = match v.trim() {
+                "auto" => None,
+                "none" => Some(Rc::from(vec![(String::new(), String::new())])),
+                _ => (strs.len() >= 2).then(|| {
+                    strs.chunks(2)
+                        .filter(|c| c.len() == 2)
+                        .map(|c| (c[0].clone(), c[1].clone()))
+                        .collect::<Vec<_>>()
+                        .into()
+                }),
+            };
+        }
         "break-inside" | "page-break-inside" | "-webkit-column-break-inside" => {
             s.break_avoid = v.trim().starts_with("avoid");
         }
@@ -2686,6 +2718,10 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         }
         "list-style" | "list-style-type" => {
             for t in v.split_whitespace() {
+                if let Some(img) = parse_image(t) {
+                    s.list_image = Some(img);
+                    continue;
+                }
                 match t {
                     "inside" => s.list_inside = true,
                     "outside" => s.list_inside = false,
