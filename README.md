@@ -697,6 +697,7 @@ Ranglar: `light-dark(och, to'q)` (joriy mavzuga qarab), nisbiy ranglar `rgb(from
 `text-wrap: pretty` — paragraf oxirgi qatorida yolg'iz so'z qolmasligi uchun qatorlar biroz torroq teriladi.
 `corner-shape: bevel | notch | scoop | squircle | square` — `border-radius` burchaklari kesik, botiq yoki superellips shaklida (fon, chegara va soyada).
 `contain-intrinsic-size` — `content-visibility: hidden` elementining o'lcham o'rinbosari.
+`mask-size`, `mask-position`, `mask-repeat` (va `mask: url() right bottom / 16px repeat-x` qisqa yozuvi) — ikonka niqobi o'lchami, joyi va takrorlanishi.
 `align-content` (`place-content`): ko'p qatorli (`flex-wrap`) konteynerda qatorlar — `normal`/`stretch` (teng cho'ziladi),
 `start`, `center`, `end`, `space-between/around/evenly`; gridda `justify-content` ustun, `align-content` qator treklarini tekislaydi.
 Matn ichidagi atomlar: paragrafdagi `inline-block`, rasm, `input`, `button` qatorga so'z kabi

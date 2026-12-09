@@ -2239,9 +2239,32 @@ impl Painter<'_> {
         }
         // Ikonka (mask): fon rangi bilan SVG chiziladi, to'rtburchak emas.
         if let Some(img) = &s.mask {
-            let size = w.min(h);
-            let (ix, iy) = (x + (w - size) / 2.0, y + (h - size) / 2.0);
-            self.paint_image(img, ix, iy, size, size, Some(s.bg), opacity, clip);
+            let (mw, mh) = s.mask_size.unwrap_or((w.min(h), w.min(h)));
+            let (px_, py_) = s.mask_pos.unwrap_or((
+                crate::style::Len::Val { px: 0.0, pct: 50.0 },
+                crate::style::Len::Val { px: 0.0, pct: 50.0 },
+            ));
+            let ix = x + px_.or0(w - mw);
+            let iy = y + py_.or0(h - mh);
+            // `mask-repeat`: plitkalar quti ichida takrorlanadi.
+            let span = |start: f32, step: f32, lo: f32, len: f32, on: bool| -> Vec<f32> {
+                if !on || step < 0.5 {
+                    return vec![start];
+                }
+                let mut a = start - ((start - lo) / step).ceil() * step;
+                let mut v = Vec::new();
+                while a < lo + len && v.len() < 400 {
+                    v.push(a);
+                    a += step;
+                }
+                v
+            };
+            let inner = clip.intersect(self.clip_of(x, y, w, h));
+            for ty in span(iy, mh, y, h, s.mask_repeat & 2 != 0) {
+                for tx in span(ix, mw, x, w, s.mask_repeat & 1 != 0) {
+                    self.paint_image(img, tx, ty, mw, mh, Some(s.bg), opacity, inner);
+                }
+            }
         } else if s.bg_clip_text {
             // Fon matn ichida chiziladi (`text`).
         } else if let Some(g) = &s.gradient {

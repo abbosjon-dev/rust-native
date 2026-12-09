@@ -174,3 +174,43 @@ fn corner_shape_variants() {
     assert_eq!(red_at("squircle", 8.0, 8.0), Some(true));
     assert_eq!(red_at("square", 2.0, 2.0), Some(true));
 }
+
+#[test]
+fn mask_size_position_repeat() {
+    let sq = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M0 0H10V10H0Z'/%3E%3C/svg%3E\")";
+    let red_at = |mask: String, pts: &'static [(f32, f32)]| {
+        let h = nur_native::Headless::new(
+            &nur_native::Options::new("t").ephemeral().size(200, 100),
+            move || {
+                nur::el("div")
+                    .style("width", "100px")
+                    .style("height", "40px")
+                    .style("background", "rgb(255,0,0)")
+                    .style("mask", mask.clone())
+            },
+        )?;
+        h.settle();
+        let c = h.render();
+        let k = c.w as f32 / 200.0;
+        Some(
+            pts.iter()
+                .map(|(x, y)| {
+                    c.px[(y * k) as usize * c.w + (x * k) as usize] & 0xffffff == 0xff0000
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let pts: &[(f32, f32)] = &[(5.0, 5.0), (95.0, 5.0), (5.0, 30.0)];
+    let Some(a) = red_at(format!("{sq} left top / 10px no-repeat"), pts) else {
+        return;
+    };
+    assert_eq!(a, [true, false, false]);
+    let b = red_at(format!("{sq} left top / 10px repeat-x"), pts).unwrap();
+    assert_eq!(b, [true, true, false]);
+    let c = red_at(
+        format!("{sq} right bottom / 10px no-repeat"),
+        &[(95.0, 35.0), (5.0, 5.0)],
+    )
+    .unwrap();
+    assert_eq!(c, [true, false]);
+}

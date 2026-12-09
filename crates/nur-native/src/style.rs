@@ -961,6 +961,11 @@ pub struct Style {
     pub text_fill: Option<Color>,
     pub bg_pos: (Len, Len),
     pub mask: Option<Image>,
+    /// `mask-size` (px) va `mask-position`; berilmasa — kvadrat, markazda.
+    pub mask_size: Option<(f32, f32)>,
+    pub mask_pos: Option<(Len, Len)>,
+    /// `mask-repeat: repeat` (1-bit — x, 2-bit — y).
+    pub mask_repeat: u8,
     pub shadows: Vec<Shadow>,
     pub outline: Option<(f32, Color, f32)>,
     /// `outline-style`: 0 solid, 1 dashed, 2 dotted, 3 double.
@@ -1350,6 +1355,9 @@ impl Style {
             text_trim: 0,
             shape_round: false,
             corner_shape: 0,
+            mask_size: None,
+            mask_pos: None,
+            mask_repeat: 0,
             counters: None,
             deco: 0,
             deco_thick: 0.0,
@@ -1872,7 +1880,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 252] = [
+const PROPERTIES: [&str; 255] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -2032,6 +2040,9 @@ const PROPERTIES: [&str; 252] = [
     "margin-top",
     "mask",
     "mask-image",
+    "mask-position",
+    "mask-repeat",
+    "mask-size",
     "max-height",
     "max-width",
     "min-height",
@@ -2767,10 +2778,47 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "background-repeat" => s.bg_repeat = bg_repeat(v),
         "background-position" => s.bg_pos = bg_pos(v, fs, env),
         "mask" | "-webkit-mask" | "mask-image" | "-webkit-mask-image" => {
-            if let Some(img) = tokens(v).iter().find_map(|t| parse_image(t)) {
+            let t = tokens(v);
+            if let Some(img) = t.iter().find_map(|t| parse_image(t)) {
                 s.mask = Some(img);
             }
+            if k.ends_with("mask") {
+                // Qisqa yozuv: `url(...) center / 16px no-repeat`.
+                let rest: Vec<&str> = t
+                    .iter()
+                    .filter(|x| parse_image(x).is_none())
+                    .map(String::as_str)
+                    .collect();
+                let rest = rest.join(" ");
+                let (pos, size) = match rest.split_once('/') {
+                    Some((p, z)) => (p.trim().to_owned(), Some(z.trim().to_owned())),
+                    None => (rest.clone(), None),
+                };
+                let words: Vec<&str> = pos.split_whitespace().collect();
+                let rep: Vec<&str> = rest
+                    .split(|c: char| c.is_whitespace() || c == '/')
+                    .filter(|w| w.contains("repeat") || *w == "space" || *w == "round")
+                    .collect();
+                let pos: Vec<&str> = words.iter().copied().filter(|w| !rep.contains(w)).collect();
+                s.mask_repeat = if rep.is_empty() {
+                    0
+                } else {
+                    bg_repeat(&rep.join(" "))
+                };
+                s.mask_pos = (!pos.is_empty()).then(|| bg_pos(&pos.join(" "), fs, env));
+                s.mask_size = size.and_then(|z| {
+                    let z: String = z
+                        .split_whitespace()
+                        .take_while(|w| !w.contains("repeat"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    bg_size(&z, fs, env)
+                });
+            }
         }
+        "mask-size" | "-webkit-mask-size" => s.mask_size = bg_size(v, fs, env),
+        "mask-position" | "-webkit-mask-position" => s.mask_pos = Some(bg_pos(v, fs, env)),
+        "mask-repeat" | "-webkit-mask-repeat" => s.mask_repeat = bg_repeat(v),
         "box-shadow" => s.shadows = shadows(v, s.color, fs, env),
         "filter" => s.filter = filter(v, fs, env, s.color),
         "clip-path" | "-webkit-clip-path" => {
