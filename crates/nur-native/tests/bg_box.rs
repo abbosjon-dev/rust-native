@@ -116,3 +116,27 @@ fn layered_backgrounds() {
     assert_eq!(px(20, 25), 0xff0000);
     assert_eq!(px(80, 25), 0x0000ff);
 }
+
+#[test]
+fn background_blend_multiply() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(200, 100), || {
+        el("div").child(
+            el("div")
+                .style("width", "100px")
+                .style("height", "50px")
+                .style("background-color", "rgb(255, 255, 0)")
+                .style(
+                    "background-image",
+                    "linear-gradient(rgb(255, 0, 255), rgb(255, 0, 255))",
+                )
+                .style("background-blend-mode", "multiply"),
+        )
+    }) else {
+        return;
+    };
+    h.settle();
+    let c = h.render();
+    let k = c.w / 200;
+    // Sariq × pushti = qizil.
+    assert_eq!(c.px[(25 * k) * c.w + 50 * k] & 0xffffff, 0xff0000);
+}

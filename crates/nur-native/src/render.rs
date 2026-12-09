@@ -2030,13 +2030,25 @@ impl Painter<'_> {
             if s.bg_under {
                 self.canvas.fill_path(&p, s.bg.with_alpha(opacity), clip);
             }
-            // Pastki qatlamlar avval (oxirgisidan boshlab).
-            for lg in s.bg_layers.iter().flat_map(|l| l.iter().rev()) {
+            // Pastki qatlamlar avval (oxirgisidan boshlab); `background-blend-mode` —
+            // har qatlam ostidagilar bilan aralashadi.
+            let all: Vec<&Rc<crate::style::Gradient>> = std::iter::once(g)
+                .chain(s.bg_layers.iter().flat_map(|l| l.iter()))
+                .collect();
+            let area = clip
+                .intersect(self.clip_of(cx, cy, cw, ch))
+                .intersect(self.canvas.full());
+            for (i, lg) in all.iter().enumerate().rev() {
+                let mode = s.bg_blend.as_ref().map_or(0, |m| m[i % m.len()]);
+                let under = i + 1 < all.len() || s.bg_under;
+                let before =
+                    (mode != 0 && under && !area.is_empty()).then(|| self.canvas.copy_rect(area));
                 let shader = self.shader(lg, gx, gy, gw, gh);
                 self.canvas.fill_path_shader(&p, shader, opacity, clip);
+                if let Some(before) = before {
+                    self.canvas.blend_mode(area, &before, mode);
+                }
             }
-            let shader = self.shader(g, gx, gy, gw, gh);
-            self.canvas.fill_path_shader(&p, shader, opacity, clip);
         } else if s.bg.is_visible() {
             let (cx, cy, cw, ch, cr) = bg_box(s, (x, y, w, h), s.bg_clip_box);
             let mut p = Path::new();

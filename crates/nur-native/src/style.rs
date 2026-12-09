@@ -951,6 +951,8 @@ pub struct Style {
     /// Qo'shimcha gradient qatlamlari (`background-image: a, b, c`): `gradient` — eng
     /// ustidagisi, bular — uning ostida (yuqoridan pastga tartibda).
     pub bg_layers: Option<Rc<[Rc<Gradient>]>>,
+    /// `background-blend-mode` (qatlamlar tartibida, yuqoridan): har qatlam pastdagilar bilan.
+    pub bg_blend: Option<Rc<[u8]>>,
     /// Ko'p qatlamli `background`: rang gradientlar ostida chiziladi.
     pub bg_under: bool,
     /// `background-attachment: fixed` — fon ko'rinish oynasiga bog'langan.
@@ -1224,6 +1226,7 @@ impl Style {
             bg_fixed: false,
             bg_layers: None,
             bg_under: false,
+            bg_blend: None,
             text_fill: None,
             bg_pos: (
                 Len::Val { px: 0.0, pct: 50.0 },
@@ -1763,7 +1766,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 211] = [
+const PROPERTIES: [&str; 212] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1788,6 +1791,7 @@ const PROPERTIES: [&str; 211] = [
     "backdrop-filter",
     "background",
     "background-attachment",
+    "background-blend-mode",
     "background-clip",
     "background-color",
     "background-image",
@@ -2491,6 +2495,8 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "background-color" => {
             if let Some(c) = parse_color(v, s.color) {
                 s.bg = c;
+                // Alohida berilgan rang gradient ostida ham ko'rinadi.
+                s.bg_under = c.is_visible();
             }
         }
         "background-image" if crate::css::split_top(v, b',').len() > 1 => {
@@ -2711,21 +2717,10 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
         "scroll-padding-top" | "scroll-padding-block-start" => {
             s.scroll_padding_top = len(v).or0(0.0);
         }
-        "mix-blend-mode" => {
-            s.blend = match v {
-                "multiply" => 1,
-                "screen" => 2,
-                "overlay" => 3,
-                "darken" => 4,
-                "lighten" => 5,
-                "color-dodge" => 6,
-                "color-burn" => 7,
-                "hard-light" => 8,
-                "soft-light" => 9,
-                "difference" => 10,
-                "exclusion" => 11,
-                _ => 0,
-            };
+        "mix-blend-mode" => s.blend = blend_code(v.trim()),
+        "background-blend-mode" => {
+            let modes: Vec<u8> = v.split(',').map(|m| blend_code(m.trim())).collect();
+            s.bg_blend = modes.iter().any(|m| *m != 0).then(|| modes.into());
         }
         "text-wrap" | "text-wrap-mode" | "text-wrap-style" => {
             for t in v.split_whitespace() {
@@ -3319,6 +3314,24 @@ fn border(v: &str, current: Color, fs: f32, env: Env) -> (f32, Color) {
         }
     }
     (w, c)
+}
+
+/// Aralashtirish rejimi kodi (`Canvas::blend_mode` uchun); 0 — normal.
+fn blend_code(v: &str) -> u8 {
+    match v {
+        "multiply" => 1,
+        "screen" => 2,
+        "overlay" => 3,
+        "darken" => 4,
+        "lighten" => 5,
+        "color-dodge" => 6,
+        "color-burn" => 7,
+        "hard-light" => 8,
+        "soft-light" => 9,
+        "difference" => 10,
+        "exclusion" => 11,
+        _ => 0,
+    }
 }
 
 /// `border-box` / `padding-box` / `content-box` kodi.
