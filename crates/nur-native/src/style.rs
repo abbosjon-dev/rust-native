@@ -1055,6 +1055,10 @@ pub struct Style {
     /// `position-area`: (qator: 0 yo'q, 1 top, 2 center, 3 bottom;
     /// ustun: 0 yo'q, 1 left, 2 center, 3 right, 4 span-right, 5 span-left).
     pub position_area: (u8, u8),
+    /// `position-try-fallbacks`: 1-bit — flip-block, 2-bit — flip-inline.
+    pub position_try: u8,
+    /// `width/height: anchor-size(--a width)`: (langar nomi, o'lchami — 0 eni, 1 bo'yi) har o'q uchun.
+    pub anchor_size: Option<Rc<[AnchorSize; 2]>>,
     /// Samarali `zoom` (meros, ko'paytiriladi).
     pub zoom: f32,
     /// `font-variant-caps`: 1 — small-caps, 2 — all-small-caps.
@@ -1312,6 +1316,8 @@ impl Style {
             position_anchor: None,
             anchor_insets: None,
             position_area: (0, 0),
+            position_try: 0,
+            anchor_size: None,
             zoom: 1.0,
             emphasis: None,
             text_stroke: (0.0, None),
@@ -1807,7 +1813,7 @@ pub fn compute(
 
 /// Bitta e'lonni uslubga qo'llaydi (kalit kadrlar uchun ham).
 /// Qo'llab-quvvatlanadigan xossalar (`@supports` uchun; alifbo tartibida).
-const PROPERTIES: [&str; 216] = [
+const PROPERTIES: [&str; 217] = [
     "-moz-tab-size",
     "-webkit-appearance",
     "-webkit-backdrop-filter",
@@ -1972,6 +1978,7 @@ const PROPERTIES: [&str; 216] = [
     "position",
     "position-anchor",
     "position-area",
+    "position-try-fallbacks",
     "resize",
     "right",
     "rotate",
@@ -2327,6 +2334,31 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
                 && !v.split_whitespace().any(|t| t == "none" || t == "hidden"))
             .then_some((w, c));
         }
+        "width" | "height" if v.contains("anchor-size(") => {
+            let i = usize::from(k == "height");
+            let inner = v
+                .split_once("anchor-size(")
+                .and_then(|(_, r)| r.split_once(')'))
+                .map_or("", |(a, _)| a);
+            let mut name = None;
+            let mut dim = i as u8;
+            for t in inner.split_whitespace() {
+                match t {
+                    n if n.starts_with("--") => name = Some(Rc::from(n)),
+                    "width" | "inline" | "self-inline" => dim = 0,
+                    "height" | "block" | "self-block" => dim = 1,
+                    _ => {}
+                }
+            }
+            let mut list = s.anchor_size.as_deref().cloned().unwrap_or_default();
+            list[i] = Some((name, dim));
+            s.anchor_size = Some(Rc::new(list));
+            if i == 0 {
+                s.width = Len::Auto;
+            } else {
+                s.height = Len::Auto;
+            }
+        }
         "width" | "inline-size" => {
             s.width_fit = match v {
                 "fit-content" | "-moz-fit-content" | "-webkit-fit-content" => 1,
@@ -2394,6 +2426,13 @@ fn apply(s: &mut Style, k: &str, v: &str, parent: &Style, env: Env) {
             s.position_anchor = Some(v.trim()).filter(|n| n.starts_with("--")).map(Rc::from);
         }
         "position-area" | "inset-area" => s.position_area = position_area(v),
+        "position-try-fallbacks" | "position-try" => {
+            s.position_try = v.split([',', ' ']).fold(0, |m, t| match t.trim() {
+                "flip-block" => m | 1,
+                "flip-inline" => m | 2,
+                _ => m,
+            });
+        }
         "top" => s.inset[0] = len(v),
         "right" => s.inset[1] = len(v),
         "bottom" => s.inset[2] = len(v),
@@ -3383,6 +3422,9 @@ fn border(v: &str, current: Color, fs: f32, env: Env) -> (f32, Color) {
     }
     (w, c)
 }
+
+/// `anchor-size(--nom o'lcham)`: (langar nomi, 0 — eni, 1 — bo'yi).
+pub type AnchorSize = Option<(Option<Rc<str>>, u8)>;
 
 /// `anchor(--nom tomon)` havolasi: `frac` — langar qutisining ulushi (0 — chap/yuqori,
 /// 1 — o'ng/past), `offset` — `calc(anchor(...) + 4px)` dagi qo'shimcha.

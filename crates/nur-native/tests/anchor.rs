@@ -39,3 +39,28 @@ fn anchored_popovers() {
     let side = r("side");
     assert_eq!((side.x, side.y), (btn.x + btn.w, btn.y + btn.h / 2.0));
 }
+
+#[test]
+fn flip_and_anchor_size() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 200), || {
+        el("div")
+            .child(el("div").style("height", "160px"))
+            .child(el("button").attr("id", "btn").child("Pastda"))
+            .child(el("div").attr("id", "menu"))
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "#btn { anchor-name: --b; width: 120px; height: 30px }
+         #menu { position: absolute; position-anchor: --b; position-area: bottom span-right;
+                 position-try-fallbacks: flip-block; width: anchor-size(width); height: 60px }",
+    );
+    h.settle();
+    let b = &h.backend;
+    let r = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+    let (btn, menu) = (r("btn"), r("menu"));
+    // Pastda joy yo'q — menyu tugma ustiga o'tadi; eni tugmaniki.
+    assert_eq!(menu.w, btn.w);
+    assert_eq!(menu.y + menu.h, btn.y, "{btn:?} {menu:?}");
+    assert_eq!(menu.x, btn.x);
+}

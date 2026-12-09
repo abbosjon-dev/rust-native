@@ -2734,6 +2734,15 @@ pub fn place_out_of_flow(ctx: &Ctx, b: &mut LBox, ax: f32, ay: f32, cb: Rect, vi
                     }
                 }
             }
+            // `anchor-size()`: langar o'lchami.
+            let sized = |i: usize| {
+                let (name, dim) = c.style.anchor_size.as_ref()?[i].clone()?;
+                let ar = anchor_of(name.as_ref())?;
+                Some(if dim == 0 { ar.w } else { ar.h })
+            };
+            let (aw, ah) = (sized(0), sized(1));
+            let width = aw.unwrap_or(width);
+            let height = ah.or(height);
             let height = match (height, t, bt) {
                 (Some(h), ..) => Some(h),
                 (None, Some(t), Some(bt)) if c.style.anchor_insets.is_some() => {
@@ -2756,20 +2765,55 @@ pub fn place_out_of_flow(ctx: &Ctx, b: &mut LBox, ax: f32, ay: f32, cb: Rect, vi
                 .flatten()
                 .map(|ar| {
                     let (row, col) = c.style.position_area;
-                    let x = match col {
+                    let place_x = |col: u8| match col {
                         1 => ar.x - c.w - m[1],
                         3 => ar.x + ar.w + m[3],
                         4 => ar.x + m[3],
                         5 => ar.x + ar.w - c.w - m[1],
                         _ => ar.x + (ar.w - c.w) / 2.0,
                     };
-                    let y = match row {
+                    let place_y = |row: u8| match row {
                         1 => ar.y - c.h - m[2],
                         3 => ar.y + ar.h + m[0],
                         4 => ar.y + m[0],
                         5 => ar.y + ar.h - c.h - m[2],
                         _ => ar.y + (ar.h - c.h) / 2.0,
                     };
+                    // `position-try-fallbacks: flip-*` — oynadan chiqsa, qarama-qarshi tomonga.
+                    let flip = |v: u8| match v {
+                        1 => 3,
+                        3 => 1,
+                        4 => 5,
+                        5 => 4,
+                        o => o,
+                    };
+                    let over_y = |y: f32| {
+                        (viewport.y - y).max(0.0) + (y + c.h - viewport.y - viewport.h).max(0.0)
+                    };
+                    let over_x = |x: f32| {
+                        (viewport.x - x).max(0.0) + (x + c.w - viewport.x - viewport.w).max(0.0)
+                    };
+                    let mut y = place_y(row);
+                    if c.style.position_try & 1 != 0
+                        && over_y(y) > 0.0
+                        && over_y(place_y(flip(row))) < over_y(y)
+                    {
+                        y = place_y(flip(row));
+                    }
+                    let mut x = place_x(col);
+                    let col_flip = match col {
+                        1 => 3,
+                        3 => 1,
+                        4 => 5,
+                        5 => 4,
+                        o => o,
+                    };
+                    if c.style.position_try & 2 != 0
+                        && over_x(x) > 0.0
+                        && over_x(place_x(col_flip)) < over_x(x)
+                    {
+                        x = place_x(col_flip);
+                    }
                     (x, y)
                 });
             if let Some((x, y)) = area_pos {
