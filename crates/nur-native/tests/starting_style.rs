@@ -76,3 +76,36 @@ fn animation_iterations_direction_fill() {
     assert_eq!((w("fwd"), w("none"), w("rev")), (100.0, 10.0, 10.0));
     assert!(near(w("alt"), 25.0), "{}", w("alt"));
 }
+
+#[test]
+fn more_animatable_properties() {
+    let Some(h) = Headless::new(&Options::new("t").ephemeral().size(400, 300), || {
+        el("div")
+            .style("position", "relative")
+            .child(el("div").attr("id", "slide"))
+            .child(el("div").attr("id", "pad"))
+    }) else {
+        return;
+    };
+    h.backend.add_stylesheet(
+        "@keyframes slide { from { left: 0px; margin-top: 0px } to { left: 200px; margin-top: 40px } }
+         @keyframes pad { from { padding-left: 0px; max-height: 0px } to { padding-left: 100px; max-height: 100px } }
+         #slide { position: absolute; width: 10px; height: 10px; animation: slide 1s linear }
+         #pad { height: 300px; width: 300px; box-sizing: content-box; animation: pad 1s linear }",
+    );
+    let b = &h.backend;
+    let r = |id: &str| b.rect_of(b.find_by_attr("id", id).unwrap()).unwrap();
+    h.render();
+    h.advance(500);
+    h.render();
+    let (s, p) = (r("slide"), r("pad"));
+    assert!(
+        (s.x - 100.0).abs() < 3.0 && (s.y - 20.0).abs() < 3.0,
+        "{s:?}"
+    );
+    // padding-left 50 (content-box: eni 350), max-height 50.
+    assert!(
+        (p.w - 350.0).abs() < 3.0 && (p.h - 50.0).abs() < 3.0,
+        "{p:?}"
+    );
+}

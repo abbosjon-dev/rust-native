@@ -289,7 +289,7 @@ pub fn parse_transition(v: &str) -> Vec<TransSpec> {
 
 // ───────────────────────── Animatsiya qilinadigan qiymatlar ─────────────────────────
 
-const PROPS: usize = 7;
+const PROPS: usize = 12;
 const OPACITY: usize = 0;
 const TRANSFORM: usize = 1;
 const BG: usize = 2;
@@ -297,13 +297,23 @@ const COLOR: usize = 3;
 const BORDER: usize = 4;
 const WIDTH: usize = 5;
 const HEIGHT: usize = 6;
+const INSET: usize = 7;
+const RADIUS: usize = 8;
+const MAX_SIZE: usize = 9;
+const MARGIN: usize = 10;
+const PADDING: usize = 11;
 
 /// CSS xossa nomi → bizning indekslarimiz.
 fn covers(prop: &str, i: usize) -> bool {
     match prop {
         "all" => true,
         "opacity" => i == OPACITY,
-        "transform" | "translate" => i == TRANSFORM,
+        "transform" | "translate" | "scale" | "rotate" => i == TRANSFORM,
+        "top" | "right" | "bottom" | "left" | "inset" => i == INSET,
+        "border-radius" => i == RADIUS,
+        "max-height" | "max-width" => i == MAX_SIZE,
+        p if p.starts_with("margin") => i == MARGIN,
+        p if p.starts_with("padding") => i == PADDING,
         "background" | "background-color" => i == BG,
         "color" => i == COLOR,
         "border" | "border-color" => i == BORDER,
@@ -327,6 +337,15 @@ struct Vals {
     border: Color,
     width: Len,
     height: Len,
+    inset: [Len; 4],
+    radius: [f32; 4],
+    max: (Len, Len),
+    margin: [Len; 4],
+    padding: [Len; 4],
+}
+
+fn lerp4(a: [Len; 4], b: [Len; 4], t: f32) -> [Len; 4] {
+    std::array::from_fn(|k| lerp_len(a[k], b[k], t))
 }
 
 fn lerp_len(a: Len, b: Len, t: f32) -> Len {
@@ -355,6 +374,11 @@ impl Vals {
             border: s.border_color,
             width: s.width,
             height: s.height,
+            inset: s.inset,
+            radius: s.radius,
+            max: (s.max_w, s.max_h),
+            margin: s.margin,
+            padding: s.padding,
         }
     }
 
@@ -369,6 +393,11 @@ impl Vals {
         s.border_color = self.border;
         s.width = self.width;
         s.height = self.height;
+        s.inset = self.inset;
+        s.radius = self.radius;
+        (s.max_w, s.max_h) = self.max;
+        s.margin = self.margin;
+        s.padding = self.padding;
     }
 
     fn same(&self, o: &Vals, i: usize) -> bool {
@@ -386,7 +415,12 @@ impl Vals {
             COLOR => self.color == o.color,
             BORDER => self.border == o.border,
             WIDTH => self.width == o.width,
-            _ => self.height == o.height,
+            HEIGHT => self.height == o.height,
+            INSET => self.inset == o.inset,
+            RADIUS => self.radius == o.radius,
+            MAX_SIZE => self.max == o.max,
+            MARGIN => self.margin == o.margin,
+            _ => self.padding == o.padding,
         }
     }
 
@@ -409,7 +443,15 @@ impl Vals {
             COLOR => self.color = a.color.mix(b.color, t),
             BORDER => self.border = a.border.mix(b.border, t),
             WIDTH => self.width = lerp_len(a.width, b.width, t),
-            _ => self.height = lerp_len(a.height, b.height, t),
+            HEIGHT => self.height = lerp_len(a.height, b.height, t),
+            INSET => self.inset = lerp4(a.inset, b.inset, t),
+            RADIUS => {
+                self.radius =
+                    std::array::from_fn(|k| a.radius[k] + (b.radius[k] - a.radius[k]) * t);
+            }
+            MAX_SIZE => self.max = (lerp_len(a.max.0, b.max.0, t), lerp_len(a.max.1, b.max.1, t)),
+            MARGIN => self.margin = lerp4(a.margin, b.margin, t),
+            _ => self.padding = lerp4(a.padding, b.padding, t),
         }
     }
 }
